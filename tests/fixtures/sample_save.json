@@ -1,0 +1,1097 @@
+{
+ "heroes": [
+  {
+   "id": "hero-ruele",
+   "name": "Ruele of Light",
+   "stars": 6,
+   "attribute": "light",
+   "role": "manauser",
+   "atk": 1200,
+   "hp": 20000,
+   "def": 2800,
+   "spd": 250,
+   "cr": 15,
+   "cd": 150,
+   "eff": 0,
+   "res": 30,
+   "equipment": {}
+  },
+  {
+   "id": "hero-tama",
+   "name": "Tamarinne",
+   "stars": 6,
+   "equipment": {}
+  },
+  {
+   "id": "hero-kise",
+   "name": "Kise",
+   "stars": 6,
+   "equipment": {}
+  },
+  {
+   "id": "hero-empty",
+   "name": "Bellona",
+   "stars": 5,
+   "equipment": {}
+  }
+ ],
+ "items": [
+  {
+   "id": "uuid-1",
+   "gear": "Weapon",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Attack",
+    "value": 515
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 10,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitChancePercent",
+     "value": 8,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 8,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 10
+   },
+   "locked": false,
+   "name": "Weapon 1",
+   "ingameId": "900001",
+   "ingameEquippedId": "1001",
+   "op": [
+    [
+     "att",
+     515
+    ],
+    [
+     "speed",
+     10
+    ],
+    [
+     "cri",
+     0.08
+    ]
+   ],
+   "equippedById": "hero-ruele",
+   "equippedByName": "Ruele of Light"
+  },
+  {
+   "id": "uuid-2",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 18,
+     "rolls": 1
+    },
+    {
+     "type": "HealthPercent",
+     "value": 10,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 10,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 18
+   },
+   "locked": false,
+   "name": "Helmet 2",
+   "ingameId": "500",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "speed",
+     18
+    ],
+    [
+     "max_hp_rate",
+     0.1
+    ]
+   ],
+   "equippedById": "hero-ruele",
+   "equippedByName": "Ruele of Light"
+  },
+  {
+   "id": "uuid-3",
+   "gear": "Armor",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Defense",
+    "value": 300
+   },
+   "substats": [
+    {
+     "type": "DefensePercent",
+     "value": 20,
+     "rolls": 1
+    },
+    {
+     "type": "Speed",
+     "value": 4,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 20,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 4
+   },
+   "locked": false,
+   "name": "Armor 3",
+   "ingameId": "600",
+   "ingameEquippedId": "1002",
+   "op": [
+    [
+     "def",
+     300
+    ],
+    [
+     "def_rate",
+     0.2
+    ],
+    [
+     "speed",
+     4
+    ]
+   ],
+   "equippedById": "hero-ruele",
+   "equippedByName": "Ruele of Light"
+  },
+  {
+   "id": "uuid-4",
+   "gear": "Necklace",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "CriticalHitDamagePercent",
+    "value": 65
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 8,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 8
+   },
+   "locked": false,
+   "name": "Necklace 4",
+   "ingameId": "900004",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "cri_dmg",
+     0.65
+    ],
+    [
+     "speed",
+     8
+    ]
+   ],
+   "storage": true,
+   "equippedById": "hero-ruele",
+   "equippedByName": "Ruele of Light"
+  },
+  {
+   "id": "uuid-5",
+   "gear": "Ring",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "HealthPercent",
+    "value": 65
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 9,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 9
+   },
+   "locked": false,
+   "name": "Ring 5",
+   "equippedById": "hero-ruele",
+   "equippedByName": "Ruele of Light"
+  },
+  {
+   "id": "uuid-6",
+   "gear": "Weapon",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Attack",
+    "value": 515
+   },
+   "substats": [
+    {
+     "type": "EffectivenessPercent",
+     "value": 12,
+     "rolls": 1
+    },
+    {
+     "type": "Health",
+     "value": 300,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 12,
+    "Attack": 0,
+    "Health": 300,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Weapon 6",
+   "ingameId": "900006",
+   "ingameEquippedId": "1002",
+   "op": [
+    [
+     "att",
+     515
+    ],
+    [
+     "acc",
+     0.12
+    ],
+    [
+     "max_hp",
+     300
+    ]
+   ],
+   "equippedById": "hero-tama",
+   "equippedByName": "Tamarinne"
+  },
+  {
+   "id": "uuid-7",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "EffectivenessPercent",
+     "value": 12,
+     "rolls": 1
+    },
+    {
+     "type": "Health",
+     "value": 300,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 12,
+    "Attack": 0,
+    "Health": 300,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Helmet 7",
+   "ingameId": "900007",
+   "ingameEquippedId": "1002",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "acc",
+     0.12
+    ],
+    [
+     "max_hp",
+     300
+    ]
+   ],
+   "equippedById": "hero-tama",
+   "equippedByName": "Tamarinne"
+  },
+  {
+   "id": "uuid-8",
+   "gear": "Necklace",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "CriticalHitDamagePercent",
+    "value": 65
+   },
+   "substats": [
+    {
+     "type": "EffectivenessPercent",
+     "value": 12,
+     "rolls": 1
+    },
+    {
+     "type": "Health",
+     "value": 300,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 12,
+    "Attack": 0,
+    "Health": 300,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Necklace 8",
+   "ingameId": "900008",
+   "ingameEquippedId": "1002",
+   "op": [
+    [
+     "cri_dmg",
+     0.65
+    ],
+    [
+     "acc",
+     0.12
+    ],
+    [
+     "max_hp",
+     300
+    ]
+   ],
+   "equippedById": "hero-tama",
+   "equippedByName": "Tamarinne"
+  },
+  {
+   "id": "uuid-9",
+   "gear": "Ring",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "HealthPercent",
+    "value": 65
+   },
+   "substats": [
+    {
+     "type": "EffectivenessPercent",
+     "value": 12,
+     "rolls": 1
+    },
+    {
+     "type": "Health",
+     "value": 300,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 12,
+    "Attack": 0,
+    "Health": 300,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Ring 9",
+   "ingameId": "900009",
+   "ingameEquippedId": "1002",
+   "op": [
+    [
+     "max_hp_rate",
+     0.65
+    ],
+    [
+     "acc",
+     0.12
+    ],
+    [
+     "max_hp",
+     300
+    ]
+   ],
+   "equippedById": "hero-tama",
+   "equippedByName": "Tamarinne"
+  },
+  {
+   "id": "uuid-10",
+   "gear": "Weapon",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Attack",
+    "value": 515
+   },
+   "substats": [
+    {
+     "type": "AttackPercent",
+     "value": 15,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitDamagePercent",
+     "value": 12,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 15,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 12,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Weapon 10",
+   "ingameId": "900010",
+   "ingameEquippedId": "1003",
+   "op": [
+    [
+     "att",
+     515
+    ],
+    [
+     "att_rate",
+     0.15
+    ],
+    [
+     "cri_dmg",
+     0.12
+    ]
+   ],
+   "equippedById": "hero-kise",
+   "equippedByName": "Kise"
+  },
+  {
+   "id": "uuid-11",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "AttackPercent",
+     "value": 15,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitDamagePercent",
+     "value": 12,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 15,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 12,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Helmet 11",
+   "ingameId": "900011",
+   "ingameEquippedId": "1003",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "att_rate",
+     0.15
+    ],
+    [
+     "cri_dmg",
+     0.12
+    ]
+   ],
+   "equippedById": "hero-kise",
+   "equippedByName": "Kise"
+  },
+  {
+   "id": "uuid-12",
+   "gear": "Armor",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Defense",
+    "value": 300
+   },
+   "substats": [
+    {
+     "type": "AttackPercent",
+     "value": 15,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitDamagePercent",
+     "value": 12,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 15,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 12,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Armor 12",
+   "ingameId": "900012",
+   "ingameEquippedId": "1003",
+   "op": [
+    [
+     "def",
+     300
+    ],
+    [
+     "att_rate",
+     0.15
+    ],
+    [
+     "cri_dmg",
+     0.12
+    ]
+   ],
+   "equippedById": "hero-kise",
+   "equippedByName": "Kise"
+  },
+  {
+   "id": "uuid-13",
+   "gear": "Necklace",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "CriticalHitDamagePercent",
+    "value": 65
+   },
+   "substats": [
+    {
+     "type": "AttackPercent",
+     "value": 15,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitDamagePercent",
+     "value": 12,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 15,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 12,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Necklace 13",
+   "ingameId": "900013",
+   "ingameEquippedId": "1003",
+   "op": [
+    [
+     "cri_dmg",
+     0.65
+    ],
+    [
+     "att_rate",
+     0.15
+    ],
+    [
+     "cri_dmg",
+     0.12
+    ]
+   ],
+   "equippedById": "hero-kise",
+   "equippedByName": "Kise"
+  },
+  {
+   "id": "uuid-14",
+   "gear": "Ring",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "HealthPercent",
+    "value": 65
+   },
+   "substats": [
+    {
+     "type": "AttackPercent",
+     "value": 15,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitDamagePercent",
+     "value": 12,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 15,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 12,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Ring 14",
+   "ingameId": "900014",
+   "ingameEquippedId": "1003",
+   "op": [
+    [
+     "max_hp_rate",
+     0.65
+    ],
+    [
+     "att_rate",
+     0.15
+    ],
+    [
+     "cri_dmg",
+     0.12
+    ]
+   ],
+   "equippedById": "hero-kise",
+   "equippedByName": "Kise"
+  },
+  {
+   "id": "uuid-15",
+   "gear": "Boots",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Speed",
+    "value": 45
+   },
+   "substats": [
+    {
+     "type": "AttackPercent",
+     "value": 15,
+     "rolls": 1
+    },
+    {
+     "type": "CriticalHitDamagePercent",
+     "value": 12,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 15,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 12,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Boots 15",
+   "ingameId": "900015",
+   "ingameEquippedId": "1003",
+   "op": [
+    [
+     "speed",
+     45
+    ],
+    [
+     "att_rate",
+     0.15
+    ],
+    [
+     "cri_dmg",
+     0.12
+    ]
+   ],
+   "equippedById": "hero-kise",
+   "equippedByName": "Kise"
+  },
+  {
+   "id": "uuid-16",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 20,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 20
+   },
+   "locked": false,
+   "name": "Helmet 16",
+   "ingameId": "400",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "speed",
+     20
+    ]
+   ]
+  },
+  {
+   "id": "uuid-17",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 18,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 18
+   },
+   "locked": false,
+   "name": "Helmet 17",
+   "ingameId": "700",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "speed",
+     18
+    ]
+   ]
+  },
+  {
+   "id": "uuid-18",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 18,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 18
+   },
+   "locked": false,
+   "name": "Helmet 18",
+   "ingameId": "300",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "speed",
+     18
+    ]
+   ]
+  },
+  {
+   "id": "uuid-19",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "HealthPercent",
+     "value": 30,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 30,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 0
+   },
+   "locked": false,
+   "name": "Helmet 19",
+   "ingameId": "800",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "max_hp_rate",
+     0.3
+    ]
+   ]
+  },
+  {
+   "id": "uuid-20",
+   "gear": "Helmet",
+   "rank": "Epic",
+   "set": "SpeedSet",
+   "enhance": 15,
+   "level": 85,
+   "main": {
+    "type": "Health",
+    "value": 2700
+   },
+   "substats": [
+    {
+     "type": "Speed",
+     "value": 25,
+     "rolls": 1
+    }
+   ],
+   "augmentedStats": {
+    "AttackPercent": 0,
+    "HealthPercent": 0,
+    "DefensePercent": 0,
+    "EffectResistancePercent": 0,
+    "CriticalHitChancePercent": 0,
+    "CriticalHitDamagePercent": 0,
+    "EffectivenessPercent": 0,
+    "Attack": 0,
+    "Health": 0,
+    "Defense": 0,
+    "Speed": 25
+   },
+   "locked": false,
+   "name": "Helmet 20",
+   "ingameId": "450",
+   "ingameEquippedId": "0",
+   "op": [
+    [
+     "max_hp",
+     2700
+    ],
+    [
+     "speed",
+     25
+    ]
+   ],
+   "storage": true
+  }
+ ]
+}

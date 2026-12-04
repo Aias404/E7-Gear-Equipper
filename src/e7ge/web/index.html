@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E7 Gear Equipper</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">E7 Gear Equipper</div>
+    <div class="save-info">
+      <span class="label">Save file</span>
+      <span id="savePath" class="path">–</span>
+    </div>
+    <div class="controls">
+      <label class="width-control" title="How many items fit in one row of the in-game gear list. Fribbels calls this the locator width.">
+        Items per row
+        <input id="widthInput" type="number" min="1" max="20" value="5">
+      </label>
+      <button id="reloadBtn" type="button">Reload</button>
+      <label class="button" for="fileInput">Open save…</label>
+      <input id="fileInput" type="file" accept=".json,.txt,application/json" hidden>
+    </div>
+  </header>
+
+  <div id="message" class="message" hidden></div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <input id="search" type="search" placeholder="Search heroes" autocomplete="off">
+      <label class="toggle"><input id="onlyTodo" type="checkbox" checked> Only heroes with gear to move</label>
+      <div id="summary" class="summary"></div>
+      <ul id="heroList" class="hero-list"></ul>
+    </aside>
+    <main id="detail" class="detail">
+      <div class="empty-state">
+        <h2>Load a save to start</h2>
+        <p>In Fribbels' optimizer, import your gear with the auto importer, optimize, and click <b>Equip</b> on the builds you want.
+          The optimizer then writes <code>autosave.json</code> in <code>Documents/FribbelsOptimizerSaves</code>, which this page reads.</p>
+      </div>
+    </main>
+  </div>
+
+  <template id="savePathForm">
+    <form class="path-form">
+      <input name="path" type="text" placeholder="C:\Users\you\Documents\FribbelsOptimizerSaves\autosave.json">
+      <button type="submit">Use this file</button>
+    </form>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
