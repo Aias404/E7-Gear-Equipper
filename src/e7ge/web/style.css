@@ -71,6 +71,10 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .notice { margin: 12px 18px 0; padding: 10px 14px; border-radius: var(--radius); background: rgba(79,191,127,.12); border: 1px solid var(--ok); display: flex; gap: 12px; align-items: flex-start; }
 .notice span { flex: 1; line-height: 1.5; }
 .notice button { padding: 0 8px; }
+.notice-line { display: block; margin-top: 6px; }
+.notice .warn { color: var(--warn); }
+.notice img.capture { display: block; margin-top: 8px; max-width: min(100%, 560px); border: 1px solid var(--border); border-radius: 4px; }
+.size-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .muted { color: var(--muted); }
 .path-form { display: flex; gap: 8px; }
 .path-form input { flex: 1; }

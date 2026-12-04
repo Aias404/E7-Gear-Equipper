@@ -11,25 +11,23 @@ Long-term goal: equip the gear in the game automatically. See "Roadmap" below.
 ## User and setup
 
 - Windows PC. The repo lives at `C:\Users\<user>\Documents\Programming\E7-Gear-Equipper`.
-- Epic Seven runs on the **Steam client** at 1920×1080, in English.
-- **Python 3.9** is installed (`py -3`). Code must stay 3.9-compatible:
-  - every module starts with `from __future__ import annotations`;
-  - no `match` statements and no `X | Y` outside annotations.
+- Epic Seven runs on the **Steam client** in English, **in a window**: the game picture is 1493×840 on a 2560×1440 main monitor (a 1920×1080 second monitor sits to its left). The size is the `gameScreen` setting, so it can change later.
+- **Python 3.15 only** (`py -3.15`; plain `py -3` still starts an old 3.9, so always say 3.15). Newer syntax is fine; there is no need to support older versions.
+  - Packages installed from inside the Claude app land in its private AppData copy, which `run.bat` doesn't see. Ask the user to run `py -3.15 -m pip install …` themselves.
 - Fribbels' optimizer is installed in its default folder, `C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe`.
-- Fribbels' auto importer works with the user's Steam client, so Npcap is installed. `scapy` is installed with pip.
+- Fribbels' auto importer works with the user's Steam client, so Npcap is installed. `scapy` is installed with pip for Python 3.15.
 - The user starts the app with `run.bat`, which serves `http://127.0.0.1:8765/`.
 - The user tests on the real game and reports problems. Ask design questions before big features; the user likes being asked.
 
 ## Run and test
 
 ```bash
-py -3 -m pytest            # from the repo root; tests/conftest.py puts src/ on the path
-set PYTHONPATH=src && py -3 -m e7ge serve        # or double-click run.bat
-py -3 -m e7ge list --save path\to\autosave.json  # terminal version
+py -3.15 -m pytest            # from the repo root; tests/conftest.py puts src/ on the path
+set PYTHONPATH=src && py -3.15 -m e7ge serve        # or double-click run.bat
+py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 ```
 
 - Runtime uses the **standard library only**. `scapy` is optional and only needed for the scanner. `pytest` is for development only.
-- Run the tests on Python 3.9 as well as newer versions.
 - Tests never touch real app data: `conftest.py` sets `E7GE_DATA_DIR` to a temp folder and replaces hero data with fixed values, so nothing is downloaded.
 
 ## Architecture (`src/e7ge/`)
@@ -55,15 +53,20 @@ py -3 -m e7ge list --save path\to\autosave.json  # terminal version
 - `gamedata.py`: hero data (element, class, rarity, portrait) and icons (sets, gear, element, class), downloaded on demand from Fribbels' GitHub repo and cached.
   - Fribbels' repo has **no license**, so never copy his assets into this repo.
   - Icon URLs are built only from an allow-list.
+- `screen.py`: screenshots of the game window (roadmap step 5), Windows only, through ctypes.
+  - Finds the window titled "Epic Seven" and takes its client area with `PrintWindow`, which works when the window is covered. It falls back to copying the screen and refuses a black picture. It never sends input.
+  - Writes PNGs with zlib (no Pillow) to `screens/` in the data folder; `/screens/<name>.png` serves them.
+  - `gameScreen` setting `{width, height}`, default 1493×840. A capture reports whether the game's size matches it.
 - `fribbels.py`: finds and launches `FribbelsE7Optimizer.exe`. The path is saved as `fribbelsExe` in settings.
 - `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\`:
   - `scan.json`;
-  - `settings.json` (`nicknames`, `links`, `moves`, `createdHeroes`, `fribbelsExe`);
+  - `settings.json` (`nicknames`, `links`, `moves`, `createdHeroes`, `fribbelsExe`, `gameScreen`);
+  - `screens/` (game screen captures);
   - `cache/` (herodata, icons).
 - `server.py`: stdlib `ThreadingHTTPServer` on 127.0.0.1. It serves `web/` and a JSON API under `/api/...` and `/icons/<kind>/<key>.png`. POSTs with a foreign `Origin` are refused.
 - `web/`: one-page app in plain JS, with no build step.
   - Hash routes: `#/hero/<key>`, `#/move/<key>`, `#/settings`, so browser and mouse back/forward work.
-  - One **☰ Menu** holds: scan, export, open Fribbels, open save, reload, settings.
+  - One **☰ Menu** holds: scan, capture game screen, export, open Fribbels, open save, reload, settings.
   - Hero list: search, element/class filters, and sorting; the sorted stat is shown in each row.
   - Gear is laid out like the game: 2 columns × 3 rows, with Weapon/Helmet/Armor on the left and Necklace/Ring/Boots on the right.
   - Rank colours: Epic red, Heroic purple, lower ranks blue.
@@ -92,7 +95,9 @@ py -3 -m e7ge list --save path\to\autosave.json  # terminal version
 2. ✅ Own scanner, icons, filters/sorting, duplicate heroes, nicknames.
 3. ✅ Move builds, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move page with hero creation, back/forward.
-5. Screen reading on saved screenshots of the Steam client (1920×1080, English): recognise screens and read item stats with OpenCV and OCR (e.g. RapidOCR/PaddleOCR). No clicking.
+5. Screen reading on saved screenshots of the Steam client (English, at the `gameScreen` size): recognise screens and read item stats with OpenCV and OCR (e.g. RapidOCR/PaddleOCR). No clicking.
+   - Started: **Capture game screen** saves the game window as a PNG.
+   - Claude can look at the game itself with the computer-use tools (access name `epicseven_steam.exe`). Never use `open_application` on the game: it starts a second copy. Restore a minimised window with Win32 `ShowWindow`.
 6. Assisted mode: show on screen what to click.
 7. Fully automatic equipping with `pydirectinput`/`SendInput`, a dry run, per-hero confirmation, an F12 stop key, and re-reading the screen after every step.
    - This breaks Epic Seven's terms and can get the account banned. The user knows this.

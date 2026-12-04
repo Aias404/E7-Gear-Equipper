@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from http import HTTPStatus
@@ -10,11 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from e7ge import appdata, fribbels, gamedata, moves, scanner
+from e7ge import appdata, fribbels, gamedata, moves, scanner, screen
 from e7ge.overview import build_overview
 from e7ge.save import Save, default_save_dir, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
 
+_SCREEN_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 _MAX_UPLOAD = 200 * 1024 * 1024
@@ -80,6 +82,8 @@ class AppState:
         ov["moveCount"] = len(settings.get("moves") or [])
         ov["fribbelsExe"] = settings.get("fribbelsExe")
         ov["dataDir"] = str(appdata.data_dir())
+        w, h = screen.game_size(settings)
+        ov["gameScreen"] = {"width": w, "height": h}
         return ov
 
     def settings(self, save: Save | None = None) -> dict:
@@ -154,6 +158,22 @@ def _make_handler(state: AppState):
             if path == "/api/scan/status":
                 self._json(state.session.status())
                 return
+            if path == "/api/screen/size":
+                try:
+                    w, h = screen.window_size()
+                except screen.ScreenError as e:
+                    self._error(str(e), HTTPStatus.CONFLICT)
+                    return
+                self._json({"width": w, "height": h})
+                return
+            if path.startswith("/screens/"):
+                name = path[len("/screens/"):]
+                f = screen.screens_dir() / name
+                if _SCREEN_NAME.fullmatch(name) and f.is_file():
+                    self._send(f.read_bytes(), "image/png")
+                    return
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
             if path.startswith("/icons/"):
                 parts = path.split("/")
                 if len(parts) == 4 and parts[3].endswith(".png"):
@@ -212,6 +232,8 @@ def _make_handler(state: AppState):
                     self._export()
                 elif path == "/api/fribbels/open":
                     self._open_fribbels(self._body_json())
+                elif path == "/api/screen/capture":
+                    self._json(screen.save_capture(appdata.load_settings()))
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
@@ -246,6 +268,8 @@ def _make_handler(state: AppState):
                 settings["createdHeroes"] = kept
                 for h in gone:
                     settings["links"].pop(h, None)
+            if "gameScreen" in body:
+                screen.set_game_size(settings, body["gameScreen"].get("width"), body["gameScreen"].get("height"))
             if "link" in body:
                 link = body["link"]
                 uid = str(link.get("unitId") or "")

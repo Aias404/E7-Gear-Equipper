@@ -367,10 +367,15 @@ function renderSettings() {
         <input id="widthInput" type="number" min="1" max="20" value="${esc(state.width)}"></div>
       <div class="setting"><h3>Fribbels' optimizer</h3>
         <p>${ov.fribbelsExe ? `Using <code>${esc(ov.fribbelsExe)}</code>.` : "Not set: the default install folder is used."} Paste the path to <code>FribbelsE7Optimizer.exe</code> (Shift + right-click → Copy as path).</p>
-        <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit">Save</button></form></div>
+        <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\\Program Files\\FribbelsE7Optimizer\\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit">Save</button></form></div>
       <div class="setting"><h3>Optimizer save</h3>
         <p>The Fribbels save this app reads${ov.saveError ? ` <span class="warn">(${esc(ov.saveError)})</span>` : ""}.</p>
         <form id="settingsSaveForm" class="path-form"><input name="path" type="text" value="${esc(ov.savePathSetting || ov.savePath || "")}"><button type="submit">Use this file</button></form></div>
+      <div class="setting"><h3>Game screen size</h3>
+        <p>The size of the game's picture in pixels, without the window border. Screen reading needs it, because where things are on the screen depends on it. Full screen on a 1920 × 1080 monitor is 1920 × 1080.</p>
+        <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
+          <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
+          <button type="submit">Save</button><button type="button" id="detectGameSize">Use the game's current size</button></form></div>
       <div class="setting"><h3>App data</h3><p>Scan, nicknames, moved builds and icons are kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
 }
@@ -410,6 +415,7 @@ $("detail").addEventListener("input", (e) => {
 });
 $("detail").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (e.target.id === "gameScreenForm") return saveGameSize(e.target.width.value, e.target.height.value);
   const path = e.target.path && e.target.path.value.trim();
   if (!path) return;
   if (e.target.id === "settingsExeForm") {
@@ -430,6 +436,7 @@ $("detail").addEventListener("change", async (e) => {
   }
 });
 $("detail").addEventListener("click", (e) => {
+  if (e.target.id === "detectGameSize") return detectGameSize();
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   if (e.target.closest("button[data-back]")) {
@@ -504,6 +511,37 @@ async function scanAction(url) {
   try { renderScan(await call(url, {})); startPolling(); }
   catch (err) { renderScan({ state: "error", message: err.message }); }
 }
+// ---- game screen ----
+async function saveGameSize(width, height) {
+  try {
+    setOverview(await call("/api/settings", { gameScreen: { width, height } }));
+    showNotice(`Game screen size set to ${esc(width)} × ${esc(height)}.`);
+  } catch (err) { showMessage(err.message); }
+}
+async function detectGameSize() {
+  try {
+    const r = await call("/api/screen/size");
+    const form = $("gameScreenForm");
+    if (form) { form.width.value = r.width; form.height.value = r.height; }
+    await saveGameSize(r.width, r.height);
+  } catch (err) { showMessage(err.message); }
+}
+async function captureScreen() {
+  try {
+    const r = await call("/api/screen/capture", {});
+    hideMessage();
+    const size = `${r.width} × ${r.height}`;
+    const warn = r.matches ? "" : `<span class="notice-line warn">The game is ${size}, but Settings say ${r.expected[0]} × ${r.expected[1]}.
+      <button type="button" data-use-size="${r.width}x${r.height}">Use ${size}</button></span>`;
+    showNotice(`Saved a ${size} screenshot: <code>${esc(r.path)}</code>${warn}
+      <a href="/screens/${encodeURIComponent(r.name)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(r.name)}" alt="The captured game screen"></a>`);
+  } catch (err) { showMessage(err.message); }
+}
+$("notice").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-use-size]");
+  if (b) { const [w, h] = b.dataset.useSize.split("x"); saveGameSize(w, h); }
+});
+
 // ---- menu ----
 function setMenu(open) {
   $("menu").hidden = !open;
@@ -519,6 +557,7 @@ $("menu").addEventListener("click", (e) => {
   setMenu(false);
   ({
     scan: () => { $("scanDialog").showModal(); pollScan(); },
+    capture: captureScreen,
     export: exportToFribbels,
     openFribbels: () => openFribbels(),
     loadSave: () => $("fileInput").click(),
