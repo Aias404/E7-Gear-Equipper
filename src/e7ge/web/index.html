@@ -15,6 +15,10 @@
     </div>
     <div class="controls">
       <button id="scanBtn" type="button" class="primary">Scan gear</button>
+      <span class="btn-group">
+        <button id="openFribbelsBtn" type="button" title="Start Fribbels' Epic 7 Optimizer">Open Fribbels</button><button id="fribbelsPathBtn" type="button" title="Set where Fribbels is installed">⚙</button>
+      </span>
+      <button id="exportBtn" type="button" title="Write your optimizer save, with the builds you moved here, as a file Fribbels can load">Export to Fribbels</button>
       <label class="width-control" title="How many items fit in one row of the in-game gear list (Fribbels calls this the locator width).">
         Items per row <input id="widthInput" type="number" min="1" max="20" value="5">
       </label>
@@ -25,6 +29,7 @@
   </header>
 
   <div id="message" class="message" hidden></div>
+  <div id="notice" class="notice" hidden><span id="noticeText"></span><button id="noticeClose" type="button" title="Close">✕</button></div>
 
   <div class="layout">
     <aside class="sidebar">
@@ -84,6 +89,18 @@
       <label class="button" for="gearTxtInput">Import gear.txt…</label>
       <input id="gearTxtInput" type="file" accept=".txt,.json" hidden>
     </div>
+  </dialog>
+
+  <dialog id="fribbelsDialog">
+    <form method="dialog" class="dialog-head"><h2>Where is Fribbels installed?</h2><button value="close" title="Close">✕</button></form>
+    <p id="fribbelsWhy" class="muted"></p>
+    <p>In File Explorer, find <code>FribbelsE7Optimizer.exe</code>, hold <b>Shift</b>, right-click it and choose
+      <b>Copy as path</b>, then paste it here. It's remembered for next time.</p>
+    <form id="fribbelsForm" class="path-form">
+      <input id="fribbelsPathInput" type="text" placeholder="C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe" required>
+      <button type="submit" class="primary">Save and open</button>
+    </form>
+    <div id="fribbelsError" class="scan-status error"></div>
   </dialog>
 
   <script src="app.js"></script>

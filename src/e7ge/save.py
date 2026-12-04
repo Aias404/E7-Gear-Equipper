@@ -72,6 +72,7 @@ class Hero:
     role: str | None
     stats: dict
     equipment: dict[str, dict]  # slot -> item json, as the optimizer stored it on the hero
+    raw: dict = field(repr=False, default_factory=dict)
 
     @classmethod
     def from_json(cls, d: dict) -> "Hero":
@@ -85,6 +86,7 @@ class Hero:
             role=d.get("role"),
             stats=stats,
             equipment={k: v for k, v in (d.get("equipment") or {}).items() if k in GEAR_SLOTS and v},
+            raw=d,
         )
 
 

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from e7ge import appdata, gamedata, scanner
+from e7ge import appdata, fribbels, gamedata, moves, scanner
 from e7ge.overview import build_overview
-from e7ge.save import Save, load_save, parse_save
+from e7ge.save import Save, default_save_dir, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
 
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -64,14 +65,32 @@ class AppState:
                 self._save = None
         return self._save
 
+    def save(self) -> Save | None:
+        with self._lock:
+            return self._current_save()
+
     def overview(self) -> dict:
         with self._lock:
             save = self._current_save()
             error = self._save_error
-        ov = build_overview(save, scanner.load_scan(), appdata.load_settings())
+        settings = appdata.load_settings()
+        if save is not None and settings.get("moves"):
+            still = moves.valid_moves(save, settings["moves"])
+            if len(still) != len(settings["moves"]):  # Fribbels has them now (or heroes are gone)
+                settings["moves"] = still
+                appdata.save_settings(settings)
+        ov = build_overview(save, scanner.load_scan(), settings)
         ov["saveError"] = error
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
+        ov["moveCount"] = len(settings.get("moves") or [])
         return ov
+
+    def export_dir(self) -> Path:
+        if self.save_path is not None and self.save_path.parent.is_dir():
+            return self.save_path.parent
+        d = default_save_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
 
 def _make_handler(state: AppState):
@@ -163,6 +182,10 @@ def _make_handler(state: AppState):
                 elif path == "/api/settings":
                     self._update_settings(self._body_json())
                     self._json(state.overview())
+                elif path == "/api/export/fribbels-save":
+                    self._export()
+                elif path == "/api/fribbels/open":
+                    self._open_fribbels(self._body_json())
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
@@ -185,6 +208,16 @@ def _make_handler(state: AppState):
                     settings["nicknames"][uid] = name
                 else:
                     settings["nicknames"].pop(uid, None)
+            if "move" in body or "undoMove" in body:
+                save = state.save()
+                if save is None:
+                    raise ValueError("Load your Fribbels optimizer save first.")
+                if "move" in body:
+                    settings["moves"] = moves.make_move(save, moves.valid_moves(save, settings.get("moves") or []),
+                                                        str(body["move"].get("fromHeroId") or ""),
+                                                        str(body["move"].get("toHeroId") or ""))
+                else:
+                    settings["moves"] = moves.undo_move(settings.get("moves") or [], str(body["undoMove"].get("heroId") or ""))
             if "link" in body:
                 link = body["link"]
                 uid = str(link.get("unitId") or "")
@@ -200,6 +233,35 @@ def _make_handler(state: AppState):
                 if hero_id:
                     settings["links"][str(hero_id)] = uid
             appdata.save_settings(settings)
+
+        def _export(self) -> None:
+            save = state.save()
+            if save is None:
+                raise ValueError("Load your Fribbels optimizer save first.")
+            active = moves.valid_moves(save, appdata.load_settings().get("moves") or [])
+            data = moves.export_fribbels_save(save, active)
+            out = state.export_dir() / time.strftime("%Y-%m-%d-%H%M%S-e7ge-export.json")
+            out.write_text(json.dumps(data), encoding="utf-8")
+            self._json({"path": str(out), "moves": len(active), "heroes": len(data["heroes"]), "items": len(data["items"])})
+
+        def _open_fribbels(self, body: dict) -> None:
+            settings = appdata.load_settings()
+            if body.get("path"):
+                exe = fribbels.validate_exe(fribbels.clean_path(body["path"]))
+                settings["fribbelsExe"] = str(exe)
+                appdata.save_settings(settings)
+            else:
+                exe = fribbels.find_exe(settings.get("fribbelsExe"))
+                if exe is None:
+                    self._json({"needsPath": True, "error": "Fribbels' optimizer wasn't found.",
+                                "looked": [str(p) for p in fribbels.default_locations()]}, HTTPStatus.NOT_FOUND)
+                    return
+            try:
+                fribbels.launch(exe)
+            except OSError as e:
+                self._json({"needsPath": True, "error": f"Could not start {exe}: {e}"}, HTTPStatus.NOT_FOUND)
+                return
+            self._json({"started": str(exe)})
 
     return Handler
 

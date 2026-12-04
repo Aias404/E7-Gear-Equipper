@@ -32,6 +32,18 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 3. **Load your builds:** in the optimizer, optimize and click **Equip** on the builds you want. The app reads `Documents\FribbelsOptimizerSaves\autosave.json` automatically and picks up changes by itself. Use **Optimizer save…** to open another save, or start with `run.bat --save "C:\path\to\export.json"`.
 4. Pick a hero on the left. Each slot shows the planned item, where it is, **How to find it** and what the hero wears now. Tick **Done in game** as you go.
 
+### Moving a build to another hero
+
+On a hero's page, pick a hero in **Move build to** (e.g. move Peira's build to Moro). The app then shows that gear as Moro's plan, with where to find each piece, and Peira's page says where her build went (**Undo** puts it back). Moro's old planned pieces are taken off the plan.
+
+The target hero must exist in Fribbels (add it on Fribbels' **Heroes** tab first): Fribbels can only hold builds for heroes it knows.
+
+To get the moves into Fribbels, click **Export to Fribbels**. It writes your optimizer save, with the moves applied, as a new file next to your autosave (`…-e7ge-export.json`). In Fribbels: **Importer** tab → **Save / Load optimizer data** → **Load data**, and pick that file. Once Fribbels' autosave has the moved builds, the moves disappear from the app by themselves.
+
+### Opening Fribbels
+
+**Open Fribbels** starts the optimizer from its default install folder (`C:\Program Files\FribbelsE7Optimizer`). If it isn't there, the app asks for the path to `FribbelsE7Optimizer.exe` once (Shift + right-click the file → **Copy as path**) and remembers it. Use **⚙** next to the button to change it.
+
 ### How scanned heroes are matched to optimizer heroes
 
 By name. When you own a hero twice, the app uses the optimizer's own import data to work out which copy the optimizer build belongs to. If it guesses wrong, or can't tell, choose the build in the hero's **Optimizer build** list. Your choice and nicknames are kept.
@@ -42,7 +54,7 @@ Row and column depend on how many items fit in one row of the in-game gear list.
 
 ### Where your data is kept
 
-The latest scan, nicknames, links and downloaded icons are stored in `%LOCALAPPDATA%\E7GearEquipper`. Ticks for **Done in game** are kept in your browser.
+The latest scan, nicknames, links, moved builds, the Fribbels location and downloaded icons are stored in `%LOCALAPPDATA%\E7GearEquipper` (`settings.json` holds the settings). Ticks for **Done in game** are kept in your browser.
 
 ## About the scanner
 
@@ -87,6 +99,8 @@ pytest
 - `src/e7ge/locator.py`: in-game list position (port of the optimizer's locator).
 - `src/e7ge/overview.py`: heroes, links, duplicates, per-slot status and location.
 - `src/e7ge/gamedata.py`: hero data and icons, downloaded and cached.
+- `src/e7ge/moves.py`: moving builds between heroes and the Fribbels save export.
+- `src/e7ge/fribbels.py`: finding and starting Fribbels' optimizer.
 - `src/e7ge/server.py`, `src/e7ge/web/`: the local app (standard library only, binds to 127.0.0.1).
 - `tests/`: sample optimizer save and decoder responses, and the tests.
 
@@ -94,8 +108,9 @@ pytest
 
 1. ✅ Viewer: what each hero should wear and where to find it.
 2. ✅ Own gear scanner, icons, filters and sorting, duplicate heroes and nicknames.
-3. Screen reading on saved screenshots of the Steam client (1920×1080, English): recognise screens, read item stats (OpenCV + OCR). No clicking.
-4. Assisted mode: highlight what to click.
-5. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
+3. ✅ Move builds between heroes, export to Fribbels, open Fribbels.
+4. Screen reading on saved screenshots of the Steam client (1920×1080, English): recognise screens, read item stats (OpenCV + OCR). No clicking.
+5. Assisted mode: highlight what to click.
+6. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
 
-Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 4 only reads.
+Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 5 only reads.

@@ -1,0 +1,70 @@
+import json
+
+import pytest
+
+from e7ge import moves
+from e7ge.overview import build_overview
+from e7ge.save import parse_save
+
+
+def _hero(ov, name):
+    return next(h for h in ov["heroes"] if h["name"] == name)
+
+
+def _planned(ov, name):
+    return {s["slot"]: s["item"]["id"] for s in _hero(ov, name)["slots"] if s["item"]}
+
+
+def test_move_build_to_another_hero(save_dict):
+    save = parse_save(save_dict)
+    before = build_overview(save)
+    ruele_build = _planned(before, "Ruele of Light")
+    kise_old = _planned(before, "Kise")
+    m = moves.make_move(save, [], "hero-ruele", "hero-kise")
+    assert m[0]["sourceName"] == "Ruele of Light" and m[0]["targetName"] == "Kise"
+    ov = build_overview(save, None, {"moves": m})
+    assert _planned(ov, "Kise") == ruele_build  # Kise has every Ruele piece; Kise's own pieces are off the plan
+    assert _planned(ov, "Ruele of Light") == {}
+    assert _hero(ov, "Kise")["movedFrom"] == "Ruele of Light"
+    assert _hero(ov, "Ruele of Light")["movedTo"] == "Kise"
+    assert not set(kise_old.values()) & set(_planned(ov, "Kise").values())
+    # Ruele's armor is still worn by Tamarinne in game, so Kise has to take it from her.
+    armor = next(s for s in _hero(ov, "Kise")["slots"] if s["slot"] == "Armor")
+    assert armor["status"] == "on_other_hero" and armor["currentOwner"] == "Tamarinne"
+
+
+def test_moving_again_chains_and_moving_home_undoes(save_dict):
+    save = parse_save(save_dict)
+    m = moves.make_move(save, [], "hero-ruele", "hero-kise")
+    m = moves.make_move(save, m, "hero-kise", "hero-tama")  # move the build Kise shows now
+    assert len(m) == 1 and m[0]["sourceHeroId"] == "hero-ruele" and m[0]["targetHeroId"] == "hero-tama"
+    ov = build_overview(save, None, {"moves": m})
+    assert len(_planned(ov, "Kise")) == 6  # Kise got her own build back
+    assert moves.make_move(save, m, "hero-tama", "hero-ruele") == []
+    assert moves.undo_move(m, "hero-tama") == []
+
+
+def test_cannot_move_to_hero_missing_from_fribbels_or_without_build(save_dict):
+    save = parse_save(save_dict)
+    with pytest.raises(ValueError, match="Heroes tab"):
+        moves.make_move(save, [], "hero-ruele", "hero-moro")
+    with pytest.raises(ValueError, match="no optimizer build"):
+        moves.make_move(save, [], "hero-empty", "hero-kise")
+
+
+def test_export_is_a_fribbels_save_with_the_move_and_prunes_itself(save_dict):
+    save = parse_save(save_dict)
+    m = moves.make_move(save, [], "hero-ruele", "hero-kise")
+    out = json.loads(json.dumps(moves.export_fribbels_save(save, m)))
+    assert set(out) == {"heroes", "items"} and len(out["items"]) == len(save_dict["items"])
+    ruele_items = [i for i in save_dict["items"] if i.get("equippedById") == "hero-ruele"]
+    by_id = {i["id"]: i for i in out["items"]}
+    assert all(by_id[i["id"]]["equippedById"] == "hero-kise" and by_id[i["id"]]["equippedByName"] == "Kise"
+               for i in ruele_items)
+    heroes = {h["id"]: h for h in out["heroes"]}
+    assert heroes["hero-ruele"]["equipment"] == {}
+    assert heroes["hero-kise"]["equipment"]["Helmet"]["id"] == "uuid-2"
+    assert heroes["hero-ruele"]["atk"] == 1200  # everything else kept as it was
+    # Once Fribbels has loaded the export, the move is done and drops out.
+    assert moves.valid_moves(parse_save(out), m) == []
+    assert moves.valid_moves(save, m) == m
