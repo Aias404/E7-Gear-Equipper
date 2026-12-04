@@ -9,50 +9,72 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
+from e7ge import appdata, gamedata, scanner
 from e7ge.overview import build_overview
-from e7ge.save import load_save, parse_save
+from e7ge.save import Save, load_save, parse_save
+from e7ge.scanner.capture import CaptureError
 
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 _MAX_UPLOAD = 200 * 1024 * 1024
 
 
-class SaveSource:
-    """Keeps the current save, reloading the file when it changes on disk."""
+class AppState:
+    """The optimizer save (file on disk, reloaded when it changes, or an uploaded copy),
+    the latest scan, and the settings."""
 
-    def __init__(self, path: Path | None):
+    def __init__(self, save_path: Path | None, session: scanner.ScanSession | None = None):
         self._lock = threading.Lock()
-        self.path = path
-        self._mtime: float | None = None
-        self._overview: dict | None = None
+        self.save_path = save_path
+        self._save: Save | None = None
+        self._save_mtime: float | None = None
         self._uploaded = False
+        self._save_error: str | None = None
+        self.session = session or scanner.ScanSession()
 
-    def set_path(self, path: Path) -> None:
+    # --- optimizer save ---
+    def set_save_path(self, path: Path) -> None:
+        if not path.is_file():
+            raise FileNotFoundError(f"Save file not found: {path}")
+        load_save(path)  # fail early on a bad file
         with self._lock:
-            self.path, self._mtime, self._overview, self._uploaded = path, None, None, False
+            self.save_path, self._save, self._save_mtime, self._uploaded = path, None, None, False
 
-    def set_uploaded(self, data: dict, name: str) -> None:
-        overview = build_overview(parse_save(data))
-        overview["savePath"] = f"{name} (uploaded)"
+    def set_uploaded_save(self, data: dict, name: str) -> None:
+        save = parse_save(data, Path(f"{name} (uploaded)"))
         with self._lock:
-            self._overview, self._uploaded, self._mtime = overview, True, None
+            self._save, self._uploaded, self._save_mtime = save, True, None
+
+    def _current_save(self) -> Save | None:
+        if self._uploaded:
+            return self._save
+        self._save_error = None
+        if self.save_path is None or not self.save_path.is_file():
+            self._save = None
+            if self.save_path is not None:
+                self._save_error = f"Optimizer save not found: {self.save_path}"
+            return None
+        mtime = self.save_path.stat().st_mtime
+        if self._save is None or mtime != self._save_mtime:
+            try:
+                self._save = load_save(self.save_path)
+                self._save_mtime = mtime
+            except (ValueError, OSError) as e:
+                self._save_error = f"Could not read the optimizer save: {e}"
+                self._save = None
+        return self._save
 
     def overview(self) -> dict:
         with self._lock:
-            if self._uploaded and self._overview is not None:
-                return self._overview
-            if self.path is None:
-                raise FileNotFoundError("No save file chosen yet.")
-            if not self.path.is_file():
-                raise FileNotFoundError(f"Save file not found: {self.path}")
-            mtime = self.path.stat().st_mtime
-            if self._overview is None or mtime != self._mtime:
-                self._overview = build_overview(load_save(self.path))
-                self._mtime = mtime
-            return self._overview
+            save = self._current_save()
+            error = self._save_error
+        ov = build_overview(save, scanner.load_scan(), appdata.load_settings())
+        ov["saveError"] = error
+        ov["savePathSetting"] = str(self.save_path) if self.save_path else None
+        return ov
 
 
-def _make_handler(source: SaveSource):
+def _make_handler(state: AppState):
     web = resources.files("e7ge") / "web"
 
     class Handler(BaseHTTPRequestHandler):
@@ -61,40 +83,48 @@ def _make_handler(source: SaveSource):
         def log_message(self, fmt, *args):  # keep the console quiet
             pass
 
-        def _json(self, payload, status=HTTPStatus.OK):
-            body = json.dumps(payload).encode("utf-8")
+        def _send(self, body: bytes, content_type: str, status=HTTPStatus.OK, cache="no-store"):
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(body)
+
+        def _json(self, payload, status=HTTPStatus.OK):
+            self._send(json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8", status)
 
         def _error(self, message, status=HTTPStatus.BAD_REQUEST):
             self._json({"error": message}, status)
 
-        def _read_body(self) -> bytes:
+        def _body_json(self):
             length = int(self.headers.get("Content-Length") or 0)
             if length > _MAX_UPLOAD:
                 raise ValueError("File too large.")
-            return self.rfile.read(length)
+            raw = self.rfile.read(length)
+            return json.loads(raw.decode("utf-8-sig") or "{}")
 
         def _same_origin(self) -> bool:
-            # Reject cross-site form posts: browsers send Origin on POST.
+            # Refuse cross-site posts: browsers send Origin on POST.
             origin = self.headers.get("Origin")
-            host = self.headers.get("Host", "")
-            return origin is None or origin in (f"http://{host}",)
+            return origin is None or origin == f"http://{self.headers.get('Host', '')}"
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]
             if path == "/api/overview":
-                try:
-                    self._json(source.overview())
-                except FileNotFoundError as e:
-                    self._json({"error": str(e), "needsSave": True,
-                                "savePath": str(source.path) if source.path else None}, HTTPStatus.NOT_FOUND)
-                except (ValueError, json.JSONDecodeError) as e:
-                    self._error(f"Could not read the save file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
+                self._json(state.overview())
+                return
+            if path == "/api/scan/status":
+                self._json(state.session.status())
+                return
+            if path.startswith("/icons/"):
+                parts = path.split("/")
+                if len(parts) == 4 and parts[3].endswith(".png"):
+                    data = gamedata.icon_bytes(parts[2], parts[3][:-4])
+                    if data:
+                        self._send(data, "image/png", cache="max-age=604800")
+                        return
+                self.send_error(HTTPStatus.NOT_FOUND)
                 return
             name = "index.html" if path in ("/", "") else path.lstrip("/")
             if "/" in name or name.startswith("."):
@@ -104,37 +134,76 @@ def _make_handler(source: SaveSource):
             if not f.is_file():
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            body = f.read_bytes()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", _CONTENT_TYPES.get(Path(name).suffix, "application/octet-stream"))
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            self._send(f.read_bytes(), _CONTENT_TYPES.get(Path(name).suffix, "application/octet-stream"))
 
         def do_POST(self):
             if not self._same_origin():
                 self._error("Cross-origin request refused.", HTTPStatus.FORBIDDEN)
                 return
+            path = self.path.split("?", 1)[0]
             try:
-                body = self._read_body()
-                if self.path == "/api/save-path":
-                    path = Path(json.loads(body or b"{}").get("path", "")).expanduser()
-                    source.set_path(path)
-                    self._json(source.overview())
-                elif self.path.startswith("/api/upload"):
-                    name = self.headers.get("X-File-Name") or "save.json"
-                    source.set_uploaded(json.loads(body.decode("utf-8-sig")), name)
-                    self._json(source.overview())
+                if path == "/api/save-path":
+                    state.set_save_path(Path(self._body_json().get("path", "")).expanduser())
+                    self._json(state.overview())
+                elif path == "/api/upload":
+                    state.set_uploaded_save(self._body_json(), self.headers.get("X-File-Name") or "save.json")
+                    self._json(state.overview())
+                elif path == "/api/scan/start":
+                    state.session.start()
+                    self._json(state.session.status())
+                elif path == "/api/scan/stop":
+                    state.session.stop()
+                    self._json(state.session.status())
+                elif path == "/api/scan/cancel":
+                    state.session.cancel()
+                    self._json(state.session.status())
+                elif path == "/api/scan/import":
+                    scanner.import_fribbels_export(self._body_json())
+                    self._json(state.overview())
+                elif path == "/api/settings":
+                    self._update_settings(self._body_json())
+                    self._json(state.overview())
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
                 self._error(str(e), HTTPStatus.NOT_FOUND)
-            except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as e:
-                self._error(f"Could not read the save file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
+            except CaptureError as e:
+                self._error(str(e), HTTPStatus.SERVICE_UNAVAILABLE)
+            except RuntimeError as e:
+                self._error(str(e), HTTPStatus.CONFLICT)
+            except (ValueError, UnicodeDecodeError) as e:
+                self._error(f"Could not read that file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
+
+        def _update_settings(self, body: dict) -> None:
+            settings = appdata.load_settings()
+            if "nickname" in body:
+                uid = str(body["nickname"].get("unitId") or "")
+                name = str(body["nickname"].get("name") or "").strip()[:40]
+                if not uid:
+                    raise ValueError("unitId missing")
+                if name:
+                    settings["nicknames"][uid] = name
+                else:
+                    settings["nicknames"].pop(uid, None)
+            if "link" in body:
+                link = body["link"]
+                uid = str(link.get("unitId") or "")
+                hero_id = link.get("heroId")
+                if not uid:
+                    raise ValueError("unitId missing")
+                # Unlink whatever optimizer hero pointed at this unit, then link the chosen one.
+                for h, u in list(settings["links"].items()):
+                    if u == uid:
+                        settings["links"][h] = ""
+                if link.get("previousHeroId"):
+                    settings["links"][str(link["previousHeroId"])] = ""
+                if hero_id:
+                    settings["links"][str(hero_id)] = uid
+            appdata.save_settings(settings)
 
     return Handler
 
 
-def make_server(save_path: Path | None, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), _make_handler(SaveSource(save_path)))
+def make_server(save_path: Path | None, host: str = "127.0.0.1", port: int = 8765,
+                session: scanner.ScanSession | None = None) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer((host, port), _make_handler(AppState(save_path, session)))

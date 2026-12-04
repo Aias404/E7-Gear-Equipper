@@ -8,7 +8,8 @@ import webbrowser
 from pathlib import Path
 
 from e7ge import __version__
-from e7ge.overview import EQUIPPED, IN_INVENTORY, IN_STORAGE, NOT_SCANNED, ON_OTHER_HERO, build_overview
+from e7ge import appdata, scanner
+from e7ge.overview import EQUIPPED, IN_INVENTORY, IN_STORAGE, MISSING, NOT_SCANNED, ON_OTHER_HERO, build_overview
 from e7ge.save import default_save_path, load_save
 
 STATUS_TEXT = {
@@ -17,6 +18,7 @@ STATUS_TEXT = {
     IN_INVENTORY: "in inventory",
     IN_STORAGE: "in storage - move it to the inventory first",
     NOT_SCANNED: "no in-game ID - rescan gear with the auto importer",
+    MISSING: "not in your latest scan (sold, extracted or in storage?)",
 }
 
 
@@ -47,17 +49,18 @@ def cmd_serve(args) -> int:
 def cmd_list(args) -> int:
     path = _save_path(args.save)
     try:
-        overview = build_overview(load_save(path))
+        save = load_save(path)
     except FileNotFoundError:
         print(f"Save file not found: {path}. Pass --save PATH.", file=sys.stderr)
         return 1
+    overview = build_overview(save, None if args.no_scan else scanner.load_scan(), appdata.load_settings())
     heroes = overview["heroes"]
     if args.hero:
-        heroes = [h for h in heroes if args.hero.lower() in h["name"].lower()]
+        heroes = [h for h in heroes if args.hero.lower() in h["displayName"].lower()]
     if not args.all:
         heroes = [h for h in heroes if h["toEquip"]]
     for hero in heroes:
-        print(f"\n{hero['name']}  ({hero['toEquip']} to equip, {hero['equipped']} already on)")
+        print(f"\n{hero['displayName']}  ({hero['toEquip']} to equip, {hero['equipped']} already on)")
         for slot in hero["slots"]:
             item = slot["item"]
             if item is None:
@@ -93,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     lst.add_argument("--save", help="save file (default: Documents/FribbelsOptimizerSaves/autosave.json)")
     lst.add_argument("--hero", help="only heroes whose name contains this")
     lst.add_argument("--all", action="store_true", help="also show heroes and slots that are already done")
+    lst.add_argument("--no-scan", action="store_true", help="ignore the app's own scan, use only the save")
     lst.add_argument("--width", type=int, default=5, help="items per row in the in-game gear list (default 5)")
     lst.set_defaults(func=cmd_list)
 

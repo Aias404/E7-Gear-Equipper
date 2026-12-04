@@ -1,0 +1,115 @@
+"""Gear scanner: capture game traffic, decode it, keep the result as the current scan."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from e7ge import appdata
+from e7ge.scanner.capture import Capture, CaptureError
+from e7ge.scanner.convert import convert_fribbels_export, convert_response
+from e7ge.scanner.decode import DecodeError, FribbelsDecoder
+
+IDLE, CAPTURING, DECODING, DONE, ERROR = "idle", "capturing", "decoding", "done", "error"
+
+
+def save_scan(result: dict, source: str) -> dict:
+    scan = {"scannedAt": time.time(), "source": source,
+            "heroes": result["heroes"], "items": result["items"]}
+    appdata.write_json(appdata.SCAN_FILE, scan)
+    return scan
+
+
+def load_scan():
+    scan = appdata.read_json(appdata.SCAN_FILE)
+    if isinstance(scan, dict) and isinstance(scan.get("items"), list):
+        return scan
+    return None
+
+
+def import_fribbels_export(data: dict) -> dict:
+    result = convert_fribbels_export(data)
+    if not result["items"]:
+        raise ValueError("No scanned gear found in that file (items need an in-game ID).")
+    return save_scan(result, "Fribbels gear.txt")
+
+
+class ScanSession:
+    """One scan at a time: start() -> the player loads into the lobby -> stop()."""
+
+    def __init__(self, decoder=None, capture_factory=Capture, on_done=None):
+        self.decoder = decoder or FribbelsDecoder()
+        self.capture_factory = capture_factory
+        self.on_done = on_done
+        self._lock = threading.Lock()
+        self._capture = None
+        self.state = IDLE
+        self.message = ""
+        self.started_at = None
+
+    def status(self) -> dict:
+        with self._lock:
+            packets = self._capture.packets if self._capture is not None else 0
+            failure = self._capture.error() if self._capture is not None and self.state == CAPTURING else None
+            if failure is not None:
+                self._capture.stop_quietly()
+                self.state, self.message = ERROR, f"Capturing stopped with an error: {failure}"
+            return {"state": self.state, "message": self.message, "packets": packets,
+                    "startedAt": self.started_at}
+
+    def start(self) -> None:
+        with self._lock:
+            if self.state in (CAPTURING, DECODING):
+                raise RuntimeError("A scan is already running.")
+            capture = self.capture_factory()
+            try:
+                capture.start()
+            except CaptureError as e:
+                self.state, self.message = ERROR, str(e)
+                raise
+            self._capture, self.state, self.message = capture, CAPTURING, ""
+            self.started_at = time.time()
+
+    def stop(self, wait: bool = False) -> None:
+        with self._lock:
+            if self.state != CAPTURING:
+                raise RuntimeError("No scan is running.")
+            try:
+                payloads = self._capture.stop()
+            except CaptureError as e:
+                self.state, self.message = ERROR, str(e)
+                return
+            self.state, self.message = DECODING, "Reading your gear, this can take up to 30 seconds…"
+        worker = threading.Thread(target=self._decode, args=(payloads,), daemon=True)
+        worker.start()
+        if wait:
+            worker.join()
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._capture is not None and self.state == CAPTURING:
+                self._capture.stop()
+            self.state, self.message = IDLE, ""
+
+    def _finish(self, state: str, message: str) -> None:
+        with self._lock:
+            self.state, self.message = state, message
+
+    def _decode(self, payloads: list) -> None:
+        if not payloads:
+            self._finish(ERROR, "No game traffic was captured. Start the scan with Epic Seven closed, "
+                                "then open it and load into the lobby before stopping. A VPN or Hyper-V can also block it.")
+            return
+        try:
+            result = convert_response(self.decoder.decode(payloads))
+        except (DecodeError, ValueError) as e:
+            self._finish(ERROR, str(e))
+            return
+        if not result["items"]:
+            self._finish(ERROR, "Traffic was captured but no gear was found. Try again: close Epic Seven, "
+                                "start the scan, then open the game and load into the lobby.")
+            return
+        save_scan(result, "scanner")
+        self._finish(DONE, f"Found {len(result['items'])} items and {len(result['heroes'])} heroes.")
+        if self.on_done:
+            self.on_done()

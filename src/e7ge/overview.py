@@ -1,44 +1,43 @@
-"""Builds the per-hero view: what each hero should wear, and where to find each piece."""
+"""Builds the hero list: what each hero wears now, what the optimizer wants, and where to find it.
+
+Sources:
+- scan: the app's own scan (current gear per in-game hero; every duplicate hero kept), optional.
+- save: a Fribbels optimizer save (the target builds), optional.
+- settings: nicknames per in-game hero and manual links optimizer hero -> in-game hero.
+
+With a scan, every scanned hero is listed and linked to its optimizer hero (manual link, else
+the only scanned hero with that name, else a vote over the optimizer's own import data).
+Without a scan, the optimizer save alone is used, like before.
+"""
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 
+from e7ge import gamedata
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
 from e7ge.stats import GEAR_SLOTS, format_stat, set_label, stat_label
 
-# Status of one slot, from the game's point of view (as of the last scan).
 EQUIPPED = "equipped"  # the hero already wears it in game
-ON_OTHER_HERO = "on_other_hero"  # another hero wears it in game
-IN_INVENTORY = "in_inventory"  # nobody wears it in game
+ON_OTHER_HERO = "on_other_hero"
+IN_INVENTORY = "in_inventory"
 IN_STORAGE = "in_storage"
-NOT_SCANNED = "not_scanned"  # no in-game ID: entered by hand / OCR, or scanned without gear
-EMPTY = "empty"  # the optimizer assigned nothing to this slot
-
-
-def build_unit_names(save: Save) -> dict[str, str]:
-    """Map in-game unit IDs to hero names.
-
-    The save doesn't store a hero's in-game ID. Right after an import every item's in-game
-    wearer and optimizer hero agree, so a vote over the items still in that state recovers
-    the mapping even after some gear was moved around in the optimizer.
-    """
-    votes: dict[str, Counter] = defaultdict(Counter)
-    for item in save.items:
-        if item.ingame_equipped_id and item.equipped_by_name:
-            votes[item.ingame_equipped_id][item.equipped_by_name] += 1
-    return {unit: c.most_common(1)[0][0] for unit, c in votes.items()}
+NOT_SCANNED = "not_scanned"  # no in-game ID
+MISSING = "missing"  # has an in-game ID but wasn't in the latest scan (sold, extracted, in storage)
+EMPTY = "empty"  # the optimizer assigned nothing (or the hero has no optimizer build)
+TODO_STATUSES = (ON_OTHER_HERO, IN_INVENTORY, IN_STORAGE, NOT_SCANNED, MISSING)
 
 
 def item_summary(item: Item) -> dict:
     main = item.main or {}
+    set_key = item.set[:-3].lower() if item.set and item.set.endswith("Set") else None
     return {
         "id": item.id,
         "ingameId": item.ingame_id,
         "gear": item.gear,
         "set": set_label(item.set),
-        "setKey": item.set,
+        "setKey": set_key,
         "rank": item.rank,
         "level": item.level,
         "enhance": item.enhance,
@@ -50,81 +49,220 @@ def item_summary(item: Item) -> dict:
     }
 
 
-def _slot_entry(slot: str, hero: Hero, item: Item | None, locator: Locator, unit_names: dict[str, str],
-                hero_unit_id: str | None) -> dict:
-    entry = {"slot": slot, "item": None, "status": EMPTY, "currentOwner": None, "location": None}
-    if item is None:
-        return entry
-    entry["item"] = item_summary(item)
+def _vote_units(save: Save | None) -> dict:
+    """optimizer hero ID -> in-game unit ID, from what the optimizer recorded at its last import."""
+    votes: dict[str, Counter] = defaultdict(Counter)
+    if save:
+        for item in save.items:
+            if item.ingame_equipped_id and item.equipped_by_id:
+                votes[item.equipped_by_id][item.ingame_equipped_id] += 1
+    return votes
 
-    if not item.ingame_id:
-        entry["status"] = NOT_SCANNED
-    elif item.storage:
-        entry["status"] = IN_STORAGE
-    elif item.ingame_equipped_id is None:
-        entry["status"] = IN_INVENTORY
-    elif hero_unit_id is not None and item.ingame_equipped_id == hero_unit_id:
-        entry["status"] = EQUIPPED
-    elif hero_unit_id is None and unit_names.get(item.ingame_equipped_id) == hero.name:
-        entry["status"] = EQUIPPED
-    else:
-        entry["status"] = ON_OTHER_HERO
-        entry["currentOwner"] = unit_names.get(item.ingame_equipped_id) or f"unit #{item.ingame_equipped_id}"
 
-    location = locator.locate(item)
+def _greedy_match(votes: dict, allowed=None) -> dict:
+    """Pair optimizer heroes with units, strongest evidence first, each unit used once."""
+    pairs = sorted(((n, h, u) for h, c in votes.items() for u, n in c.items()
+                    if allowed is None or u in allowed.get(h, ())), key=lambda p: -p[0])
+    result, taken = {}, set()
+    for _, h, u in pairs:
+        if h not in result and u not in taken:
+            result[h] = u
+            taken.add(u)
+    return result
+
+
+def _link_heroes(units: list[dict], save: Save | None, links: dict) -> dict:
+    """optimizer hero ID -> unit ID."""
+    if not save:
+        return {}
+    unit_ids = {u["unitId"] for u in units}
+    by_name: dict[str, list[str]] = defaultdict(list)
+    for u in units:
+        by_name[u["name"]].append(u["unitId"])
+    votes = _vote_units(save)
+    result: dict[str, str] = {}
+    taken: set[str] = set()
+    hero_ids = {h.id for h in save.heroes}
+    for hero_id, unit_id in links.items():
+        if hero_id in hero_ids and unit_id in unit_ids and unit_id not in taken:
+            result[hero_id] = unit_id
+            taken.add(unit_id)
+    open_heroes = [h for h in save.heroes if h.id not in result and links.get(h.id) != ""]  # "" = unlinked on purpose
+    candidates = {h.id: [u for u in by_name.get(h.name, []) if u not in taken] for h in open_heroes}
+    # Several scanned heroes with this name: use the optimizer's own import data to tell them apart.
+    ambiguous = {h: set(c) for h, c in candidates.items() if len(c) > 1}
+    for h, u in _greedy_match({h: votes.get(h, Counter()) for h in ambiguous}, ambiguous).items():
+        result[h] = u
+        taken.add(u)
+    for h in open_heroes:
+        if h.id in result:
+            continue
+        left = [u for u in candidates[h.id] if u not in taken]
+        if len(left) == 1 and len(candidates[h.id]) == 1:
+            result[h.id] = left[0]
+            taken.add(left[0])
+    return result
+
+
+def _display_names(units: list[dict], nicknames: dict) -> dict:
+    """unit ID -> name shown in the list: nickname, or 'Aki #2' for duplicates."""
+    by_name: dict[str, list[dict]] = defaultdict(list)
+    for u in units:
+        by_name[u["name"]].append(u)
+    names = {}
+    for name, group in by_name.items():
+        group.sort(key=lambda u: (len(u["unitId"]), u["unitId"]))  # numeric order for numeric IDs
+        for n, u in enumerate(group, 1):
+            names[u["unitId"]] = name if len(group) == 1 else f"{name} #{n}"
+    for uid, nick in nicknames.items():
+        if uid in names and nick:
+            names[uid] = nick
+    return names
+
+
+def _locate(entry: dict, location) -> None:
     if location is not None:
-        entry["location"] = {
-            "sortBy": location.substat,
-            "sortByLabel": stat_label(location.substat),
-            "index": location.index,
-            "total": location.total,
-        }
-    return entry
+        entry["location"] = {"sortBy": location.substat, "sortByLabel": stat_label(location.substat),
+                             "index": location.index, "total": location.total}
 
 
-def build_overview(save: Save) -> dict:
-    locator = Locator(save.items)
-    unit_names = build_unit_names(save)
-    name_to_unit = {}
-    for unit, name in unit_names.items():
-        name_to_unit.setdefault(name, unit)
+def build_overview(save: Save | None = None, scan: dict | None = None, settings: dict | None = None) -> dict:
+    settings = settings or {}
+    nicknames = settings.get("nicknames") or {}
+    links = settings.get("links") or {}
 
-    by_hero: dict[str, dict[str, Item]] = defaultdict(dict)
-    items_by_id = {i.id: i for i in save.items if i.id}
-    for item in save.items:
-        if item.equipped_by_id and item.gear in GEAR_SLOTS:
-            by_hero[item.equipped_by_id][item.gear] = item
+    # Current state of the game: from the scan when there is one, else from the optimizer save.
+    if scan:
+        current_items = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)]
+        units = [dict(u) for u in scan.get("heroes") or [] if isinstance(u, dict) and u.get("unitId")]
+    else:
+        current_items = list(save.items) if save else []
+        units = []
+    by_ingame = {i.ingame_id: i for i in current_items if i.ingame_id}
+    locator = Locator(current_items)
 
-    heroes = []
-    for hero in save.heroes:
-        assigned = dict(by_hero.get(hero.id, {}))
-        # Fall back to the copy stored on the hero for slots the item list doesn't cover.
-        for slot, stored in hero.equipment.items():
-            if slot not in assigned:
-                if str(stored.get("id") or "") not in items_by_id:
-                    assigned[slot] = Item.from_json(stored)
-        unit_id = name_to_unit.get(hero.name)
-        slots = [_slot_entry(s, hero, assigned.get(s), locator, unit_names, unit_id) for s in GEAR_SLOTS]
+    opt_heroes: list[Hero] = list(save.heroes) if save else []
+    if scan:
+        hero_to_unit = _link_heroes(units, save, links)
+    else:
+        # No scan: units are only known through the optimizer's own import data.
+        hero_to_unit = _greedy_match(_vote_units(save))
+    unit_to_hero = {u: h for h, u in hero_to_unit.items()}
+
+    # Optimizer targets per optimizer hero.
+    targets: dict[str, dict[str, Item]] = defaultdict(dict)
+    if save:
+        ids = {i.id for i in save.items if i.id}
+        for item in save.items:
+            if item.equipped_by_id and item.gear in GEAR_SLOTS:
+                targets[item.equipped_by_id][item.gear] = item
+        for h in opt_heroes:
+            for slot, stored in h.equipment.items():
+                if slot not in targets[h.id] and str(stored.get("id") or "") not in ids:
+                    targets[h.id][slot] = Item.from_json(stored)
+
+    # Current gear per unit.
+    worn: dict[str, dict[str, Item]] = defaultdict(dict)
+    for item in current_items:
+        if item.ingame_equipped_id and item.gear in GEAR_SLOTS:
+            worn[item.ingame_equipped_id][item.gear] = item
+
+    # Entries: one per scanned unit, plus optimizer heroes not linked to any unit.
+    entries = []
+    if scan:
+        names = _display_names(units, nicknames)
+        for u in units:
+            entries.append({"key": "u:" + u["unitId"], "unitId": u["unitId"], "name": u["name"],
+                            "displayName": names[u["unitId"]], "nickname": nicknames.get(u["unitId"]),
+                            "stars": u.get("stars"), "awaken": u.get("awaken"), "code": u.get("code"),
+                            "heroId": unit_to_hero.get(u["unitId"])})
+    else:
+        names = {}
+    opt_by_id = {h.id: h for h in opt_heroes}
+    for h in opt_heroes:
+        if scan and h.id in hero_to_unit:
+            continue
+        uid = hero_to_unit.get(h.id) if not scan else None
+        entries.append({"key": "h:" + h.id, "unitId": uid, "name": h.name, "displayName": h.name,
+                        "nickname": None, "stars": h.stars, "awaken": None, "code": None, "heroId": h.id,
+                        "notScanned": bool(scan)})
+    if not scan:
+        names = {e["unitId"]: e["displayName"] for e in entries if e["unitId"]}
+
+    # Which optimizer heroes could be linked to which units (for the link picker).
+    same_name_units = defaultdict(list)
+    for u in units:
+        same_name_units[u["name"]].append(u["unitId"])
+
+    heroes_out = []
+    for e in entries:
+        hero = opt_by_id.get(e["heroId"]) if e["heroId"] else None
+        info = gamedata.lookup(e["name"], e.get("code"))
+        uid = e["unitId"]
+        slots = []
+        for slot in GEAR_SLOTS:
+            entry = {"slot": slot, "item": None, "current": None, "status": EMPTY,
+                     "currentOwner": None, "location": None}
+            now = worn.get(uid, {}).get(slot) if uid else None
+            if now is not None:
+                entry["current"] = item_summary(now)
+            target = targets.get(hero.id, {}).get(slot) if hero else None
+            if target is not None:
+                fresh = by_ingame.get(target.ingame_id) if target.ingame_id else None
+                shown = fresh or target
+                entry["item"] = item_summary(shown)
+                if not target.ingame_id:
+                    entry["status"] = NOT_SCANNED
+                elif fresh is None:
+                    entry["status"] = MISSING
+                elif fresh.storage:
+                    entry["status"] = IN_STORAGE
+                elif not fresh.ingame_equipped_id:
+                    entry["status"] = IN_INVENTORY
+                elif uid is not None and fresh.ingame_equipped_id == uid:
+                    entry["status"] = EQUIPPED
+                else:
+                    entry["status"] = ON_OTHER_HERO
+                    entry["currentOwner"] = names.get(fresh.ingame_equipped_id) or f"unit #{fresh.ingame_equipped_id}"
+                if fresh is not None and entry["status"] != EQUIPPED:
+                    _locate(entry, locator.locate(fresh))
+            slots.append(entry)
         counts = Counter(s["status"] for s in slots)
-        heroes.append({
-            "id": hero.id,
-            "name": hero.name,
-            "stars": hero.stars,
-            "rarity": hero.rarity,
-            "attribute": hero.attribute,
-            "role": hero.role,
-            "stats": hero.stats,
+        link_options = []
+        if scan and save:
+            # Optimizer heroes this unit could be linked to: same name first, then all others.
+            link_options = [{"heroId": h.id, "name": h.name} for h in opt_heroes if h.name == e["name"]]
+        heroes_out.append({
+            "key": e["key"],
+            "unitId": uid,
+            "heroId": e["heroId"],
+            "name": e["name"],
+            "displayName": e["displayName"],
+            "nickname": e["nickname"],
+            "duplicate": len(same_name_units.get(e["name"], [])) > 1,
+            "notScanned": e.get("notScanned", False),
+            "stars": e["stars"],
+            "awaken": e["awaken"],
+            "element": info.get("element"),
+            "role": info.get("role") or (hero.role if hero else None),
+            "rarity": info.get("rarity") or (hero.rarity if hero else None),
+            "iconCode": info.get("code") if info.get("icon") else None,
+            "stats": hero.stats if hero else {},
+            "hasBuild": hero is not None,
+            "linkOptions": link_options,
             "slots": slots,
-            "toEquip": sum(counts[s] for s in (ON_OTHER_HERO, IN_INVENTORY, IN_STORAGE, NOT_SCANNED)),
+            "toEquip": sum(counts[s] for s in TODO_STATUSES),
             "equipped": counts[EQUIPPED],
             "assigned": sum(1 for s in slots if s["status"] != EMPTY),
+            "wearing": sum(1 for s in slots if s["current"]),
         })
 
-    scanned = sum(1 for i in save.items if i.ingame_id)
     return {
-        "savePath": str(save.path) if save.path else None,
-        "heroCount": len(heroes),
-        "itemCount": len(save.items),
-        "scannedItemCount": scanned,
-        "heroes": heroes,
+        "savePath": str(save.path) if save and save.path else None,
+        "scan": {"scannedAt": scan.get("scannedAt"), "source": scan.get("source"),
+                 "itemCount": len(current_items), "heroCount": len(units)} if scan else None,
+        "heroCount": len(heroes_out),
+        "itemCount": len(current_items),
+        "scannedItemCount": sum(1 for i in current_items if i.ingame_id),
+        "heroes": heroes_out,
     }
