@@ -68,6 +68,7 @@ class GearListScreen:
     covered: bool = False  # a dialog lies over the screen
     sort_popup: dict | None = None  # the Substat 1 list, when it's open
     hero_panel: dict | None = None  # the hero's gear and stats, when no item is selected
+    pending: bool = False  # the left side is still moving, so it wasn't read yet (watch mode)
 
     def as_dict(self) -> dict:
         return {"width": self.width, "height": self.height, "isGearList": self.is_gear_list, "slot": self.slot,
@@ -285,7 +286,8 @@ def row_bottoms(img, sc=None) -> list:
     return ys
 
 
-def read_cells(img, sc=None) -> list:
+def read_cells(img, sc=None, values: bool = True) -> list:
+    """The visible squares. Without values the numbers under them aren't read (much faster)."""
     if sc is None:
         sc = _Scale(img.shape[1], img.shape[0])
     cells = []
@@ -294,7 +296,8 @@ def read_cells(img, sc=None) -> list:
             cell = Cell(row, col, (x0, yb - sc(CELL_H), x1, yb))
             _read_cell(img, sc, cell)
             cells.append(cell)
-    _read_values(img, sc, cells)
+    if values:
+        _read_values(img, sc, cells)
     return cells
 
 
