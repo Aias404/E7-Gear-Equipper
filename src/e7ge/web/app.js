@@ -31,6 +31,7 @@ const state = {
   pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
   gameHeroes: null,
   reading: null, // last gear-list read: { key, busy | result + at | error }
+  watch: null, // watch mode: { key, running, seq, frameSeq, result, error, readMs }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -236,27 +237,108 @@ function heroTools(hero) {
 // ---- reading the game's gear list (only reads the screen; never clicks) ----
 function gameCheck(hero) {
   if (!hero.hasBuild || !hero.slots.some((s) => s.item)) return "";
+  const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
+  const buttons = w
+    ? `<button type="button" id="watchStop" class="watching">■ Stop watching</button>`
+    : `<button type="button" id="watchStart" title="Read the game 5 times a second and keep these instructions up to date">Watch</button>
+       <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""}>Read gear list</button>`;
+  const frame = w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
+  return `<section class="game-check"><div class="game-check-head"><span class="find-title">Check in game</span>
+    <span class="game-check-buttons">${buttons}</span></div><div class="read-body">${gameCheckBody(hero)}</div>
+    ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the planned item marked">` : ""}</section>`;
+}
+
+function gameCheckBody(hero) {
+  const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
+  if (w) {
+    const head = `<div class="read-when">Watching the game${w.readMs ? ` · last read took ${w.readMs} ms` : ""}. It only reads; it never clicks.</div>`;
+    if (w.error) return head + `<div class="read-msg bad">${esc(w.error)}</div>`;
+    if (!w.result) return head + `<div class="note">Starting…</div>`;
+    return head + resultBlock(w.result, hero);
+  }
   const r = state.reading && state.reading.key === hero.key ? state.reading : null;
-  let body = `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game and pick a slot tab.
-    The app reads the game window, finds the planned item for that slot and checks the item you selected.</div>`;
-  if (r && r.busy) body = `<div class="note">Reading the game screen…</div>`;
-  else if (r && r.error) body = `<div class="read-msg bad">${esc(r.error)}</div>`;
-  else if (r && r.result) {
-    const res = r.result, sel = res.selected;
+  if (r && r.busy) return `<div class="note">Reading the game screen…</div>`;
+  if (r && r.error) return `<div class="read-msg bad">${esc(r.error)}</div>`;
+  if (r && r.result) {
+    const res = r.result;
     const slot = res.screen.slot ? `<b>${esc(res.screen.slot)}</b> tab` : "the game screen";
-    let check = "";
-    if (sel && sel.comparison && res.planned) {
-      const ok = sel.isPlanned;
-      const d = sel.details || {};
-      check = `<div class="read-check ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} Selected: ${esc(d.set ? d.set.replace(/Set$/, "") : "")} ${esc(d.gear || "")}
-        ${d.main ? `· ${esc(d.main.value)}${d.main.type.endsWith("Percent") ? "%" : ""}` : ""}${d.wornBy ? ` · worn by ${esc(d.wornBy)}` : ""}</div>`;
-    }
-    body = `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>
-      <ul class="read-msgs">${res.messages.map((m) => `<li class="${m.startsWith("✓") ? "ok" : m.startsWith("✗") ? "bad" : ""}">${esc(m)}</li>`).join("")}</ul>${check}${heroPanelBlock(res.heroPanel, hero)}
+    return `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>${resultBlock(res, hero)}
       <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
   }
-  return `<section class="game-check"><div class="game-check-head"><span class="find-title">Check in game</span>
-    <button type="button" id="readGearList" ${r && r.busy ? "disabled" : ""}>Read gear list</button></div>${body}</section>`;
+  return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game and pick a slot tab.
+    <b>Read gear list</b> reads the game window once; <b>Watch</b> keeps reading it 5 times a second while you scroll and click.
+    The app finds the planned item for that slot and checks the item you selected.</div>`;
+}
+
+function resultBlock(res, hero) {
+  const sel = res.selected;
+  let check = "";
+  if (sel && sel.comparison && res.planned) {
+    const ok = sel.isPlanned;
+    const d = sel.details || {};
+    check = `<div class="read-check ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} Selected: ${esc(d.set ? d.set.replace(/Set$/, "") : "")} ${esc(d.gear || "")}
+      ${d.main ? `· ${esc(d.main.value)}${d.main.type.endsWith("Percent") ? "%" : ""}` : ""}${d.wornBy ? ` · worn by ${esc(d.wornBy)}` : ""}</div>`;
+  }
+  return `<ul class="read-msgs">${res.messages.map((m) => `<li class="${m.startsWith("✓") ? "ok" : m.startsWith("✗") ? "bad" : ""}">${esc(m)}</li>`).join("")}</ul>${check}${heroPanelBlock(res.heroPanel, hero)}`;
+}
+
+// ---- watch mode: the server reads the game every 0.2 s; the page asks for the latest result as often ----
+async function startWatch() {
+  const key = state.selected;
+  state.reading = null;
+  try {
+    const st = await call("/api/watch/start", { heroKey: key });
+    state.watch = { key, running: st.running, seq: 0, frameSeq: 0, result: null, error: null };
+    hideMessage();
+    renderDetail();
+    pollWatch();
+  } catch (err) { showMessage(err.message); }
+}
+async function stopWatch() {
+  if (state.watch) state.watch.running = false;
+  try { await call("/api/watch/stop", {}); } catch { /* the server may be gone */ }
+  if (state.selected) renderDetail();
+}
+async function pollWatch() {
+  const w = state.watch;
+  if (!w || !w.running) return;
+  let st;
+  try { st = await call("/api/watch/status"); } catch { st = null; }
+  if (state.watch !== w || !w.running) return;
+  if (!st || !st.running || st.heroKey !== w.key) {
+    w.running = false;
+    if (st && st.error) showMessage(st.error);
+    renderDetail();
+    return;
+  }
+  if (st.seq !== w.seq) {
+    w.seq = st.seq; w.error = st.error; w.readMs = st.readMs;
+    const recorded = st.result && st.result.recorded && st.result !== w.result && (!w.result || w.result.recorded !== st.result.recorded);
+    if (st.result) { w.result = st.result; if (!st.error) w.frameSeq = st.seq; }
+    updateGameCheck();
+    if (recorded) load(); // the scan changed: slot cards and the hero list show it
+  }
+  setTimeout(pollWatch, 200);
+}
+// Update the panel without rebuilding the page; swap the picture only once the new one has loaded.
+function updateGameCheck() {
+  const hero = selectedHero();
+  const body = document.querySelector(".game-check .read-body");
+  if (!hero || !body) return;
+  body.innerHTML = gameCheckBody(hero);
+  const w = state.watch;
+  if (!w || !w.frameSeq) return;
+  const url = `/api/watch/frame.jpg?seq=${w.frameSeq}`;
+  let img = $("watchFrame");
+  if (!img) {
+    img = document.createElement("img");
+    img.className = "capture"; img.id = "watchFrame"; img.alt = "The game screen as read, with the planned item marked";
+    document.querySelector(".game-check").appendChild(img);
+  }
+  if (img.getAttribute("src") === url) return;
+  const next = new Image();
+  next.onload = () => { if ($("watchFrame")) $("watchFrame").src = url; };
+  next.src = url;
 }
 
 // What the hero wears in game (top left of the screen) and its stats next to the optimizer's.
@@ -291,6 +373,7 @@ async function readGearList() {
 function renderDetail() {
   const ov = state.overview;
   const hero = ov && ov.heroes.find((h) => h.key === state.selected);
+  if (state.watch && state.watch.running && state.watch.key !== state.selected) stopWatch(); // another hero opened
   if (!hero) return;
   const todo = hero.slots.filter((s) => TODO.has(s.status));
   const left = remaining(hero);
@@ -495,6 +578,8 @@ $("detail").addEventListener("change", async (e) => {
 $("detail").addEventListener("click", (e) => {
   if (e.target.id === "detectGameSize") return detectGameSize();
   if (e.target.id === "readGearList") return readGearList();
+  if (e.target.id === "watchStart") return startWatch();
+  if (e.target.id === "watchStop") return stopWatch();
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   if (e.target.closest("button[data-back]")) {
@@ -639,6 +724,10 @@ $("gearTxtInput").addEventListener("change", async (e) => {
 state.route = parseRoute();
 if (state.route.key) state.selected = state.route.key;
 load();
+// Still watching from before the page was reloaded? Pick it up again.
+call("/api/watch/status").then((st) => {
+  if (st.running && st.heroKey) { state.watch = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, result: null }; pollWatch(); }
+}).catch(() => {});
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
   const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");

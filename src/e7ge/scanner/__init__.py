@@ -27,6 +27,26 @@ def load_scan():
     return None
 
 
+def record_equip(ingame_id: str, unit_id: str) -> bool:
+    """Write into the scan that a unit now wears an item (seen in the game after pressing Change).
+    The unit's previous item of that slot goes back to the inventory. False if the scan lacks either."""
+    scan = load_scan()
+    if not scan:
+        return False
+    target = next((d for d in scan["items"] if isinstance(d, dict) and str(d.get("ingameId")) == str(ingame_id)), None)
+    if target is None or not any(isinstance(u, dict) and str(u.get("unitId")) == str(unit_id)
+                                 for u in scan.get("heroes") or []):
+        return False
+    for d in scan["items"]:
+        if isinstance(d, dict) and d is not target and d.get("gear") == target.get("gear") \
+                and str(d.get("ingameEquippedId")) == str(unit_id):
+            d["ingameEquippedId"] = ""
+    target["ingameEquippedId"] = str(unit_id)
+    scan["equipsSeen"] = int(scan.get("equipsSeen") or 0) + 1
+    appdata.write_json(appdata.SCAN_FILE, scan)
+    return True
+
+
 def import_fribbels_export(data: dict) -> dict:
     result = convert_fribbels_export(data)
     if not result["items"]:

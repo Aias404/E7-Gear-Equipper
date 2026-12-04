@@ -205,3 +205,5 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .stat-compare td { padding: 1px 10px; text-align: right; }
 .stat-compare td:first-child { text-align: left; color: var(--muted); }
 .stat-compare tr.off td:not(:first-child) { color: var(--warn); }
+.game-check-buttons { display: flex; gap: 8px; }
+.game-check button.watching { border-color: var(--ok); color: var(--ok); }

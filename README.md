@@ -80,6 +80,8 @@ It also helps along the way:
 - With no item selected, it reads the hero's own six items at the top left and the stats column. Per slot, ✗ means the hero's item has a different rank or set than the plan, ✓ means it fits and the scan says it's equipped, and ? means it fits but isn't confirmed (many items share a rank and set). The set icon of the Hit set is often not recognised there; that never causes a ✗. Next to that, a small table puts the hero's stats in game next to the optimizer's. When everything is on, it says so. A small difference (for example Attack) can come from the artifact or other bonuses the optimizer counts differently; a big one means an item isn't the planned one.
 - If a dialog lies over the screen, it reads nothing else and asks you to close it first.
 
+**Watch** does the same without clicking anything in the app: it reads the game five times a second and keeps the instructions and the picture up to date while you sort, scroll and click in the game. While the list moves, the position updates right away; the numbers under the items and the details on the left fill in once it stops moving. When you press **Change** in the game and the details then show the planned item worn by this hero, the app writes that into your scan, so the slot shows as equipped without a new scan. Click **■ Stop watching** when you're done; it also stops by itself when you open another hero or close the page. It only reads the screen; it never clicks.
+
 The position hints come from your last scan, so they can be off if your gear changed since. The ✓ check reads the item itself, so trust it over the position. The app also warns when the game shows another hero than the page.
 
 Window size: everything is read correctly down to 1024 × 576. Below that the item details start to be misread, so the app warns below 1152 × 648. The default 1493 × 840 works well.
@@ -147,7 +149,7 @@ py -3.15 -m pytest
 3. ✅ Move builds between heroes, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
 5. Screen reading of the Steam client (English): recognise screens, read item stats. No clicking. Done so far: **Capture game screen**, and **Read gear list** (finds the planned item in the gear list and checks the selected item).
-6. Watch mode: the app keeps reading the game and updates the instructions as you click.
+6. Watch mode: the app keeps reading the game and updates the instructions as you click. Done: **Watch** (5 reads a second, equips seen in the game are saved in the scan).
 7. Automatic equipping, one hero at a time first: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
 
 Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads.

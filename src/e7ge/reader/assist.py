@@ -77,6 +77,8 @@ def explain(screen: gearlist.GearListScreen, items: list, target, wearer: str | 
 
     if screen.details:
         _explain_selected(screen.details, items, target, wearer, out, say)
+    elif screen.pending:
+        say("Reading the left side once it stops moving…")
     elif target is not None and screen.sort_popup is None and not already_worn:
         say("No item is selected yet.")
     if screen.hero_panel:
@@ -181,6 +183,76 @@ def _explain_hero_panel(panel, hero_slots, hero_stats, out, say) -> None:
                 + ", ".join(f"{s['label']} {s['game']:g} (optimizer {s['plan']:g})" for s in off)
                 + ". A small difference can come from the artifact or other bonuses; a big one means an item "
                 "isn't the planned one.")
+
+
+class HeroContext:
+    """One hero's plan and the latest scan, ready to explain any reading of the gear list.
+
+    `hero` is the hero's entry from the overview; `items` the scan's items (or the save's);
+    `unit_names` maps in-game unit IDs to hero names (empty without a scan).
+    """
+
+    def __init__(self, hero: dict, items: list, unit_names: dict, has_scan: bool):
+        self.hero, self.items, self.unit_names, self.has_scan = hero, items, unit_names, has_scan
+        self.by_ingame = {i.ingame_id: i for i in items if i.ingame_id}
+        stats = hero.get("stats") or {}
+        # Stats of a moved build are the source hero's, so they are only compared on the hero itself.
+        # All zero: Fribbels hasn't worked them out for this hero.
+        self.plan_stats = None if hero.get("movedFrom") or not any(stats.values()) else stats
+
+    def slot_entry(self, slot: str | None) -> dict | None:
+        return next((s for s in self.hero["slots"] if s["slot"] == slot), None)
+
+    def target(self, slot: str | None):
+        planned = (self.slot_entry(slot) or {}).get("item") or {}
+        return self.by_ingame.get(planned.get("ingameId")) if planned.get("ingameId") else None
+
+    def explain(self, shown: gearlist.GearListScreen) -> dict:
+        hero = self.hero
+        entry = self.slot_entry(shown.slot)
+        planned = (entry or {}).get("item") or {}
+        target = self.target(shown.slot)
+        suggested = ((entry or {}).get("location") or {}).get("sortBy")
+        wearer = self.unit_names.get(target.ingame_equipped_id) if target and target.ingame_equipped_id else None
+        result = explain(shown, self.items, target, wearer if self.has_scan else None, suggested, hero["name"],
+                         hero["slots"] if hero.get("hasBuild") else None, self.plan_stats,
+                         already_worn=(entry or {}).get("status") == "equipped")
+        if shown.is_gear_list and not shown.covered and entry is not None:
+            slot = shown.slot.lower()
+            first = 1 if result.get("wrongHero") else 0  # the wrong-hero warning stays on top
+            if not planned:
+                result["messages"].insert(first, f"{hero['displayName']} has no planned {slot}.")
+            elif target is None:
+                result["messages"].insert(first, f"The planned {slot} isn't in the latest scan, so it can't be "
+                                                 "found in the list.")
+            elif entry["status"] == "equipped":
+                result["messages"].insert(first, f"{hero['displayName']} already wears the planned {slot}.")
+        result["hero"] = {"key": hero["key"], "name": hero["displayName"]}
+        result["planned"] = planned or None
+        result["pending"] = shown.pending
+        return result
+
+    def confirmed_equip(self, shown: gearlist.GearListScreen, result: dict):
+        """The planned item, if the game now shows it worn by this hero while the scan doesn't know yet.
+
+        Seen in the details panel after pressing Change: the selected item is the planned one and
+        "worn by" names this hero. Not when its previous wearer has the same name (a duplicate hero:
+        the name can't tell them apart), and not without a scan or a unit ID to record it on.
+        """
+        sel = result.get("selected") or {}
+        details = sel.get("details") or {}
+        unit = self.hero.get("unitId")
+        target = self.target(shown.slot)
+        if not (self.has_scan and unit and target and sel.get("isPlanned") and details.get("equipped")):
+            return None
+        if not details.get("wornBy") or not same_hero(details["wornBy"], self.hero["name"]):
+            return None
+        if target.ingame_equipped_id == unit:
+            return None  # the scan knows already
+        before = self.unit_names.get(target.ingame_equipped_id) if target.ingame_equipped_id else None
+        if before and match._norm(before) == match._norm(self.hero["name"]):
+            return None
+        return target
 
 
 def mark(img, result: dict):
