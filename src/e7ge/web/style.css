@@ -3,6 +3,7 @@
   --text: #e6e8ef; --muted: #9aa1b5; --accent: #e0b24f; --accent-2: #6fa8ff;
   --ok: #4fbf7f; --warn: #e0b24f; --bad: #e46a6a; --info: #6fa8ff;
   --radius: 8px;
+  --rank-epic: #e5484d; --rank-heroic: #a970ff; --rank-low: #4c9aff;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 * { box-sizing: border-box; }
@@ -63,6 +64,8 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .hero-list .sub img.icon { width: 14px; height: 14px; }
 .portrait { width: 36px; height: 36px; border-radius: 6px; background: var(--panel-2); flex: none; object-fit: cover; }
 .portrait.big { width: 64px; height: 64px; border-radius: 10px; }
+.sort-val { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.sort-val small { color: var(--muted); font-weight: 400; }
 .pill { font-size: 12px; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
 .pill.todo { background: rgba(224,178,79,.15); color: var(--warn); }
 .pill.done { background: rgba(79,191,127,.15); color: var(--ok); }
@@ -82,7 +85,13 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .progress { color: var(--muted); margin-bottom: 14px; }
 .note-box { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 14px; color: var(--muted); }
 
-.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.slots { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, auto); grid-auto-flow: column; gap: 14px; max-width: 1100px; }
+.slot.rank-epic { border-left: 4px solid var(--rank-epic); }
+.slot.rank-heroic { border-left: 4px solid var(--rank-heroic); }
+.slot.rank-low { border-left: 4px solid var(--rank-low); }
+.rank.rank-epic { color: var(--rank-epic); }
+.rank.rank-heroic { color: var(--rank-heroic); }
+.rank.rank-low { color: var(--rank-low); }
 .slot {
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 14px; display: flex; flex-direction: column; gap: 8px;
@@ -133,5 +142,6 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   .layout { grid-template-columns: 1fr; }
   .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
   .hero-list { max-height: 260px; }
+  .slots { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; }
   .topbar { flex-wrap: wrap; }
 }
