@@ -207,3 +207,35 @@ def test_undo_removes_hero_created_for_the_move(server):
     assert created["name"] == "Aki"
     ov = _post(base, "/api/settings", {"undoMove": {"heroId": created["heroId"]}})
     assert not any(o["created"] for o in ov["optimizerHeroes"]) and ov["moveCount"] == 0
+
+
+def _write_save(save_path, data, when):
+    import os
+    save_path.write_text(json.dumps(data))
+    os.utime(save_path, (when, when))
+
+
+def test_hero_added_in_fribbels_before_export_is_used_not_copied(server, save_dict):
+    base, save_path = server
+    items = [i for i in save_dict["items"] if i.get("ingameId")]
+    _post(base, "/api/scan/import", {"items": items, "heroes": [
+        {"id": "1001", "name": "Ruele of Light"}, {"id": "2001", "name": "Aki"}]})
+    ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toUnitId": "2001"}})
+    assert next(h for h in ov["heroes"] if h["unitId"] == "2001")["createdHere"]
+
+    # The user adds Aki in Fribbels by hand before exporting; Fribbels gives it its own ID.
+    data = json.loads(save_path.read_text())
+    data["heroes"].append({"id": "fribbels-aki", "name": "Aki", "rarity": 5, "stars": 6, "artifactName": "Kept"})
+    _write_save(save_path, data, 5)
+    ov = json.loads(_get(base + "/api/overview")[1])
+    aki = next(h for h in ov["heroes"] if h["unitId"] == "2001")
+    assert aki["heroId"] == "fribbels-aki" and not aki["createdHere"]
+    assert aki["movedFrom"] == "Ruele of Light" and aki["assigned"] == 5 and ov["moveCount"] == 1
+
+    exported = json.loads(open(_post(base, "/api/export/fribbels-save", {})["path"], encoding="utf-8").read())
+    akis = [h for h in exported["heroes"] if h["name"] == "Aki"]
+    assert len(akis) == 1 and akis[0]["id"] == "fribbels-aki" and akis[0]["artifactName"] == "Kept"
+    assert akis[0]["equipment"]["Helmet"]["id"] == "uuid-2"
+
+    _write_save(save_path, exported, 10)
+    assert json.loads(_get(base + "/api/overview")[1])["moveCount"] == 0

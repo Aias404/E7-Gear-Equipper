@@ -36,7 +36,7 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 
 On a hero's page, click **Move build to another hero…**. A page opens with your heroes, with search and element/class filters; pick who gets the build (e.g. move Peira's build to Moro). The app then shows that gear as Moro's plan, with where to find each piece, and Peira's page says where her build went (**Undo** puts it back). Moro's old planned pieces are taken off the plan.
 
-Heroes Fribbels doesn't have yet are fine: they're marked *not in Fribbels — will be added*, and the export adds them to Fribbels. Under **Create a new hero** you can search every hero in Fribbels' hero list to create one you didn't scan.
+Heroes Fribbels doesn't have yet are fine: they're marked *not in Fribbels — will be added*, and the export adds them to Fribbels. If you add that hero in Fribbels yourself before exporting, the app uses the one you added instead of making a second copy. Under **Create a new hero** you can search every hero in Fribbels' hero list to create one you didn't scan.
 
 To get the moves into Fribbels, use **Menu → Export to Fribbels**. It writes your optimizer save, with the moves applied, as a new file next to your autosave (`…-e7ge-export.json`). In Fribbels: **Importer** tab → **Save / Load optimizer data** → **Load data**, and pick that file. Once Fribbels' autosave has the moved builds, the moves disappear from the app by themselves.
 
