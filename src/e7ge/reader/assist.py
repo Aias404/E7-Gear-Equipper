@@ -39,14 +39,23 @@ def same_hero(read: str, name: str) -> bool:
 
 
 def explain(screen: gearlist.GearListScreen, items: list, target, wearer: str | None = None,
-            suggested: str | None = None, hero_name: str | None = None) -> dict:
-    """Everything the page shows, from what was read. `target` is the planned item (scan copy)."""
+            suggested: str | None = None, hero_name: str | None = None, hero_slots: list | None = None,
+            hero_stats: dict | None = None, already_worn: bool = False) -> dict:
+    """Everything the page shows, from what was read. `target` is the planned item (scan copy);
+    `hero_slots` and `hero_stats` are the hero's plan from the overview (for the final check).
+    `already_worn`: the scan has the planned item on this hero, so there's nothing to find."""
     out = {"screen": {"isGearList": screen.is_gear_list, "slot": screen.slot, "hero": screen.hero,
                       "sortedByStat": screen.sorted_by_stat, "width": screen.width, "height": screen.height},
-           "messages": [], "order": None, "target": None, "selected": None, "ok": False}
+           "messages": [], "order": None, "target": None, "selected": None, "ok": False,
+           "sortPopup": screen.sort_popup, "popupBox": None, "heroPanel": None}
     say = out["messages"].append
     if not screen.is_gear_list:
         say("This isn't the Manage Equipment screen. Open it in the game, then read again.")
+        return out
+    if screen.covered:
+        out["covered"] = True
+        say("Something lies over the game screen (a dialog or a popup?), so nothing else was read. "
+            "Finish or close it, then read again.")
         return out
     if screen.width < MIN_WIDTH:
         say(f"The game window is small ({screen.width} × {screen.height}); below {MIN_WIDTH} × {MIN_WIDTH * 9 // 16} "
@@ -60,6 +69,40 @@ def explain(screen: gearlist.GearListScreen, items: list, target, wearer: str | 
         say(f"The game shows the {screen.slot} tab; the planned item is a {target.gear.lower()}. "
             f"Open the {target.gear} tab, then read again.")
         return out
+
+    if screen.sort_popup is not None:
+        _explain_popup(screen, suggested, out, say)
+    else:
+        _explain_list(screen, items, None if already_worn else target, gear, suggested, out, say)
+
+    if screen.details:
+        _explain_selected(screen.details, items, target, wearer, out, say)
+    elif target is not None and screen.sort_popup is None and not already_worn:
+        say("No item is selected yet.")
+    if screen.hero_panel:
+        _explain_hero_panel(screen.hero_panel, hero_slots, hero_stats, out, say)
+    return out
+
+
+def _explain_popup(screen, suggested, out, say) -> None:
+    p = screen.sort_popup
+    if not suggested:
+        say("The Substat 1 list is open. Close it (click outside it), then read again.")
+        return
+    label = stat_label(suggested)
+    if p["stat"] == suggested and p["descending"]:
+        say(f"The Substat 1 list is open with {label}, highest first, picked. Close it (click outside it), "
+            "then read again.")
+    elif p["stat"] == suggested:
+        say(f"The Substat 1 list is open with {label} picked, but lowest first. Click the arrow next to it so "
+            "▼ is white (highest first).")
+        out["popupBox"] = list(gearlist.sort_option_box(suggested, gearlist._Scale(screen.width, screen.height)))
+    else:
+        say(f"The Substat 1 list is open. Pick {label} (marked in green), highest first.")
+        out["popupBox"] = list(gearlist.sort_option_box(suggested, gearlist._Scale(screen.width, screen.height)))
+
+
+def _explain_list(screen, items, target, gear, suggested, out, say) -> None:
     cells = [c.as_dict() for c in screen.cells]
     fitted = match.find_order(cells, items, gear, screen.sorted_by_stat)
     if fitted.get("found"):
@@ -76,57 +119,83 @@ def explain(screen: gearlist.GearListScreen, items: list, target, wearer: str | 
             "since the last scan, scan again.")
         if suggested:
             say(f"Try sorting by {stat_label(suggested)} (Substat 1, highest first).")
+        return
+    if target is None:
+        return
+    where = match.place(cells, fitted, target)
+    out["target"] = where
+    if not where.get("inList"):
+        say(f"The planned item isn't in this list: it has no {stat_label(fitted['stat'])} substat, so the "
+            "Substat 1 filter hides it." + (f" Sort by {stat_label(suggested)} instead." if suggested else ""))
+    elif where.get("onScreen"):
+        say(f"The planned item is on screen (row {where['row']}, column {where['col']} of the list), "
+            "marked in green. Click it, then read again to check it.")
+        if not where.get("looksRight"):
+            say("That square doesn't quite look like the planned item, so the scan may be out of date. "
+                "Click it and read again: the check below compares the stats.")
+    else:
+        n = where["scrollRows"]
+        say(f"The planned item is in row {where['row']}, column {where['col']}: scroll "
+            f"{'down' if n > 0 else 'up'} {abs(n)} row{'s' if abs(n) != 1 else ''}.")
 
-    if target is not None and fitted.get("found"):
-        where = match.place(cells, fitted, target)
-        out["target"] = where
-        if not where.get("inList"):
-            say(f"The planned item isn't in this list: it has no {stat_label(fitted['stat'])} substat, so the "
-                "Substat 1 filter hides it."
-                + (f" Sort by {stat_label(suggested)} instead." if suggested else ""))
-        elif where.get("onScreen"):
-            say(f"The planned item is on screen (row {where['row']}, column {where['col']} of the list), "
-                "marked in green. Click it, then read again to check it.")
-            if not where.get("looksRight"):
-                say("That square doesn't quite look like the planned item, so the scan may be out of date. "
-                    "Click it and read again: the check below compares the stats.")
+
+def _explain_selected(d, items, target, wearer, out, say) -> None:
+    found = match.identify(d, items)
+    sel = {"details": d, "ingameId": found.ingame_id if found else None, "isPlanned": None, "comparison": None}
+    if target is not None:
+        cmp = match.compare_details(d, target, wearer)
+        sel["comparison"] = cmp
+        sel["isPlanned"] = cmp["same"] or (found is not None and found.ingame_id == target.ingame_id)
+        if sel["isPlanned"]:
+            say("✓ The selected item is the planned one.")
+            if cmp["wornNote"]:
+                say(cmp["wornNote"])
+            out["ok"] = True
+        elif not cmp["complete"]:
+            say("Couldn't read all of the selected item's stats; read again.")
         else:
-            n = where["scrollRows"]
-            say(f"The planned item is in row {where['row']}, column {where['col']}: scroll "
-                f"{'down' if n > 0 else 'up'} {abs(n)} row{'s' if abs(n) != 1 else ''}.")
-
-    if screen.details:
-        d = screen.details
-        found = match.identify(d, items)
-        sel = {"details": d, "ingameId": found.ingame_id if found else None, "isPlanned": None, "comparison": None}
-        if target is not None:
-            cmp = match.compare_details(d, target, wearer)
-            sel["comparison"] = cmp
-            sel["isPlanned"] = cmp["same"] or (found is not None and found.ingame_id == target.ingame_id)
-            if sel["isPlanned"]:
-                say("✓ The selected item is the planned one.")
-                if cmp["wornNote"]:
-                    say(cmp["wornNote"])
-                out["ok"] = True
-            elif not cmp["complete"]:
-                say("Couldn't read all of the selected item's stats; read again.")
-            else:
-                say("✗ The selected item isn't the planned one: " + " ".join(cmp["differences"][:3]))
-        out["selected"] = sel
-    elif target is not None:
-        say("No item is selected yet.")
-    return out
+            say("✗ The selected item isn't the planned one: " + " ".join(cmp["differences"][:3]))
+    out["selected"] = sel
 
 
-def mark(img, where: dict | None):
-    """A copy of the capture with the planned item's square outlined."""
+def _explain_hero_panel(panel, hero_slots, hero_stats, out, say) -> None:
+    """The final check: every planned slot looks right at the top left, and the stats match the plan."""
+    planned = {s["slot"]: s.get("item") for s in hero_slots or []}
+    slots = [{"slot": slot, "matches": match.square_matches(sq, planned.get(slot)), "rank": sq.get("rank"),
+              "set": sq.get("set")} for slot, sq in panel["worn"].items()]
+    stats = match.compare_stats(panel["stats"], hero_stats or {})
+    out["heroPanel"] = {"slots": slots, "stats": stats}
+    with_plan = [s for s in slots if planned.get(s["slot"])]
+    if not with_plan:
+        return
+    wrong = [s["slot"] for s in with_plan if s["matches"] is False]
+    if wrong:
+        say("Not equipped yet (the hero's square has a different rank or set): " + ", ".join(wrong) + ".")
+    elif stats:
+        off = [s for s in stats if not s["same"]]
+        if not off:
+            say("✓ Every planned item looks equipped, and the hero's stats match the optimizer's.")
+            out["allDone"] = True
+        else:
+            say("Every planned item looks equipped. Stats that differ from the optimizer's: "
+                + ", ".join(f"{s['label']} {s['game']:g} (optimizer {s['plan']:g})" for s in off)
+                + ". A small difference can come from the artifact or other bonuses; a big one means an item "
+                "isn't the planned one.")
+
+
+def mark(img, result: dict):
+    """A copy of the capture with the planned item's square (or the option to pick) outlined."""
     import cv2
     out = img.copy()
+    t = max(2, round(img.shape[1] / 500))
+    where = result.get("target")
     if where and where.get("onScreen"):
         x0, y0, x1, y1 = where["box"]
         colour = (60, 200, 60) if where.get("looksRight") else (0, 160, 255)
-        t = max(2, round(img.shape[1] / 500))
         cv2.rectangle(out, (x0 - t, max(0, y0) - t), (x1 + t, y1 + t), colour, t)
+    if result.get("popupBox"):
+        x0, y0, x1, y1 = result["popupBox"]
+        cv2.rectangle(out, (x0, y0), (x1, y1), (60, 200, 60), t)
     return out
 
 

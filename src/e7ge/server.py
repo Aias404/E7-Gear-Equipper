@@ -133,7 +133,14 @@ class AppState:
         target = by_ingame.get(planned.get("ingameId")) if planned.get("ingameId") else None
         suggested = ((entry or {}).get("location") or {}).get("sortBy")
         wearer = unit_names.get(target.ingame_equipped_id) if target and target.ingame_equipped_id else None
-        result = assist.explain(shown, items, target, wearer if scan else None, suggested, hero["name"])
+        # Stats of a moved build are the source hero's, so they are only compared on the hero itself.
+        # All zero: Fribbels hasn't worked them out for this hero.
+        plan_stats = hero.get("stats") or {}
+        if hero.get("movedFrom") or not any(plan_stats.values()):
+            plan_stats = None
+        result = assist.explain(shown, items, target, wearer if scan else None, suggested, hero["name"],
+                                hero["slots"] if hero.get("hasBuild") else None, plan_stats,
+                                already_worn=(entry or {}).get("status") == "equipped")
         if shown.is_gear_list and entry is not None:
             slot = shown.slot.lower()
             first = 1 if result.get("wrongHero") else 0  # the wrong-hero warning stays on top
@@ -146,7 +153,7 @@ class AppState:
                 result["messages"].insert(first, f"{hero['displayName']} already wears the planned {slot}.")
         result["hero"] = {"key": hero["key"], "name": hero["displayName"]}
         result["planned"] = planned or None
-        result["image"] = assist.save_marked(assist.mark(img, result.get("target")), screen.screens_dir())
+        result["image"] = assist.save_marked(assist.mark(img, result), screen.screens_dir())
         return result
 
     def export_dir(self) -> Path:

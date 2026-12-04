@@ -197,3 +197,11 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .read-msgs li.bad, .read-check.bad, .read-msg.bad { color: var(--bad); }
 .read-check { font-weight: 600; margin: 4px 0; }
 .game-check img.capture { display: block; margin-top: 8px; max-width: min(100%, 640px); border: 1px solid var(--border); border-radius: 4px; }
+.hero-panel { margin: 6px 0; }
+.worn-check { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.worn-check .ok { color: var(--ok); } .worn-check .bad { color: var(--bad); } .worn-check .muted { color: var(--muted); }
+.stat-compare { border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+.stat-compare th { color: var(--muted); font-weight: normal; text-align: right; padding: 1px 10px; }
+.stat-compare td { padding: 1px 10px; text-align: right; }
+.stat-compare td:first-child { text-align: left; color: var(--muted); }
+.stat-compare tr.off td:not(:first-child) { color: var(--warn); }

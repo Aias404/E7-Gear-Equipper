@@ -74,6 +74,12 @@ On a hero's page, **Check in game → Read gear list** looks at the game window 
 3. Click **Read gear list**. The app works out how the list is sorted and how far it's scrolled, then says where the planned item is: marked in green on the picture when it's on screen, or how many rows to scroll.
 4. Click that item in the game and click **Read gear list** again. The app reads the item's details on the left and compares every stat with the plan: ✓ means it's the right item, ✗ lists what's different.
 
+It also helps along the way:
+
+- With the **Substat 1** list open, it marks the stat to pick and tells you when the direction is lowest first (click the arrow so ▼ is white).
+- With no item selected, it reads the hero's own six items at the top left and the stats column. Per slot, ✗ means the hero's item has a different rank or set than the plan, ✓ means it fits and the scan says it's equipped, and ? means it fits but isn't confirmed (many items share a rank and set). The set icon of the Hit set is often not recognised there; that never causes a ✗. Next to that, a small table puts the hero's stats in game next to the optimizer's. When everything is on, it says so. A small difference (for example Attack) can come from the artifact or other bonuses the optimizer counts differently; a big one means an item isn't the planned one.
+- If a dialog lies over the screen, it reads nothing else and asks you to close it first.
+
 The position hints come from your last scan, so they can be off if your gear changed since. The ✓ check reads the item itself, so trust it over the position. The app also warns when the game shows another hero than the page.
 
 Window size: everything is read correctly down to 1024 × 576. Below that the item details start to be misread, so the app warns below 1152 × 648. The default 1493 × 840 works well.
@@ -141,7 +147,7 @@ py -3.15 -m pytest
 3. ✅ Move builds between heroes, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
 5. Screen reading of the Steam client (English): recognise screens, read item stats. No clicking. Done so far: **Capture game screen**, and **Read gear list** (finds the planned item in the gear list and checks the selected item).
-6. Assisted mode: highlight what to click.
-7. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
+6. Watch mode: the app keeps reading the game and updates the instructions as you click.
+7. Automatic equipping, one hero at a time first: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
 
 Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads.
