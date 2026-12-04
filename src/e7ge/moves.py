@@ -10,10 +10,38 @@ from __future__ import annotations
 
 import copy
 import time
+import uuid
 from dataclasses import replace
 
-from e7ge.save import Save
+from e7ge.save import Hero, Save
 from e7ge.stats import GEAR_SLOTS
+
+
+# --- heroes created in this app, written into Fribbels by the export ---
+
+def new_hero(name: str, info: dict, unit_id: str | None = None) -> dict:
+    """A hero the way Fribbels' 'Add New Hero' makes one; Fribbels fills in the rest when it loads."""
+    return {"id": str(uuid.uuid4()), "name": name, "unitId": unit_id, "at": time.time(),
+            "raw": {"id": None, "name": name, "rarity": info.get("rarity"), "attribute": info.get("attribute"),
+                    "role": info.get("role"), "stars": 6, "equipment": {}, "builds": []}}
+
+
+def valid_created(save: Save | None, created: list) -> list:
+    """Created heroes Fribbels doesn't have yet (once its save has the ID, Fribbels has it)."""
+    have = {h.id for h in save.heroes} if save else set()
+    return [c for c in created if c.get("id") and c["id"] not in have]
+
+
+def add_created(save: Save, created: list) -> Save:
+    if not created:
+        return save
+    extra = []
+    for c in created:
+        raw = dict(c["raw"], id=c["id"])
+        hero = Hero.from_json(raw)
+        hero.raw = raw
+        extra.append(hero)
+    return Save(path=save.path, heroes=list(save.heroes) + extra, items=save.items)
 
 
 def _assigned(save: Save, hero_id: str) -> list:

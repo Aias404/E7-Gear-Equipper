@@ -131,7 +131,11 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     nicknames = settings.get("nicknames") or {}
     links = settings.get("links") or {}
     move_info = {}
+    created_ids = set()
     if save:
+        created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
+        created_ids = {c["id"] for c in created}
+        save = build_moves.add_created(save, created)
         active_moves = build_moves.valid_moves(save, settings.get("moves") or [])
         save = build_moves.apply_moves(save, active_moves)
         move_info = build_moves.describe(active_moves)
@@ -255,6 +259,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "stats": hero.stats if hero else {},
             "hasBuild": hero is not None,
             "linkOptions": link_options,
+            "createdHere": e["heroId"] in created_ids,
             "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),
             "movedTo": move_info.get(e["heroId"], {}).get("movedTo"),
             "slots": slots,
@@ -266,7 +271,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
 
     shown_as = {h["heroId"]: h["displayName"] for h in heroes_out if h["heroId"]}
     optimizer_heroes = sorted(
-        ({"heroId": h.id, "name": h.name, "label": shown_as.get(h.id, h.name)} for h in opt_heroes),
+        ({"heroId": h.id, "name": h.name, "label": shown_as.get(h.id, h.name), "created": h.id in created_ids}
+         for h in opt_heroes),
         key=lambda o: o["label"].lower())
     return {
         "savePath": str(save.path) if save and save.path else None,
