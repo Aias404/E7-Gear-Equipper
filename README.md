@@ -17,6 +17,9 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 - For the gear scanner:
   - [Npcap](https://npcap.com/#download) (the same driver Fribbels' auto importer uses),
   - the Python package scapy: `py -3.15 -m pip install scapy`.
+- For **Read gear list** (checking gear in the game), a few more packages. In PowerShell:
+  `py -3.15 -m pip install numpy opencv-python-headless winrt-runtime winrt-Windows.Media.Ocr winrt-Windows.Graphics.Imaging winrt-Windows.Storage.Streams winrt-Windows.Globalization winrt-Windows.Foundation winrt-Windows.Foundation.Collections`
+  The first read also downloads a text recognition model (about 21 MB).
 - Fribbels' Epic 7 Optimizer for the builds.
 
 ## Use it
@@ -60,11 +63,24 @@ Row and column depend on how many items fit in one row of the in-game gear list.
 
 **Menu → Capture game screen** takes a picture of the Epic Seven window and saves it as a PNG in `%LOCALAPPDATA%\E7GearEquipper\screens`. It works even when other windows cover the game, but not when the game is minimised. Nothing is sent to the game. These pictures are the start of screen reading (roadmap step 5).
 
-**Game screen size** under **Menu → Settings** is the size of the game's picture without the window border (1493 × 840 by default, a window on a 2560 × 1440 monitor). Screen reading needs it, because where things are on the screen depends on it. Click **Use the game's current size** to read it from the running game. If you switch to full screen, set it to your monitor's size, for example 1920 × 1080. A capture warns you when the game's size doesn't match the setting.
+**Game screen size** under **Menu → Settings** is the size of the game's picture without the window border (1493 × 840 by default, a window on a 2560 × 1440 monitor). Captures are checked against it; **Read gear list** measures the window itself and works at other sizes too. Click **Use the game's current size** to read it from the running game. If you switch to full screen, set it to your monitor's size, for example 1920 × 1080. A capture warns you when the game's size doesn't match the setting.
+
+### Checking gear in the game
+
+On a hero's page, **Check in game → Read gear list** looks at the game window and tells you where the planned item is. It only reads the screen; it never clicks.
+
+1. In the game, open that hero's **Manage Equipment** screen and the tab of the slot you want (Weapon, Helmet, ...).
+2. Sort the list with **Substat 1** (the page tells you which stat is quickest), or leave it on *All*.
+3. Click **Read gear list**. The app works out how the list is sorted and how far it's scrolled, then says where the planned item is: marked in green on the picture when it's on screen, or how many rows to scroll.
+4. Click that item in the game and click **Read gear list** again. The app reads the item's details on the left and compares every stat with the plan: ✓ means it's the right item, ✗ lists what's different.
+
+The position hints come from your last scan, so they can be off if your gear changed since. The ✓ check reads the item itself, so trust it over the position. The app also warns when the game shows another hero than the page.
+
+Window size: everything is read correctly down to 1024 × 576. Below that the item details start to be misread, so the app warns below 1152 × 648. The default 1493 × 840 works well.
 
 ### Where your data is kept
 
-The latest scan, nicknames, links, the game screen size, screen captures, moved builds, the Fribbels location and downloaded icons are stored in `%LOCALAPPDATA%\E7GearEquipper` (`settings.json` holds the settings). Ticks for **Done in game** are kept in your browser.
+The latest scan, nicknames, links, the game screen size, screen captures (the last 10 pictures from **Read gear list** too), moved builds, the Fribbels location, downloaded icons and the text recognition model are stored in `%LOCALAPPDATA%\E7GearEquipper` (`settings.json` holds the settings). Ticks for **Done in game** are kept in your browser.
 
 ## About the scanner
 
@@ -79,6 +95,8 @@ Icons and hero data (element, class, portrait) are downloaded from Fribbels' opt
 ## How positions are worked out
 
 Same method as the optimizer's own item locator (`app/js/lib/locator.js`): take every item of that slot that is not in storage, sort by one of the item's substats (highest first, newest item first on ties), and pick the substat that puts the item nearest the top. Positions use your latest scan, so scan again after getting, selling or storing gear.
+
+Checked in the Steam client: **Substat 1** both sorts the list and hides items without that stat, items worn by heroes are in the list too, and a row holds 5 items.
 
 | Status | Meaning |
 |---|---|
@@ -100,7 +118,7 @@ Add `--hero Aki` for one hero, `--all` to include finished slots, `--no-scan` to
 ## Development
 
 ```bash
-py -3.15 -m pip install -e ".[dev,scanner]"
+py -3.15 -m pip install -e ".[dev,scanner,reader]"
 py -3.15 -m pytest
 ```
 
@@ -112,6 +130,7 @@ py -3.15 -m pytest
 - `src/e7ge/moves.py`: moving builds between heroes and the Fribbels save export.
 - `src/e7ge/fribbels.py`: finding and starting Fribbels' optimizer.
 - `src/e7ge/screen.py`: screenshots of the game window and the game screen size setting.
+- `src/e7ge/reader/`: reading the gear list from a screenshot (`gearlist.py`), Windows' text recognition (`ocr.py`), the number recognizer (`rec.py`), matching with the scan (`match.py`) and the messages (`assist.py`).
 - `src/e7ge/server.py`, `src/e7ge/web/`: the local app (standard library only, binds to 127.0.0.1).
 - `tests/`: sample optimizer save and decoder responses, and the tests.
 
@@ -121,7 +140,7 @@ py -3.15 -m pytest
 2. ✅ Own gear scanner, icons, filters and sorting, duplicate heroes and nicknames.
 3. ✅ Move builds between heroes, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
-5. Screen reading on saved screenshots of the Steam client (English, at the game screen size from Settings): recognise screens, read item stats (OpenCV + OCR). No clicking. Started: **Capture game screen** saves the pictures.
+5. Screen reading of the Steam client (English): recognise screens, read item stats. No clicking. Done so far: **Capture game screen**, and **Read gear list** (finds the planned item in the gear list and checks the selected item).
 6. Assisted mode: highlight what to click.
 7. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
 

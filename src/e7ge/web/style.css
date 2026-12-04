@@ -188,3 +188,12 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   .slots { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; }
   .topbar { flex-wrap: wrap; }
 }
+.game-check { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 14px; line-height: 1.5; }
+.game-check-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.game-check .find-title { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.game-check .note, .game-check .read-when { color: var(--muted); font-size: 12px; }
+.read-msgs { margin: 4px 0; padding-left: 18px; }
+.read-msgs li.ok, .read-check.ok { color: var(--ok); }
+.read-msgs li.bad, .read-check.bad, .read-msg.bad { color: var(--bad); }
+.read-check { font-weight: 600; margin: 4px 0; }
+.game-check img.capture { display: block; margin-top: 8px; max-width: min(100%, 640px); border: 1px solid var(--border); border-radius: 4px; }
