@@ -1,5 +1,7 @@
 """Names used in Fribbels' save files, and readable labels for them."""
 
+from __future__ import annotations
+
 GEAR_SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"]
 
 SUBSTAT_TYPES = [
