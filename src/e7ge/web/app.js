@@ -57,6 +57,8 @@ async function call(url, body, headers) {
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
+function showNotice(html) { $("noticeText").innerHTML = html; $("notice").hidden = false; }
+$("noticeClose").addEventListener("click", () => { $("notice").hidden = true; });
 function showMessage(text) { $("message").textContent = text; $("message").hidden = false; }
 function hideMessage() { $("message").hidden = true; }
 
@@ -78,6 +80,8 @@ function setOverview(data) {
     : `<span class="warn">none yet — click Scan gear</span>`;
   $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath || "none");
   $("savePath").title = data.savePath || data.saveError || "";
+  $("exportBtn").textContent = data.moveCount ? `Export to Fribbels (${data.moveCount} moved)` : "Export to Fribbels";
+  $("exportBtn").classList.toggle("primary", !!data.moveCount);
   if (!data.heroes.some((h) => h.key === state.selected)) {
     const first = data.heroes.find((h) => remaining(h) > 0) || data.heroes[0];
     state.selected = first ? first.key : null;
@@ -212,6 +216,11 @@ function heroTools(hero) {
       .concat(hero.linkOptions.map((o) => `<option value="${esc(o.heroId)}" ${o.heroId === hero.heroId ? "selected" : ""}>${esc(o.name)} (optimizer)</option>`));
     parts.push(`<label>Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
   }
+  if (hero.heroId && hero.assigned > 0 && !hero.movedTo) {
+    const targets = (state.overview.optimizerHeroes || []).filter((o) => o.heroId !== hero.heroId);
+    parts.push(`<label>Move build to <select id="moveSelect"><option value="">— keep on this hero —</option>${
+      targets.map((o) => `<option value="${esc(o.heroId)}">${esc(o.label)}${o.label !== o.name ? ` (${esc(o.name)})` : ""}</option>`).join("")}</select></label>`);
+  }
   return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
 }
 
@@ -225,8 +234,10 @@ function renderDetail() {
     icon("class", hero.role, ROLE_LABEL[hero.role]), ROLE_LABEL[hero.role] || "", hero.stars ? `${hero.stars}★` : "",
     hero.nickname || hero.duplicate ? `<span>${esc(hero.name)}${hero.unitId ? ` · in-game ID ${esc(hero.unitId)}` : ""}</span>` : ""].filter(Boolean).join(" ");
   let note = "";
-  if (hero.notScanned) note = `<div class="note-box">This optimizer hero wasn't found in your scan, so what it wears now is unknown. If you own it, pick it from the scanned heroes' <b>Optimizer build</b> list.</div>`;
-  else if (!hero.hasBuild && ov.scan) note = `<div class="note-box">No optimizer build linked${ov.savePath ? "" : " (no optimizer save loaded)"}: showing what this hero wears now.</div>`;
+  if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>. It goes into Fribbels when you export.<button type="button" data-undo="${esc(hero.heroId)}">Undo</button></div>`;
+  if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}">Undo</button></div>`;
+  if (hero.notScanned) note += `<div class="note-box">This optimizer hero wasn't found in your scan, so what it wears now is unknown. If you own it, pick it from the scanned heroes' <b>Optimizer build</b> list.</div>`;
+  else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">No optimizer build linked${ov.savePath ? "" : " (no optimizer save loaded)"}: showing what this hero wears now.</div>`;
   const progress = !hero.hasBuild ? "" : todo.length === 0 ? "Everything the optimizer planned is already on this hero." : `${todo.length - left} of ${todo.length} items equipped`;
   $("detail").innerHTML = `
     <div class="hero-head">${portrait(hero, true)}<div><h1>${esc(hero.displayName)}</h1><div class="hero-meta">${meta}</div></div></div>
@@ -276,9 +287,15 @@ $("detail").addEventListener("change", async (e) => {
     renderList(); renderDetail();
   } else if (e.target.id === "nicknameInput") {
     await load("/api/settings", { nickname: { unitId: hero.unitId, name: e.target.value } });
+  } else if (e.target.id === "moveSelect" && e.target.value) {
+    await load("/api/settings", { move: { fromHeroId: hero.heroId, toHeroId: e.target.value } });
   } else if (e.target.id === "linkSelect") {
     await load("/api/settings", { link: { unitId: hero.unitId, heroId: e.target.value || null, previousHeroId: hero.heroId } });
   }
+});
+$("detail").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-undo]");
+  if (b) load("/api/settings", { undoMove: { heroId: b.dataset.undo } });
 });
 $("detail").addEventListener("keydown", (e) => { if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur(); });
 $("reloadBtn").addEventListener("click", () => load());
@@ -287,6 +304,34 @@ $("fileInput").addEventListener("change", async (e) => {
   if (file) await load("/api/upload", await file.text(), { "X-File-Name": file.name });
   e.target.value = "";
 });
+
+// ---- Fribbels: export and open ----
+$("exportBtn").addEventListener("click", async () => {
+  try {
+    const r = await call("/api/export/fribbels-save", {});
+    showNotice(`Saved <code>${esc(r.path)}</code> (${r.heroes} heroes, ${r.items} items${r.moves ? `, ${r.moves} moved build${r.moves > 1 ? "s" : ""}` : ""}).
+      In Fribbels: <b>Importer</b> tab → <b>Save / Load optimizer data</b> → <b>Load data</b>, and pick this file. Moved builds disappear from this app by themselves once Fribbels has them.`);
+  } catch (err) { showMessage(err.message); }
+});
+async function openFribbels(path) {
+  const res = await fetch("/api/fribbels/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(path ? { path } : {}) });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) { $("fribbelsDialog").close(); showNotice(`Starting Fribbels (<code>${esc(data.started)}</code>)…`); return; }
+  if (!path) {
+    $("fribbelsWhy").textContent = data.error + (data.looked && data.looked.length ? " Looked in: " + data.looked.join(", ") : "");
+    $("fribbelsError").textContent = "";
+    $("fribbelsDialog").showModal();
+  } else {
+    $("fribbelsError").textContent = data.error || "That didn't work.";
+  }
+}
+$("openFribbelsBtn").addEventListener("click", () => openFribbels());
+$("fribbelsPathBtn").addEventListener("click", () => {
+  $("fribbelsWhy").textContent = "Set or change where Fribbels' optimizer is installed.";
+  $("fribbelsError").textContent = "";
+  $("fribbelsDialog").showModal();
+});
+$("fribbelsForm").addEventListener("submit", (e) => { e.preventDefault(); openFribbels($("fribbelsPathInput").value); });
 
 // ---- scanning ----
 function renderScan(st) {
@@ -331,5 +376,5 @@ load();
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
   const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input[type=text], select");
-  if (!document.hidden && state.overview && !$("scanDialog").open && !typing) load();
+  if (!document.hidden && state.overview && !$("scanDialog").open && !$("fribbelsDialog").open && !typing) load();
 }, 5000);

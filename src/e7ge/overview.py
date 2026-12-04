@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from e7ge import gamedata
+from e7ge import gamedata, moves as build_moves
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
 from e7ge.stats import GEAR_SLOTS, format_stat, set_label, stat_label
@@ -130,6 +130,11 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     settings = settings or {}
     nicknames = settings.get("nicknames") or {}
     links = settings.get("links") or {}
+    move_info = {}
+    if save:
+        active_moves = build_moves.valid_moves(save, settings.get("moves") or [])
+        save = build_moves.apply_moves(save, active_moves)
+        move_info = build_moves.describe(active_moves)
 
     # Current state of the game: from the scan when there is one, else from the optimizer save.
     if scan:
@@ -250,6 +255,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "stats": hero.stats if hero else {},
             "hasBuild": hero is not None,
             "linkOptions": link_options,
+            "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),
+            "movedTo": move_info.get(e["heroId"], {}).get("movedTo"),
             "slots": slots,
             "toEquip": sum(counts[s] for s in TODO_STATUSES),
             "equipped": counts[EQUIPPED],
@@ -257,8 +264,13 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "wearing": sum(1 for s in slots if s["current"]),
         })
 
+    shown_as = {h["heroId"]: h["displayName"] for h in heroes_out if h["heroId"]}
+    optimizer_heroes = sorted(
+        ({"heroId": h.id, "name": h.name, "label": shown_as.get(h.id, h.name)} for h in opt_heroes),
+        key=lambda o: o["label"].lower())
     return {
         "savePath": str(save.path) if save and save.path else None,
+        "optimizerHeroes": optimizer_heroes,
         "scan": {"scannedAt": scan.get("scannedAt"), "source": scan.get("source"),
                  "itemCount": len(current_items), "heroCount": len(units)} if scan else None,
         "heroCount": len(heroes_out),

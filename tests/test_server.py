@@ -133,3 +133,37 @@ def test_no_path_traversal(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(base + "/../server.py")
     assert e.value.code == 404
+
+
+def test_move_export_and_open_fribbels(server, tmp_path, monkeypatch):
+    base, save_path = server
+    ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toHeroId": "hero-kise"}})
+    assert ov["moveCount"] == 1
+    assert next(h for h in ov["heroes"] if h["name"] == "Kise")["movedFrom"] == "Ruele of Light"
+    assert {o["name"] for o in ov["optimizerHeroes"]} >= {"Kise", "Ruele of Light"}
+    res = _post(base, "/api/export/fribbels-save", {})
+    exported = json.loads(open(res["path"], encoding="utf-8").read())
+    assert res["moves"] == 1 and str(save_path.parent) in res["path"]
+    assert any(i.get("equippedById") == "hero-kise" and i["id"] == "uuid-2" for i in exported["items"])
+    ov = _post(base, "/api/settings", {"undoMove": {"heroId": "hero-kise"}})
+    assert ov["moveCount"] == 0
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toHeroId": "nobody"}})
+    assert e.value.code == 422
+
+    from e7ge import appdata, fribbels
+    started = []
+    monkeypatch.setattr(fribbels, "launch", lambda exe: started.append(exe))
+    monkeypatch.setattr(fribbels, "default_locations", lambda: [tmp_path / "nowhere" / fribbels.EXE_NAME])
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base, "/api/fribbels/open", {})
+    assert e.value.code == 404 and json.loads(e.value.read())["needsPath"] is True
+    exe = tmp_path / "Fribbels" / fribbels.EXE_NAME
+    exe.parent.mkdir()
+    exe.write_bytes(b"MZ")
+    with pytest.raises(urllib.error.HTTPError):
+        _post(base, "/api/fribbels/open", {"path": str(tmp_path / "Fribbels" / "notes.txt")})
+    assert _post(base, "/api/fribbels/open", {"path": f'"{exe}"'})["started"] == str(exe)  # quotes from 'Copy as path'
+    assert appdata.load_settings()["fribbelsExe"] == str(exe)
+    assert _post(base, "/api/fribbels/open", {})["started"] == str(exe)  # remembered
+    assert len(started) == 2
