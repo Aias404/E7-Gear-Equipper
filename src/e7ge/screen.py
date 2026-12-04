@@ -1,0 +1,219 @@
+"""Screenshots of the Epic Seven window, for reading the game's screens later (roadmap step 5).
+
+This only looks: it never sends input to the game. Windows only; standard library only
+(ctypes for the Windows calls, zlib for the PNG).
+
+The game's size in pixels (without the window border) is a setting, `gameScreen`, because
+where things sit on the screen depends on it. It defaults to the user's game window.
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+import time
+import zlib
+from pathlib import Path
+
+GAME_TITLE = "Epic Seven"
+DEFAULT_SIZE = (1493, 840)  # the user's game window
+MIN_SIZE, MAX_SIZE = 320, 7680
+
+
+class ScreenError(RuntimeError):
+    """The game window can't be seen or captured; the message says why, for the user."""
+
+
+# --- the setting ---
+
+def game_size(settings: dict) -> tuple:
+    s = settings.get("gameScreen") or {}
+    try:
+        return int(s["width"]), int(s["height"])
+    except (KeyError, TypeError, ValueError):
+        return DEFAULT_SIZE
+
+
+def set_game_size(settings: dict, width, height) -> None:
+    try:
+        w, h = int(width), int(height)
+    except (TypeError, ValueError):
+        raise ValueError("The game screen size must be two whole numbers.") from None
+    if not (MIN_SIZE <= w <= MAX_SIZE and MIN_SIZE // 2 <= h <= MAX_SIZE):
+        raise ValueError(f"{w} × {h} isn't a sensible game screen size.")
+    settings["gameScreen"] = {"width": w, "height": h}
+
+
+# --- PNG (no Pillow needed) ---
+
+def png_bytes(width: int, height: int, bgra: bytes) -> bytes:
+    """A PNG from top-down 32-bit BGRA pixels, as Windows hands them over."""
+    rgb = bytearray(width * height * 3)
+    rgb[0::3] = bgra[2::4]
+    rgb[1::3] = bgra[1::4]
+    rgb[2::3] = bgra[0::4]
+    stride = width * 3
+    raw = b"".join(b"\x00" + bytes(rgb[y * stride:(y + 1) * stride]) for y in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8-bit RGB
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+
+
+def is_blank(bgra: bytes) -> bool:
+    """All black: what a capture of a hidden or minimised DirectX window gives."""
+    pixels = bytearray(bgra)
+    pixels[3::4] = bytes(len(pixels) // 4)  # ignore alpha
+    return pixels.count(0) == len(pixels)
+
+
+# --- Windows ---
+
+def _win32():
+    if sys.platform != "win32":
+        raise ScreenError("Capturing the game screen only works on Windows.")
+    import ctypes
+    from ctypes import wintypes
+
+    user32, gdi32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32")
+    H = wintypes.HANDLE
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    for name, args, res in (
+        ("IsWindowVisible", [wintypes.HWND], wintypes.BOOL),
+        ("IsIconic", [wintypes.HWND], wintypes.BOOL),
+        ("GetClientRect", [wintypes.HWND, ctypes.POINTER(wintypes.RECT)], wintypes.BOOL),
+        ("ClientToScreen", [wintypes.HWND, ctypes.POINTER(wintypes.POINT)], wintypes.BOOL),
+        ("GetDC", [wintypes.HWND], H),
+        ("ReleaseDC", [wintypes.HWND, H], ctypes.c_int),
+        ("PrintWindow", [wintypes.HWND, H, wintypes.UINT], wintypes.BOOL),
+    ):
+        getattr(user32, name).argtypes, getattr(user32, name).restype = args, res
+    for name, args, res in (
+        ("CreateCompatibleDC", [H], H),
+        ("CreateCompatibleBitmap", [H, ctypes.c_int, ctypes.c_int], H),
+        ("SelectObject", [H, H], H),
+        ("BitBlt", [H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int, ctypes.c_int,
+                    wintypes.DWORD], wintypes.BOOL),
+        ("GetDIBits", [H, H, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT],
+         ctypes.c_int),
+        ("DeleteObject", [H], wintypes.BOOL),
+        ("DeleteDC", [H], wintypes.BOOL),
+    ):
+        getattr(gdi32, name).argtypes, getattr(gdi32, name).restype = args, res
+    return ctypes, wintypes, user32, gdi32
+
+
+class _DpiAware:
+    """Real pixels, not scaled ones, while capturing (only for this thread)."""
+
+    def __init__(self, ctypes, user32):
+        self.fn = getattr(user32, "SetThreadDpiAwarenessContext", None)
+        if self.fn is not None:
+            self.fn.argtypes, self.fn.restype = [ctypes.c_void_p], ctypes.c_void_p
+        self.ctypes, self.old = ctypes, None
+
+    def __enter__(self):
+        if self.fn is not None:
+            self.old = self.fn(self.ctypes.c_void_p(-4))  # per-monitor aware v2
+        return self
+
+    def __exit__(self, *exc):
+        if self.fn is not None and self.old:
+            self.fn(self.old)
+
+
+def _find(user32):
+    hwnd = user32.FindWindowW(None, GAME_TITLE)
+    if not hwnd or not user32.IsWindowVisible(hwnd):
+        raise ScreenError("Epic Seven isn't running. Start the game first.")
+    if user32.IsIconic(hwnd):
+        raise ScreenError("Epic Seven is minimised. Bring the game window up, then try again.")
+    return hwnd
+
+
+def window_size() -> tuple:
+    """The game's size in pixels, without the window border."""
+    ctypes, wintypes, user32, _ = _win32()
+    with _DpiAware(ctypes, user32):
+        hwnd = _find(user32)
+        rect = wintypes.RECT()
+        user32.GetClientRect(hwnd, ctypes.byref(rect))
+        return rect.right, rect.bottom
+
+
+def capture() -> tuple:
+    """(width, height, top-down BGRA bytes) of the game, without the window border."""
+    ctypes, wintypes, user32, gdi32 = _win32()
+    with _DpiAware(ctypes, user32):
+        hwnd = _find(user32)
+        rect = wintypes.RECT()
+        user32.GetClientRect(hwnd, ctypes.byref(rect))
+        w, h = rect.right, rect.bottom
+        if w <= 0 or h <= 0:
+            raise ScreenError("The game window has no size. Bring it up, then try again.")
+        # First ask the window to draw itself (works even when it's covered), else copy the screen.
+        pixels = _grab(ctypes, wintypes, user32, gdi32, hwnd, w, h, from_screen=False)
+        if is_blank(pixels):
+            pixels = _grab(ctypes, wintypes, user32, gdi32, hwnd, w, h, from_screen=True)
+        if is_blank(pixels):
+            raise ScreenError("The capture came out black. Put the game window in front, then try again.")
+        return w, h, pixels
+
+
+def _grab(ctypes, wintypes, user32, gdi32, hwnd, w, h, from_screen: bool) -> bytes:
+    PW_CLIENTONLY, PW_RENDERFULLCONTENT, SRCCOPY = 1, 2, 0x00CC0020
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                    ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+                    ("biClrImportant", wintypes.DWORD)]
+
+    screen_dc = user32.GetDC(None)
+    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+    bitmap = gdi32.CreateCompatibleBitmap(screen_dc, w, h)
+    old = gdi32.SelectObject(mem_dc, bitmap)
+    try:
+        if from_screen:
+            origin = wintypes.POINT(0, 0)
+            user32.ClientToScreen(hwnd, ctypes.byref(origin))
+            gdi32.BitBlt(mem_dc, 0, 0, w, h, screen_dc, origin.x, origin.y, SRCCOPY)
+        else:
+            user32.PrintWindow(hwnd, mem_dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)
+        info = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)  # top-down
+        buf = ctypes.create_string_buffer(w * h * 4)
+        gdi32.SelectObject(mem_dc, old)
+        if gdi32.GetDIBits(mem_dc, bitmap, 0, h, buf, ctypes.byref(info), 0) != h:
+            raise ScreenError("Windows wouldn't hand over the game's picture.")
+        return buf.raw
+    finally:
+        gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(None, screen_dc)
+
+
+# --- saving ---
+
+def screens_dir() -> Path:
+    from e7ge import appdata
+    d = appdata.data_dir() / "screens"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def save_capture(settings: dict, grab=None) -> dict:
+    """Capture the game, save it as a PNG in the screens folder, and compare with the setting."""
+    w, h, pixels = (grab or capture)()
+    out = screens_dir() / time.strftime("%Y-%m-%d-%H%M%S.png")
+    n = 1
+    while out.exists():
+        n += 1
+        out = out.with_name(time.strftime("%Y-%m-%d-%H%M%S") + f"-{n}.png")
+    out.write_bytes(png_bytes(w, h, pixels))
+    expected = game_size(settings)
+    return {"path": str(out), "name": out.name, "width": w, "height": h,
+            "expected": list(expected), "matches": (w, h) == tuple(expected)}

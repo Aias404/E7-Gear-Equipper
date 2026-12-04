@@ -13,10 +13,10 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 
 ## Requirements
 
-- Windows with **Python 3.9 or newer** ([python.org](https://www.python.org/downloads/)).
+- Windows with **Python 3.15** ([python.org](https://www.python.org/downloads/)). `run.bat` starts the app with it.
 - For the gear scanner:
   - [Npcap](https://npcap.com/#download) (the same driver Fribbels' auto importer uses),
-  - the Python package scapy: `py -m pip install scapy`.
+  - the Python package scapy: `py -3.15 -m pip install scapy`.
 - Fribbels' Epic 7 Optimizer for the builds.
 
 ## Use it
@@ -56,9 +56,15 @@ By name. When you own a hero twice, the app uses the optimizer's own import data
 
 Row and column depend on how many items fit in one row of the in-game gear list. Set **Items per row** under **Menu → Settings** to match your game window (default 5).
 
+### Game screen captures
+
+**Menu → Capture game screen** takes a picture of the Epic Seven window and saves it as a PNG in `%LOCALAPPDATA%\E7GearEquipper\screens`. It works even when other windows cover the game, but not when the game is minimised. Nothing is sent to the game. These pictures are the start of screen reading (roadmap step 5).
+
+**Game screen size** under **Menu → Settings** is the size of the game's picture without the window border (1493 × 840 by default, in a window). Screen reading needs it, because where things are on the screen depends on it. Click **Use the game's current size** to read it from the running game. If you switch to full screen, set it to your monitor's size, for example 1920 × 1080. A capture warns you when the game's size doesn't match the setting.
+
 ### Where your data is kept
 
-The latest scan, nicknames, links, moved builds, the Fribbels location and downloaded icons are stored in `%LOCALAPPDATA%\E7GearEquipper` (`settings.json` holds the settings). Ticks for **Done in game** are kept in your browser.
+The latest scan, nicknames, links, the game screen size, screen captures, moved builds, the Fribbels location and downloaded icons are stored in `%LOCALAPPDATA%\E7GearEquipper` (`settings.json` holds the settings). Ticks for **Done in game** are kept in your browser.
 
 ## About the scanner
 
@@ -86,7 +92,7 @@ Same method as the optimizer's own item locator (`app/js/lib/locator.js`): take 
 ## Terminal version
 
 ```bash
-python -m e7ge list --save path\to\autosave.json --width 5
+py -3.15 -m e7ge list --save path\to\autosave.json --width 5
 ```
 
 Add `--hero Aki` for one hero, `--all` to include finished slots, `--no-scan` to ignore the app's own scan. Run from the repository folder with `set PYTHONPATH=src` first, or install it with `pip install .[scanner]`.
@@ -94,8 +100,8 @@ Add `--hero Aki` for one hero, `--all` to include finished slots, `--no-scan` to
 ## Development
 
 ```bash
-pip install -e ".[dev,scanner]"
-pytest
+py -3.15 -m pip install -e ".[dev,scanner]"
+py -3.15 -m pytest
 ```
 
 - `src/e7ge/save.py`: reads the optimizer save.
@@ -105,6 +111,7 @@ pytest
 - `src/e7ge/gamedata.py`: hero data and icons, downloaded and cached.
 - `src/e7ge/moves.py`: moving builds between heroes and the Fribbels save export.
 - `src/e7ge/fribbels.py`: finding and starting Fribbels' optimizer.
+- `src/e7ge/screen.py`: screenshots of the game window and the game screen size setting.
 - `src/e7ge/server.py`, `src/e7ge/web/`: the local app (standard library only, binds to 127.0.0.1).
 - `tests/`: sample optimizer save and decoder responses, and the tests.
 
@@ -114,7 +121,7 @@ pytest
 2. ✅ Own gear scanner, icons, filters and sorting, duplicate heroes and nicknames.
 3. ✅ Move builds between heroes, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
-5. Screen reading on saved screenshots of the Steam client (1920×1080, English): recognise screens, read item stats (OpenCV + OCR). No clicking.
+5. Screen reading on saved screenshots of the Steam client (English, at the game screen size from Settings): recognise screens, read item stats (OpenCV + OCR). No clicking. Started: **Capture game screen** saves the pictures.
 6. Assisted mode: highlight what to click.
 7. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
 
