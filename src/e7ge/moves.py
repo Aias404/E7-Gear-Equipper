@@ -19,9 +19,14 @@ from e7ge.stats import GEAR_SLOTS
 
 # --- heroes created in this app, written into Fribbels by the export ---
 
-def new_hero(name: str, info: dict, unit_id: str | None = None) -> dict:
-    """A hero the way Fribbels' 'Add New Hero' makes one; Fribbels fills in the rest when it loads."""
+def new_hero(name: str, info: dict, unit_id: str | None = None, known_ids=()) -> dict:
+    """A hero the way Fribbels' 'Add New Hero' makes one; Fribbels fills in the rest when it loads.
+
+    `known_ids` are the optimizer heroes with this name that exist already: a later one with
+    the same name is this hero, added in Fribbels by hand (see `adopt_fribbels_copies`).
+    """
     return {"id": str(uuid.uuid4()), "name": name, "unitId": unit_id, "at": time.time(),
+            "knownIds": list(known_ids),
             "raw": {"id": None, "name": name, "rarity": info.get("rarity"), "attribute": info.get("attribute"),
                     "role": info.get("role"), "stars": 6, "equipment": {}, "builds": []}}
 
@@ -30,6 +35,59 @@ def valid_created(save: Save | None, created: list) -> list:
     """Created heroes Fribbels doesn't have yet (once its save has the ID, Fribbels has it)."""
     have = {h.id for h in save.heroes} if save else set()
     return [c for c in created if c.get("id") and c["id"] not in have]
+
+
+def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: dict):
+    """Created heroes that Fribbels got another way become the hero Fribbels has.
+
+    If the user adds the hero in Fribbels before exporting, Fribbels has it under its own ID.
+    Exporting ours too would make a second copy, so the moves and the link go to Fribbels'
+    hero and ours is dropped. Returns (created, moves, links).
+    """
+    if not save or not created:
+        return created, moves, links
+    created, moves, links = list(created), [dict(m) for m in moves], dict(links)
+    taken = set()
+    for c in list(created):
+        if "knownIds" not in c or c["id"] in {h.id for h in save.heroes}:
+            continue  # made before this check existed, or Fribbels already has ours
+        known = set(c["knownIds"])
+        unit = c.get("unitId")
+        found = [h for h in save.heroes if h.name == c["name"] and h.id not in known and h.id not in taken
+                 and not (links.get(h.id) and links[h.id] != unit)]  # not linked to another game hero
+        if not found:
+            continue
+        hero = found[-1]  # the newest one
+        taken.add(hero.id)
+        created.remove(c)
+        if c["id"] in links:
+            links.pop(c["id"])
+        if unit:
+            for h, u in list(links.items()):
+                if u == unit:
+                    links[h] = ""
+            links[hero.id] = unit
+        for m in moves:
+            if m["sourceHeroId"] == c["id"]:
+                m["sourceHeroId"], m["sourceName"] = hero.id, hero.name
+            if m["targetHeroId"] == c["id"]:
+                m["targetHeroId"], m["targetName"] = hero.id, hero.name
+                m["replacedIds"] = [i for i in _assigned(save, hero.id) if i not in m["itemIds"]]
+    return created, moves, links
+
+
+def reconcile(save: Save | None, settings: dict) -> bool:
+    """Bring the moves and created heroes up to date with Fribbels' save. True if anything changed."""
+    if save is None or not (settings.get("moves") or settings.get("createdHeroes")):
+        return False
+    before = (settings.get("createdHeroes") or [], settings.get("moves") or [], settings.get("links") or {})
+    created, mv, links = adopt_fribbels_copies(save, *before)
+    created = valid_created(save, created)
+    mv = valid_moves(add_created(save, created), mv)
+    if (created, mv, links) == before:
+        return False
+    settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
+    return True
 
 
 def add_created(save: Save, created: list) -> Save:

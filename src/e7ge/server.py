@@ -73,14 +73,7 @@ class AppState:
         with self._lock:
             save = self._current_save()
             error = self._save_error
-        settings = appdata.load_settings()
-        if save is not None and (settings.get("moves") or settings.get("createdHeroes")):
-            created = moves.valid_created(save, settings.get("createdHeroes") or [])
-            still = moves.valid_moves(moves.add_created(save, created), settings.get("moves") or [])
-            # Drop what Fribbels has now (or what refers to heroes that are gone).
-            if len(still) != len(settings.get("moves") or []) or len(created) != len(settings.get("createdHeroes") or []):
-                settings["moves"], settings["createdHeroes"] = still, created
-                appdata.save_settings(settings)
+        settings = self.settings(save)
         ov = build_overview(save, scanner.load_scan(), settings)
         ov["saveError"] = error
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
@@ -88,6 +81,17 @@ class AppState:
         ov["fribbelsExe"] = settings.get("fribbelsExe")
         ov["dataDir"] = str(appdata.data_dir())
         return ov
+
+    def settings(self, save: Save | None = None) -> dict:
+        """Settings, with moves and created heroes brought up to date with Fribbels' save:
+        drop what Fribbels has now (or what refers to heroes that are gone), and use the
+        hero the user added in Fribbels instead of a second copy of it."""
+        if save is None:
+            save = self.save()
+        settings = appdata.load_settings()
+        if moves.reconcile(save, settings):
+            appdata.save_settings(settings)
+        return settings
 
     def full_save(self, settings: dict):
         """The optimizer save plus the heroes created in this app."""
@@ -220,7 +224,7 @@ def _make_handler(state: AppState):
                 self._error(f"Could not read that file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
 
         def _update_settings(self, body: dict):
-            settings = appdata.load_settings()
+            settings = state.settings()
             target = None
             if "nickname" in body:
                 uid = str(body["nickname"].get("unitId") or "")
@@ -276,7 +280,7 @@ def _make_handler(state: AppState):
                 info = gamedata.lookup(name)
                 if not info:
                     raise ValueError(f"'{name}' isn't a hero Fribbels knows, so it can't be created there.")
-                created = moves.new_hero(name, info, unit_id)
+                created = moves.new_hero(name, info, unit_id, [h.id for h in full.heroes if h.name == name])
                 settings.setdefault("createdHeroes", []).append(created)
                 if unit_id:
                     for h, u in list(settings["links"].items()):
@@ -290,7 +294,7 @@ def _make_handler(state: AppState):
             return to_hero
 
         def _export(self) -> None:
-            settings = appdata.load_settings()
+            settings = state.settings()
             save = state.full_save(settings)
             active = moves.valid_moves(save, settings.get("moves") or [])
             data = moves.export_fribbels_save(save, active)

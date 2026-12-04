@@ -68,3 +68,23 @@ def test_export_is_a_fribbels_save_with_the_move_and_prunes_itself(save_dict):
     # Once Fribbels has loaded the export, the move is done and drops out.
     assert moves.valid_moves(parse_save(out), m) == []
     assert moves.valid_moves(save, m) == m
+
+
+def test_created_hero_adopts_only_a_copy_added_after_it(save_dict):
+    from e7ge.save import Hero
+    save = parse_save(save_dict)
+    info = {"rarity": 5, "attribute": "fire", "role": "warrior"}
+    # Fribbels already had one Aki (another game unit) when this one was created: still a new hero.
+    first = Hero.from_json({"id": "aki-old", "name": "Aki"})
+    save.heroes.append(first)
+    c = moves.new_hero("Aki", info, "2002", known_ids=["aki-old"])
+    m = moves.make_move(moves.add_created(save, [c]), [], "hero-ruele", c["id"])
+    created, mv, links = moves.adopt_fribbels_copies(save, [c], m, {c["id"]: "2002", "aki-old": "2001"})
+    assert created == [c] and mv == m
+
+    # A second Aki shows up in Fribbels: that one is ours.
+    save.heroes.append(Hero.from_json({"id": "aki-new", "name": "Aki"}))
+    created, mv, links = moves.adopt_fribbels_copies(save, [c], m, {c["id"]: "2002", "aki-old": "2001"})
+    assert created == [] and mv[0]["targetHeroId"] == "aki-new" and mv[0]["targetName"] == "Aki"
+    assert links == {"aki-new": "2002", "aki-old": "2001"}
+    assert m[0]["targetHeroId"] == c["id"]  # inputs untouched
