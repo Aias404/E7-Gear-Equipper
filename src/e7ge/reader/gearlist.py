@@ -11,7 +11,10 @@ What is read:
   match.py from which sorted order fits the squares);
 - every square of the grid that is visible enough: its rank colour, whether a hero wears it,
   its set, and the main stat value written under it;
-- the selected item's details panel, if an item is selected.
+- the selected item's details panel, if an item is selected;
+- otherwise the hero's own gear (rank and set per slot) and stats column;
+- whether the Substat 1 list is open, which option is picked and the direction;
+- whether a dialog covers the screen (then nothing else is read).
 """
 
 from __future__ import annotations
@@ -62,11 +65,15 @@ class GearListScreen:
     details: dict | None = None  # the selected item, see parse_details()
     title: str = ""
     hero: str = ""  # the hero name as read (may have stray characters after it)
+    covered: bool = False  # a dialog lies over the screen
+    sort_popup: dict | None = None  # the Substat 1 list, when it's open
+    hero_panel: dict | None = None  # the hero's gear and stats, when no item is selected
 
     def as_dict(self) -> dict:
         return {"width": self.width, "height": self.height, "isGearList": self.is_gear_list, "slot": self.slot,
                 "sortedByStat": self.sorted_by_stat, "cells": [c.as_dict() for c in self.cells],
-                "details": self.details, "title": self.title, "hero": self.hero}
+                "details": self.details, "title": self.title, "hero": self.hero, "covered": self.covered,
+                "sortPopup": self.sort_popup, "heroPanel": self.hero_panel}
 
 
 class _Scale:
@@ -95,13 +102,120 @@ def read_screen(img) -> GearListScreen:
     screen = GearListScreen(w, h, "manage equipment" in title.lower(), title=title)
     if not screen.is_gear_list:
         return screen
+    if is_covered(img, sc):
+        screen.covered = True  # a dialog is on top: don't guess what's under it
+        return screen
     screen.hero = " ".join(line.text for line in ocr.read(_crop(img, sc.box(HERO)), scale=max(1.0, 1.5 / sc.s)))
     screen.slot = _active_tab(img, sc)
     sub = " ".join(line.text for line in ocr.read(_crop(img, sc.box(SUBSTAT1)), scale=max(1.0, 1.5 / sc.s)))
     screen.sorted_by_stat = not re.search(r"\bA[l1I|]{2}\b", sub)
-    screen.cells = read_cells(img, sc)
+    screen.sort_popup = read_sort_popup(img, sc)
+    if screen.sort_popup is None:  # the open list covers the top rows of the grid
+        screen.cells = read_cells(img, sc)
     screen.details = read_details(img, sc)
+    if screen.details is None:  # the details panel takes the place of the hero's gear and stats
+        screen.hero_panel = read_hero_panel(img, sc)
     return screen
+
+
+# --- dialogs, the Substat 1 list, the hero's own gear and stats ---
+
+CHANGE_BUTTON = (1180, 760, 1260, 805)  # a patch of the Change button
+# Always-bright places (title text, tab icons, the "Enhance" label) and the brightness they never
+# drop below (measured about 255 / 254 / 198). A dialog's dark overlay brings them to about 100.
+BRIGHT_SPOTS = (((60, 15, 340, 65), 200), ((860, 95, 1290, 155), 200), ((960, 765, 1090, 800), 160))
+
+
+def is_covered(img, sc) -> bool:
+    """Something lies over the screen: a dialog dims everything around it.
+    Measured on captures without a dialog; no real dialog has been captured yet."""
+    import numpy as np
+    for box, least in BRIGHT_SPOTS:
+        part = _crop(img, sc.box(box))
+        if part.size == 0 or float(np.percentile(part.max(axis=2), 99)) < least:
+            return True
+    return False
+
+
+def change_enabled(img, sc) -> bool:
+    """The Change button is green only while an item is selected (grey otherwise)."""
+    import numpy as np
+    part = _crop(img, sc.box(CHANGE_BUTTON))
+    if part.size == 0:
+        return False
+    b, g, r = (float(v) for v in np.asarray(part).reshape(-1, 3).mean(axis=0))
+    return g > b + 15 and g > r + 15 and g > 55
+
+
+# The Substat 1 list: two columns of six options, always in this order.
+SORT_OPTIONS = (None, "Attack", "Defense", "Health", "AttackPercent", "DefensePercent",
+                "HealthPercent", "Speed", "CriticalHitChancePercent", "CriticalHitDamagePercent",
+                "EffectivenessPercent", "EffectResistancePercent")  # None: "All"
+SORT_COL_RIGHT = (1083, 1440)  # right edge of each column's options
+SORT_OPTION_W, SORT_ROW_Y, SORT_ROW_PITCH = 340, 314, 56
+SORT_AREA = (745, 300, 1440, 620)
+
+
+def sort_option_box(stat: str | None, sc=None) -> tuple:
+    """Where an option of the Substat 1 list is (capture pixels)."""
+    k = SORT_OPTIONS.index(stat)
+    right = SORT_COL_RIGHT[k // 6]
+    y = SORT_ROW_Y + SORT_ROW_PITCH * (k % 6)
+    box = (right - SORT_OPTION_W, y - 24, right, y + 24)
+    return sc.box(box) if sc else box
+
+
+def read_sort_popup(img, sc) -> dict | None:
+    """The open Substat 1 list: which option is picked and the direction. None when it's closed."""
+    def bright(box):
+        part = _crop(img, sc.box(box))
+        return float((part.min(axis=2) > 200).mean()) if part.size else 0.0
+
+    area = _crop(img, sc.box(SORT_AREA))
+    if area.size == 0 or float((area.max(axis=2) < 40).mean()) < 0.6:
+        return None
+    scores = []
+    for k in range(len(SORT_OPTIONS)):
+        right = SORT_COL_RIGHT[k // 6]
+        y = SORT_ROW_Y + SORT_ROW_PITCH * (k % 6)
+        scores.append(bright((right - 330, y - 20, right - 10, y + 20)))
+    k = max(range(len(scores)), key=lambda i: scores[i])
+    if scores[k] < 0.4:
+        return {"stat": None, "picked": False, "descending": None}
+    stat = SORT_OPTIONS[k]
+    descending = None
+    if stat is not None:  # the white circle of the ▲▼ toggle sits on the chosen direction
+        right = SORT_COL_RIGHT[k // 6]
+        y = SORT_ROW_Y + SORT_ROW_PITCH * (k % 6)
+        descending = bright((right - 43, y - 15, right - 8, y + 15)) > bright((right - 78, y - 15, right - 43, y + 15))
+    return {"stat": stat, "picked": True, "descending": descending}
+
+
+# The hero's gear (top left, Weapon/Helmet/Armor over Necklace/Ring/Boots) and stats column.
+WORN_X0, WORN_W, WORN_ART_BOTTOM = (63, 177, 291), 93, (251, 360)
+HERO_STATS = ("atk", "def", "hp", "spd", "cr", "cd", "eff", "res", "dac")  # Fribbels' names, in screen order
+STATS_Y0, STATS_PITCH = 451, 27.3
+
+
+def read_hero_panel(img, sc) -> dict:
+    """What the hero wears (rank and set per slot) and the hero's stats, as the game shows them."""
+    from e7ge.reader import rec
+    worn = {}
+    for n, slot in enumerate(SLOTS):
+        x0, ab = WORN_X0[n % 3], WORN_ART_BOTTOM[n // 3]
+        x1 = x0 + WORN_W
+        patches = [_crop(img, sc.box((x0 + 4, ab - 70, x0 + 10, ab - 45))),
+                   _crop(img, sc.box((x1 - 10, ab - 75, x1 - 4, ab - 50))),
+                   _crop(img, sc.box((x0 + 25, ab - 88, x1 - 35, ab - 82)))]
+        worn[slot] = {"rank": _rank(patches), "set": _set_of(_crop(img, sc.box((x1 - 31, ab - 32, x1 + 4, ab + 3))), sc),
+                      "box": list(sc.box((x0, ab - 88, x1, ab)))}
+    stats = {}
+    for k, key in enumerate(HERO_STATS):
+        y = STATS_Y0 + STATS_PITCH * k
+        text, conf = rec.read_line(_crop(img, sc.box((285, y - 13, 382, y + 13))))
+        number = _number(text) if conf >= 0.8 else None
+        stats[key] = number[0] if number else None
+    return {"worn": worn, "stats": stats}
 
 
 def _active_tab(img, sc) -> str | None:

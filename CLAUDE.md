@@ -62,6 +62,9 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - OpenCV's DNN crashes the process (exit 127, no traceback) when an input is wider than an earlier one, so `rec.read_line` always feeds a fixed 48×320 input, zero-padded.
   - `gearlist.py`: positions measured at 1493×840 and scaled by width. Reads title, hero name, open tab, whether Substat 1 is "All", each grid square (rank colour, portrait = worn, set glyph matched against Fribbels' set icons, main value) and the selected item's details panel.
   - `match.py`: tries every sort (each substat up/down, plus newest first) at every scroll position against the squares, so the sort is worked out, not assumed. `place` finds the planned item on screen or the rows to scroll; `compare_details` checks the selected item stat by stat (this is what makes sure the right item is chosen; the scan's position can be off); `identify` finds which scanned item is selected.
+  - Also read: the Substat 1 list when open (`read_sort_popup`: 12 options in a fixed 2×6 layout, `sort_option_box` gives each one's place; the picked one is white and its ▲▼ toggle's white circle shows the direction), a dialog on top (`is_covered`: the green Change button isn't green; no real dialog captured yet), and with no item selected the hero's six squares (rank and set) and stats column (`read_hero_panel`, values with `rec`).
+  - The Change button is grey while no item is selected (green when one is): `change_enabled`. Hit set icons on the hero's smaller squares are usually not recognised (None, never a wrong set).
+  - Final check: hero stats in game vs the optimizer's `stats` for the build (`compare_stats`). On Aki every stat matched except Attack (5930 in game, 5727 in Fribbels), so differences are notes, not stops.
   - `assist.py`: the plain-English messages, a marked copy of the capture (`screens/read-*.png`, last 10 kept), a warning when the game shows another hero, and below 1152 px wide (shrunk captures read right down to 1024×576; the details panel fails at 960×540).
 - `fribbels.py`: finds and launches `FribbelsE7Optimizer.exe`. The path is saved as `fribbelsExe` in settings.
 - `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\`:
@@ -88,6 +91,8 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 - Duplicate heroes are auto-numbered by unit ID, with optional nicknames.
 - A build moved to a hero Fribbels doesn't have creates that hero. The export adds it to Fribbels.
 - Fribbels' herodata has no plain "Moro", only "Bunny Girl Great Detective Moro".
+- Automation comes **per hero first**: the user opens the hero's Manage Equipment screen, the app does the six slots. The whole account in one run (navigating the hero list) comes later.
+- The automation is one loop: read the screen → decide the next step → act → read again. "Act" is either an instruction to the user (watch/assisted mode), a logged dry-run step, or real input. Unknown screen, a dialog, or a ✗ check means stop, never retry blindly.
 
 ## Confirmed in the Steam client
 
@@ -108,8 +113,10 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 5. Screen reading of the Steam client (English): recognise screens and read item stats. No clicking.
    - Done: **Capture game screen**; **Read gear list** (`reader/`).
    - Claude can look at the game itself with the computer-use tools (access name `epicseven_steam.exe`). Never use `open_application` on the game: it starts a second copy. Restore a minimised window with Win32 `ShowWindow`.
-6. Assisted mode: show on screen what to click.
-7. Fully automatic equipping with `pydirectinput`/`SendInput`, a dry run, per-hero confirmation, an F12 stop key, and re-reading the screen after every step.
+   - Still to do: the confirm dialog after **Change** (needs a capture), and a live end-to-end test of Read gear list on a hero with gear to equip.
+6. Watch mode: re-read every 1–2 s and update the instruction as the user clicks; update the scan's who-wears-what after each confirmed equip; tick "Done in game" automatically.
+7. Automatic equipping, **per hero first**, with `SendInput`, a dry run, per-hero confirmation, an F12 stop key, stop when the user moves the mouse, and re-reading the screen after every step. Per slot: tab → Substat 1 → scroll with feedback (re-read, refit the row) → click item → ✓ details check → Change → dialog → check the hero's square and finally the stats. Pressing **Change** for real needs one supervised test with the user first.
+   - Later: the whole account (find heroes in the hero list by portrait and name; duplicates by the gear they wear).
    - This breaks Epic Seven's terms and can get the account banned. The user knows this.
    - Everything before this step only reads.
 

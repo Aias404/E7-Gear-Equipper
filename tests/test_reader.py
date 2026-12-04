@@ -290,3 +290,85 @@ def test_read_gear_list_end_to_end(save_file):
     assert (screen.screens_dir() / r["image"]).is_file() and r["image"].startswith("read-")
     with pytest.raises(ValueError, match="Pick a hero"):
         state.read_gear_list("nobody", grab=lambda: (1493, 840, pixels), read=lambda img: shown)
+
+
+# --- the Substat 1 list, dialogs, the hero's gear and stats ---
+
+def _blank_game(np):
+    img = np.zeros((840, 1493, 3), np.uint8)
+    img[:] = (120, 70, 30)  # the list's blue background
+    img[760:805, 1180:1260] = (49, 76, 45)  # the green Change button
+    for (x0, y0, x1, y1), _ in gearlist.BRIGHT_SPOTS:
+        img[y0 + 10:y0 + 20, x0 + 10:x0 + 40] = 250  # white text and icons
+    return img
+
+
+def test_sort_list_is_read_with_its_direction():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    sc = gearlist._Scale(1493, 840)
+    img = _blank_game(np)
+    assert gearlist.read_sort_popup(img, sc) is None  # closed
+    img[285:625, 735:1447] = 5  # the open list is black
+    x0, y0, x1, y1 = gearlist.sort_option_box("Speed")
+    img[y0:y1, x0:x1] = 240  # the picked option is white
+    img[y0 + 6:y1 - 6, x1 - 82:x1 - 6] = 0  # its ▲▼ toggle ...
+    img[y0 + 9:y1 - 9, x1 - 40:x1 - 10] = 255  # ... with the white circle on ▼
+    assert gearlist.read_sort_popup(img, sc) == {"stat": "Speed", "picked": True, "descending": True}
+    img[y0 + 6:y1 - 6, x1 - 82:x1 - 6] = 0
+    img[y0 + 9:y1 - 9, x1 - 75:x1 - 45] = 255  # circle on ▲
+    assert gearlist.read_sort_popup(img, sc)["descending"] is False
+    assert gearlist.sort_option_box(None) == (743, 290, 1083, 338)
+    assert gearlist.sort_option_box("EffectResistancePercent") == (1100, 570, 1440, 618)
+
+
+def test_a_dialog_on_top_is_noticed_and_change_state_read():
+    np = pytest.importorskip("numpy")
+    sc = gearlist._Scale(1493, 840)
+    img = _blank_game(np)
+    assert not gearlist.is_covered(img, sc)
+    assert gearlist.is_covered((img * 0.4).astype(np.uint8), sc)
+    assert gearlist.change_enabled(img, sc)
+    img[760:805, 1180:1260] = (40, 45, 42)  # grey: no item selected
+    assert not gearlist.change_enabled(img, sc) and not gearlist.is_covered(img, sc)
+
+
+def test_compare_stats_and_squares():
+    rows = match.compare_stats({"atk": 5930, "spd": 278, "cr": 40.0, "dac": 3}, {"atk": 5727, "spd": 278, "cr": 40.3})
+    assert [(r["key"], r["same"]) for r in rows] == [("atk", False), ("spd", True), ("cr", True)]
+    planned = {"rank": "Epic", "setKey": "speed"}
+    assert match.square_matches({"rank": "Epic", "set": "SpeedSet"}, planned) is True
+    assert match.square_matches({"rank": "Epic", "set": None}, planned) is True  # set unreadable: no objection
+    assert match.square_matches({"rank": "Heroic", "set": "SpeedSet"}, planned) is False
+    assert match.square_matches({"rank": None, "set": None}, planned) is None
+    assert match.square_matches({"rank": "Epic"}, None) is None
+
+
+def test_explain_sort_list_dialog_and_final_check():
+    items = _weapons(10)
+    ordered = match.orders(items, "Weapon")[("Speed", True)]
+    target = ordered[3]
+
+    shown = _screen([], sort_popup={"stat": "Attack", "picked": True, "descending": True})
+    r = assist.explain(shown, items, target, suggested="Speed")
+    assert r["messages"] == ["The Substat 1 list is open. Pick Speed (marked in green), highest first."]
+    assert r["popupBox"] == list(gearlist.sort_option_box("Speed"))
+    shown.sort_popup = {"stat": "Speed", "picked": True, "descending": False}
+    assert "lowest first" in assist.explain(shown, items, target, suggested="Speed")["messages"][0]
+    shown.sort_popup = {"stat": "Speed", "picked": True, "descending": True}
+    r = assist.explain(shown, items, target, suggested="Speed")
+    assert "Close it" in r["messages"][0] and r["popupBox"] is None
+
+    r = assist.explain(_screen([], covered=True), items, target)
+    assert r["covered"] and len(r["messages"]) == 1
+
+    plan = [{"slot": "Weapon", "item": {"rank": "Epic", "setKey": "speed"}}, {"slot": "Helmet", "item": None}]
+    worn = {"Weapon": {"rank": "Epic", "set": "SpeedSet"}, "Helmet": {"rank": "Heroic", "set": "HitSet"}}
+    panel = {"worn": worn, "stats": {"spd": 278, "atk": 5930}}
+    r = assist.explain(_screen(_cells(ordered), hero_panel=panel), items, target, hero_slots=plan,
+                       hero_stats={"spd": 278, "atk": 5930}, already_worn=True)
+    assert r["allDone"] and r["messages"][-1].startswith("✓ Every planned item looks equipped")
+    assert r["target"] is None and "No item is selected yet." not in r["messages"]
+    worn["Weapon"]["set"] = "HitSet"
+    r = assist.explain(_screen(_cells(ordered), hero_panel=panel), items, target, hero_slots=plan, hero_stats={})
+    assert "Not equipped yet (the hero's square has a different rank or set): Weapon." in r["messages"]

@@ -163,6 +163,37 @@ def compare_details(details: dict, item: Item, wearer_name: str | None = None) -
     return {"same": not diffs and read_all, "differences": diffs, "complete": read_all, "wornNote": worn_note}
 
 
+HERO_STAT_LABELS = {"atk": "Attack", "def": "Defense", "hp": "Health", "spd": "Speed", "cr": "Crit Chance",
+                    "cd": "Crit Damage", "eff": "Effectiveness", "res": "Effect Resistance"}
+PERCENT_STATS = {"cr", "cd", "eff", "res"}
+
+
+def compare_stats(game: dict, plan: dict) -> list:
+    """The hero's stats in game next to the optimizer's for the build (rounding allowed)."""
+    out = []
+    for key, label in HERO_STAT_LABELS.items():
+        seen, want = game.get(key), plan.get(key)
+        if seen is None or want is None:
+            continue
+        same = abs(float(seen) - float(want)) <= (0.5 if key in PERCENT_STATS else 1)
+        out.append({"key": key, "label": label, "game": seen, "plan": want, "same": same,
+                    "percent": key in PERCENT_STATS})
+    return out
+
+
+def square_matches(square: dict, planned: dict | None) -> bool | None:
+    """Could the hero's square for a slot (rank and set read at the top left) be the planned item?
+    False is certain (a different rank or set); True only means nothing contradicts it."""
+    if not planned:
+        return None
+    checks = []
+    if square.get("rank") and planned.get("rank"):
+        checks.append(square["rank"] == planned["rank"])
+    if square.get("set") and planned.get("setKey"):
+        checks.append(square["set"][:-3].lower() == planned["setKey"])
+    return all(checks) if checks else None
+
+
 def _norm(name: str) -> str:
     return "".join(ch for ch in name.lower() if ch.isalnum())
 

@@ -252,11 +252,27 @@ function gameCheck(hero) {
         ${d.main ? `· ${esc(d.main.value)}${d.main.type.endsWith("Percent") ? "%" : ""}` : ""}${d.wornBy ? ` · worn by ${esc(d.wornBy)}` : ""}</div>`;
     }
     body = `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>
-      <ul class="read-msgs">${res.messages.map((m) => `<li class="${m.startsWith("✓") ? "ok" : m.startsWith("✗") ? "bad" : ""}">${esc(m)}</li>`).join("")}</ul>${check}
+      <ul class="read-msgs">${res.messages.map((m) => `<li class="${m.startsWith("✓") ? "ok" : m.startsWith("✗") ? "bad" : ""}">${esc(m)}</li>`).join("")}</ul>${check}${heroPanelBlock(res.heroPanel, hero)}
       <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
   }
   return `<section class="game-check"><div class="game-check-head"><span class="find-title">Check in game</span>
     <button type="button" id="readGearList" ${r && r.busy ? "disabled" : ""}>Read gear list</button></div>${body}</section>`;
+}
+
+// What the hero wears in game (top left of the screen) and its stats next to the optimizer's.
+function heroPanelBlock(panel, hero) {
+  if (!panel) return "";
+  const status = Object.fromEntries(hero.slots.map((s) => [s.slot, s.status]));
+  // Rank and set alone can't prove it's the planned item: ✓ only when the scan agrees.
+  const mark = (s) => s.matches === false ? `<span class="bad" title="Different rank or set than the planned item">✗</span>`
+    : s.matches && status[s.slot] === "equipped" ? `<span class="ok" title="Equipped, and the square fits the plan">✓</span>`
+    : s.matches ? `<span class="muted" title="Same rank and set as the planned item, but not confirmed">?</span>`
+    : `<span class="muted" title="Nothing planned, or not readable">·</span>`;
+  const slots = panel.slots.map((s) => `<span>${esc(s.slot)} ${mark(s)}</span>`).join("");
+  const fmt = (v, pct) => `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })}${pct ? "%" : ""}`;
+  const stats = !panel.stats.length ? `<div class="note">No optimizer stats for this build to compare with.</div>` : `<table class="stat-compare"><tr><th></th><th>In game</th><th>Plan</th></tr>${panel.stats.map((s) =>
+    `<tr class="${s.same ? "" : "off"}"><td>${esc(s.label)}</td><td>${fmt(s.game, s.percent)}</td><td>${fmt(s.plan, s.percent)}</td></tr>`).join("")}</table>`;
+  return `<div class="hero-panel"><div class="worn-check">${slots}</div>${stats}</div>`;
 }
 
 async function readGearList() {
