@@ -1,0 +1,80 @@
+from e7ge.locator import Locator
+from e7ge.overview import build_overview, build_unit_names
+from e7ge.save import load_save, parse_save
+
+
+def _hero(overview, name):
+    return next(h for h in overview["heroes"] if h["name"] == name)
+
+
+def _slot(hero, slot):
+    return next(s for s in hero["slots"] if s["slot"] == slot)
+
+
+def test_load_save_reads_items_and_heroes(save_file):
+    save = load_save(save_file)
+    assert len(save.heroes) == 4
+    helmet = next(i for i in save.items if i.ingame_id == "500")
+    assert helmet.ingame_equipped_id is None  # "0" means nobody wears it
+    assert helmet.equipped_by_name == "Ruele of Light"
+
+
+def test_unit_ids_map_to_hero_names_by_vote(save_dict):
+    names = build_unit_names(parse_save(save_dict))
+    assert names == {"1001": "Ruele of Light", "1002": "Tamarinne", "1003": "Kise"}
+
+
+def test_slot_statuses(save_dict):
+    ruele = _hero(build_overview(parse_save(save_dict)), "Ruele of Light")
+    assert _slot(ruele, "Weapon")["status"] == "equipped"
+    assert _slot(ruele, "Helmet")["status"] == "in_inventory"
+    armor = _slot(ruele, "Armor")
+    assert armor["status"] == "on_other_hero"
+    assert armor["currentOwner"] == "Tamarinne"
+    assert _slot(ruele, "Necklace")["status"] == "in_storage"
+    assert _slot(ruele, "Necklace")["location"] is None
+    assert _slot(ruele, "Ring")["status"] == "not_scanned"
+    assert _slot(ruele, "Boots")["status"] == "empty"
+    assert ruele["toEquip"] == 4
+    assert ruele["equipped"] == 1
+
+
+def test_finished_and_empty_heroes(save_dict):
+    ov = build_overview(parse_save(save_dict))
+    assert _hero(ov, "Kise")["toEquip"] == 0
+    assert _hero(ov, "Kise")["equipped"] == 6
+    assert _hero(ov, "Bellona")["assigned"] == 0
+
+
+def test_locator_picks_the_sort_that_puts_the_item_highest(save_dict):
+    # Speed sort for helmets (storage excluded): 400 (20), 700 (18, newer), 500 (18), 300 (18), ...
+    # HP% sort: 800 (30%), then 500 (10%), so HP% puts it at index 1 and wins over speed (index 2).
+    ruele = _hero(build_overview(parse_save(save_dict)), "Ruele of Light")
+    loc = _slot(ruele, "Helmet")["location"]
+    assert loc["sortBy"] == "HealthPercent"
+    assert loc["index"] == 1
+    assert loc["total"] == 7  # 2 Tamarinne/Kise helmets + Ruele's + 4 loose ones outside storage
+
+
+def test_locator_ties_break_on_newest_id(save_dict):
+    save = parse_save(save_dict)
+    loc = Locator(save.items)
+    helmet_300 = next(i for i in save.items if i.ingame_id == "300")
+    helmet_700 = next(i for i in save.items if i.ingame_id == "700")
+    assert loc.locate(helmet_700).index < loc.locate(helmet_300).index
+
+
+def test_row_and_column():
+    from e7ge.locator import Location
+    assert Location("Speed", 0, 10).row_col(5) == (1, 1)
+    assert Location("Speed", 7, 10).row_col(5) == (2, 3)
+    assert Location("Speed", 7, 10).row_col(4) == (2, 4)
+
+
+def test_old_saves_without_ingame_data_still_load():
+    save = parse_save({"heroes": [{"id": "h", "name": "A", "equipment": {}}],
+                       "items": [{"id": "x", "gear": "Boots", "main": {"type": "Speed", "value": 45},
+                                  "substats": [], "equippedById": "h", "equippedByName": "A"}]})
+    hero = build_overview(save)["heroes"][0]
+    boots = next(s for s in hero["slots"] if s["slot"] == "Boots")
+    assert boots["status"] == "not_scanned"

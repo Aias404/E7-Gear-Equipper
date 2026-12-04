@@ -1,0 +1,102 @@
+"""Command line: `python -m e7ge serve` opens the viewer, `python -m e7ge list` prints it."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import webbrowser
+from pathlib import Path
+
+from e7ge import __version__
+from e7ge.overview import EQUIPPED, IN_INVENTORY, IN_STORAGE, NOT_SCANNED, ON_OTHER_HERO, build_overview
+from e7ge.save import default_save_path, load_save
+
+STATUS_TEXT = {
+    EQUIPPED: "already equipped",
+    ON_OTHER_HERO: "take from {owner}",
+    IN_INVENTORY: "in inventory",
+    IN_STORAGE: "in storage - move it to the inventory first",
+    NOT_SCANNED: "no in-game ID - rescan gear with the auto importer",
+}
+
+
+def _save_path(arg: str | None) -> Path:
+    return Path(arg).expanduser() if arg else default_save_path()
+
+
+def cmd_serve(args) -> int:
+    from e7ge.server import make_server
+
+    path = _save_path(args.save)
+    server = make_server(path, port=args.port)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"E7 Gear Equipper {__version__} running at {url}")
+    print(f"Save file: {path}{'' if path.is_file() else '  (not found - pick one in the page)'}")
+    print("Press Ctrl+C to stop.")
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def cmd_list(args) -> int:
+    path = _save_path(args.save)
+    try:
+        overview = build_overview(load_save(path))
+    except FileNotFoundError:
+        print(f"Save file not found: {path}. Pass --save PATH.", file=sys.stderr)
+        return 1
+    heroes = overview["heroes"]
+    if args.hero:
+        heroes = [h for h in heroes if args.hero.lower() in h["name"].lower()]
+    if not args.all:
+        heroes = [h for h in heroes if h["toEquip"]]
+    for hero in heroes:
+        print(f"\n{hero['name']}  ({hero['toEquip']} to equip, {hero['equipped']} already on)")
+        for slot in hero["slots"]:
+            item = slot["item"]
+            if item is None:
+                continue
+            if slot["status"] == EQUIPPED and not args.all:
+                continue
+            desc = f"{item['set']} +{item['enhance']} {item['main']} | {', '.join(s['text'] for s in item['substats'])}"
+            status = STATUS_TEXT.get(slot["status"], slot["status"]).format(owner=slot["currentOwner"])
+            where = ""
+            loc = slot["location"]
+            if loc and slot["status"] != EQUIPPED:
+                row = loc["index"] // args.width + 1
+                col = loc["index"] % args.width + 1
+                where = f" -> sort by {loc['sortByLabel']}: row {row}, column {col}"
+            print(f"  {slot['slot']:<8} {desc}\n           {status}{where}")
+    if not heroes:
+        print("Nothing to equip." if not args.hero else "No matching hero.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="e7ge", description="Show the gear plan from Fribbels' Epic 7 Optimizer.")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command")
+
+    serve = sub.add_parser("serve", help="open the viewer in your browser (default)")
+    serve.add_argument("--save", help="save file (default: Documents/FribbelsOptimizerSaves/autosave.json)")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    serve.set_defaults(func=cmd_serve)
+
+    lst = sub.add_parser("list", help="print what to equip in the terminal")
+    lst.add_argument("--save", help="save file (default: Documents/FribbelsOptimizerSaves/autosave.json)")
+    lst.add_argument("--hero", help="only heroes whose name contains this")
+    lst.add_argument("--all", action="store_true", help="also show heroes and slots that are already done")
+    lst.add_argument("--width", type=int, default=5, help="items per row in the in-game gear list (default 5)")
+    lst.set_defaults(func=cmd_list)
+
+    args = parser.parse_args(argv)
+    if not args.command:
+        args = parser.parse_args(["serve", *(argv if argv is not None else sys.argv[1:])])
+    return args.func(args)
