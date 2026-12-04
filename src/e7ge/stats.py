@@ -4,6 +4,13 @@ from __future__ import annotations
 
 GEAR_SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"]
 
+SET_NAMES = [
+    "SpeedSet", "AttackSet", "HealthSet", "DefenseSet", "CriticalSet", "HitSet", "DestructionSet",
+    "LifestealSet", "CounterSet", "ResistSet", "UnitySet", "RageSet", "ImmunitySet", "PenetrationSet",
+    "RevengeSet", "InjurySet", "ProtectionSet", "TorrentSet", "ReversalSet", "RiposteSet", "WarfareSet",
+    "PursuitSet", "WeakeningSet", "FervorSet",
+]
+
 SUBSTAT_TYPES = [
     "AttackPercent", "Attack", "HealthPercent", "Health", "DefensePercent", "Defense",
     "Speed", "CriticalHitChancePercent", "CriticalHitDamagePercent",

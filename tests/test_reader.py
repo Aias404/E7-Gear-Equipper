@@ -1,0 +1,292 @@
+"""The gear-list reader: matching, the details panel parser, messages and the API.
+
+Image reading itself is checked on real captures by hand; these tests cover everything around it
+and run without numpy, OpenCV or the winrt packages (the few that need them are skipped).
+"""
+
+import hashlib
+import json
+import urllib.error
+import urllib.request
+
+import pytest
+
+import sample_save
+from e7ge import reader
+from e7ge.reader import assist, gearlist, match, rec
+from e7ge.save import Item
+
+SETS = ["SpeedSet", "HitSet", "CriticalSet", "DestructionSet", "ImmunitySet"]
+
+
+def _weapons(n=12):
+    """n weapons, speed n..1 (first one fastest), alternating sets, ranks and wearers."""
+    out = []
+    for k in range(n):
+        d = sample_save.item("Weapon", [("speed", n - k), ("cri", 0.04 + 0.01 * (k % 3))], ingame_id=7000 + k,
+                             worn_by_unit=1001 if k % 2 == 0 else None, set_name=SETS[k % len(SETS)])
+        d["rank"] = "Epic" if k % 3 else "Heroic"
+        out.append(Item.from_json(d))
+    return out
+
+
+def _cells(items, rows=2, first_row=0, top=300):
+    """The squares the game would show for these items, 5 per row."""
+    cells = []
+    for r in range(rows):
+        for c in range(5):
+            i = r * 5 + c
+            box = [862 + 118 * c, top + 158 * r, 965 + 118 * c, top + 132 + 158 * r]
+            if i < len(items):
+                it = items[i]
+                cells.append({"row": first_row + r, "col": c, "box": box, "rank": it.rank,
+                              "worn": bool(it.ingame_equipped_id), "set": it.set, "main": match.main_text(it),
+                              "empty": False})
+            else:
+                cells.append({"row": first_row + r, "col": c, "box": box, "rank": None, "worn": None,
+                              "set": None, "main": None, "empty": True})
+    return cells
+
+
+# --- match.py ---
+
+def test_orders_filter_by_substat_and_put_newest_first_on_ties():
+    items = _weapons(4)
+    tie = Item.from_json(sample_save.item("Weapon", [("speed", 4)], ingame_id=9999))
+    no_speed = Item.from_json(sample_save.item("Weapon", [("cri", 0.05)], ingame_id=9998))
+    o = match.orders(items + [tie, no_speed], "Weapon")
+    assert [i.ingame_id for i in o[("Speed", True)]][:2] == ["9999", "7000"]  # same speed: newest first
+    assert "9998" not in [i.ingame_id for i in o[("Speed", True)]]  # hidden by the Substat 1 filter
+    assert [i.ingame_id for i in o[("Speed", False)]][0] == "7003"
+    assert o[(match.NEWEST, True)][0].ingame_id == "9999"
+
+
+def test_find_order_works_out_sort_and_scroll_position():
+    items = _weapons(15)
+    ordered = match.orders(items, "Weapon")[("Speed", True)]
+    cells = _cells(ordered[5:15], rows=2)  # scrolled down one row
+    f = match.find_order(cells, items, "Weapon", sorted_by_stat=True)
+    assert f["found"] and f["stat"] == "Speed" and f["descending"] and f["start"] == 5 and f["score"] == 1.0
+
+    target = ordered[13]
+    p = match.place(cells, f, target)
+    assert p["onScreen"] and p["looksRight"] and (p["row"], p["col"]) == (3, 4)
+    assert p["box"] == cells[8]["box"]
+
+    far = match.place(cells, f, ordered[0])
+    assert far == {"inList": True, "index": 0, "row": 1, "col": 1, "onScreen": False, "scrollRows": -1}
+
+
+def test_find_order_reports_no_match_for_unrelated_squares():
+    cells = [{"row": 0, "col": c, "box": [0, 0, 1, 1], "rank": "Heroic", "worn": False, "set": "RageSet",
+              "main": "999", "empty": False} for c in range(5)]
+    assert not match.find_order(cells, _weapons(10), "Weapon")["found"]
+
+
+def _details_of(item, **over):
+    d = {"rank": item.rank, "gear": item.gear, "name": item.name,
+         "main": {"type": item.main["type"], "value": float(item.main["value"])},
+         "substats": [{"type": s["type"], "value": float(s["value"])} for s in item.substats],
+         "set": item.set, "wornBy": "Ruele of Light", "equipped": True}
+    d.update(over)
+    return d
+
+
+def test_compare_details_and_identify():
+    items = _weapons(6)
+    target = items[2]
+    same = match.compare_details(_details_of(target), target, "Ruele of Light")
+    assert same == {"same": True, "differences": [], "complete": True, "wornNote": None}
+
+    other = match.compare_details(_details_of(items[1]), target, "Ruele of Light")
+    assert not other["same"] and any("Speed is" in d for d in other["differences"])
+
+    moved = match.compare_details(_details_of(target, wornBy="Kise"), target, "Ruele of Light")
+    assert moved["same"] and moved["wornNote"] == "Worn by Kise; the scan had it on Ruele of Light."
+
+    assert match.identify(_details_of(target), items).ingame_id == target.ingame_id
+    assert match.identify(_details_of(target, substats=[]), items) is None
+
+
+# --- gearlist.parse_details (the OCR lines of a real details panel) ---
+
+PANEL = [  # (text, x, center y, right) as Windows' OCR returned them for a 1493 x 840 capture
+    ("Epic", 145, 30, 185), ("Weapon", 145, 55, 215), ("Ancient Drake", 145, 85, 280), ("Bonesword", 145, 105, 260),
+    ("V Attack", 30, 183, 140), ("525", 290, 183, 345),
+    ("Speed", 30, 240, 90), ("22", 315, 240, 345), ("Effect Resistance", 30, 270, 205), ("70/0", 305, 270, 345),
+    ("Health", 30, 300, 100), ("15%", 300, 300, 345), ("Effectiveness", 30, 330, 165), ("8%", 315, 330, 345),
+    ("Equipment Score", 30, 371, 200), ("80", 315, 371, 345),
+    ("Speed Set (2/4)", 75, 430, 260), ("Increases Speed by 25%.", 25, 470, 290),
+    ("Lv. Max", 130, 585, 230), ("Aube", 130, 620, 190),
+]
+
+
+def test_parse_details_reads_a_panel():
+    fixed = {270: "7%"}  # what the recognizer reads where Windows' OCR saw "70/0"
+    d = gearlist.parse_details(PANEL, 1.0, value_at=lambda y: fixed.get(round(y)) or
+                               next(t for t, x, cy, r in PANEL if x >= 200 and cy == y))
+    assert d == {"rank": "Epic", "gear": "Weapon", "name": "Ancient Drake Bonesword",
+                 "main": {"type": "Attack", "value": 525.0},
+                 "substats": [{"type": "Speed", "value": 22.0}, {"type": "EffectResistancePercent", "value": 7.0},
+                              {"type": "HealthPercent", "value": 15.0},
+                              {"type": "EffectivenessPercent", "value": 8.0}],
+                 "set": "SpeedSet", "wornBy": "Aube", "equipped": True}
+
+
+def test_parse_details_tolerates_a_stray_mark_and_needs_a_rank():
+    lines = [("a Heroic", 130, 30, 185)] + PANEL[1:]
+    assert gearlist.parse_details(lines)["rank"] == "Heroic"
+    assert gearlist.parse_details(PANEL[1:]) is None  # no rank line: not a details panel
+
+
+# --- assist.py: the messages ---
+
+def _screen(cells, **kw):
+    s = gearlist.GearListScreen(1493, 840, True, slot="Weapon", sorted_by_stat=True, hero="Ruele of Light ★")
+    s.cells = [gearlist.Cell(c["row"], c["col"], tuple(c["box"]), c["rank"], c["worn"], c["set"], c["main"],
+                             c["empty"]) for c in cells]
+    for k, v in kw.items():
+        setattr(s, k, v)
+    return s
+
+
+def test_explain_points_at_the_planned_item_and_checks_the_selection():
+    items = _weapons(15)
+    ordered = match.orders(items, "Weapon")[("Speed", True)]
+    target = ordered[13]
+    shown = _screen(_cells(ordered[5:15]))
+    r = assist.explain(shown, items, target, "Ruele of Light", "Speed", "Ruele of Light")
+    assert r["order"]["stat"] == "Speed" and r["order"]["firstRow"] == 2
+    assert r["target"]["onScreen"] and not r["ok"]
+    assert any("on screen (row 3, column 4" in m for m in r["messages"])
+    assert r["messages"][-1] == "No item is selected yet."
+
+    shown.details = _details_of(target)
+    r = assist.explain(shown, items, target, "Ruele of Light", "Speed", "Ruele of Light")
+    assert r["ok"] and r["selected"]["isPlanned"] and "✓ The selected item is the planned one." in r["messages"]
+
+    shown.details = _details_of(ordered[12])
+    r = assist.explain(shown, items, target, "Ruele of Light", "Speed", "Ruele of Light")
+    assert not r["ok"] and any(m.startswith("✗") for m in r["messages"])
+
+
+def test_explain_warns_about_wrong_screen_tab_hero_and_size():
+    items = _weapons(10)
+    ordered = match.orders(items, "Weapon")[("Speed", True)]
+    assert "isn't the Manage Equipment screen" in assist.explain(
+        gearlist.GearListScreen(1493, 840, False), items, ordered[0])["messages"][0]
+
+    helmet = Item.from_json(sample_save.item("Helmet", [("speed", 5)]))
+    assert "Open the Helmet tab" in assist.explain(_screen(_cells(ordered)), items, helmet)["messages"][0]
+
+    r = assist.explain(_screen(_cells(ordered), hero="Aki ✦✦"), items, ordered[0], hero_name="Ruele of Light")
+    assert r["wrongHero"] and "equipment of Aki, not Ruele of Light" in r["messages"][0]
+
+    small = assist.explain(_screen(_cells(ordered), width=960, height=540), items, ordered[0])
+    assert "The game window is small (960 × 540)" in small["messages"][0]
+
+    r = assist.explain(_screen(_cells(ordered)), items, ordered[9], suggested="Speed")
+    assert any("scroll down" in m for m in r["messages"]) is False  # row 2 is on screen
+    hidden = Item.from_json(sample_save.item("Weapon", [("cri", 0.05)], ingame_id=8888))
+    r = assist.explain(_screen(_cells(ordered)), items + [hidden], hidden, suggested="CriticalHitChancePercent")
+    assert any("Substat 1 filter hides it" in m for m in r["messages"])
+
+
+def test_same_hero_allows_stray_characters():
+    assert assist.same_hero("Aki f\"", "Aki")
+    assert assist.same_hero("Bunny Girl Great Detectiv Moro", "Bunny Girl Great Detective Moro")
+    assert not assist.same_hero("Aki", "Ruele of Light")
+    assert assist.same_hero("", "Aki")  # nothing read: no warning
+
+
+# --- reader/__init__.py and rec.py ---
+
+def test_missing_packages_are_named_with_the_install_command(monkeypatch):
+    monkeypatch.setattr(reader, "REQUIREMENTS", {"surely-not-installed-pkg": "surely_not_installed_pkg", "json": "json"})
+    assert reader.missing() == ["surely-not-installed-pkg"]
+    with pytest.raises(reader.ReaderUnavailable, match="py -3.15 -m pip install surely-not-installed-pkg json"):
+        reader.require()
+
+
+def _pb(num, payload: bytes) -> bytes:
+    return bytes([num << 3 | 2, len(payload)]) + payload
+
+
+def test_onnx_metadata_reads_the_character_list():
+    entry = _pb(1, b"character") + _pb(2, "0\n1\n%".encode())
+    model = bytes([1 << 3 | 0, 8]) + _pb(14, entry) + _pb(7, b"graph")
+    assert rec.onnx_metadata(model) == {"character": "0\n1\n%"}
+
+
+def test_decode_merges_repeats_and_drops_blanks():
+    np = pytest.importorskip("numpy")
+    chars = ["<blank>", "5", "2", "%"]
+    steps = [1, 1, 0, 2, 0, 1, 3, 3]
+    scores = np.zeros((len(steps), 4))
+    scores[np.arange(len(steps)), steps] = 0.9
+    assert rec.decode(scores, chars) == ("525%", pytest.approx(0.9))
+
+
+def test_model_is_checked_before_use(monkeypatch):
+    monkeypatch.setattr(rec, "MODEL_SHA256", hashlib.sha256(b"model").hexdigest())
+    with pytest.raises(reader.ReaderUnavailable, match="isn't the expected file"):
+        rec.ensure_model(download=lambda: b"tampered")
+    assert not rec.model_path().exists()
+
+    def offline():
+        raise urllib.error.URLError("offline")
+    with pytest.raises(reader.ReaderUnavailable, match="Couldn't download"):
+        rec.ensure_model(download=offline)
+
+    path = rec.ensure_model(download=lambda: b"model")
+    assert path.read_bytes() == b"model"
+    assert rec.ensure_model(download=offline) == path  # cached: no second download
+
+
+# --- the API ---
+
+def _post(base, path, payload):
+    req = urllib.request.Request(base + path, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+@pytest.fixture
+def server(save_file):
+    import threading
+    from e7ge.server import make_server
+    srv = make_server(save_file, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_api_explains_missing_packages(server, monkeypatch):
+    monkeypatch.setattr(reader, "missing", lambda: ["numpy"])
+    status, body = _post(server, "/api/reader/gear-list", {"heroKey": "h:hero-ruele"})
+    assert status == 409 and "py -3.15 -m pip install" in body["error"]
+
+
+def test_read_gear_list_end_to_end(save_file):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from e7ge import screen
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    hero = next(h for h in state.overview()["heroes"] if h["name"] == "Ruele of Light")
+    helmet = next(s for s in hero["slots"] if s["slot"] == "Helmet")
+    items = list(state.save().items)
+    ordered = match.orders(items, "Helmet")[("Speed", True)]
+    shown = _screen(_cells(ordered, rows=1), slot="Helmet")
+    pixels = bytes(1493 * 840 * 4)
+    r = state.read_gear_list(hero["key"], grab=lambda: (1493, 840, pixels), read=lambda img: shown)
+    assert r["planned"]["ingameId"] == helmet["item"]["ingameId"] == "500"
+    assert r["target"]["onScreen"]
+    assert (screen.screens_dir() / r["image"]).is_file() and r["image"].startswith("read-")
+    with pytest.raises(ValueError, match="Pick a hero"):
+        state.read_gear_list("nobody", grab=lambda: (1493, 840, pixels), read=lambda img: shown)

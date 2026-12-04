@@ -27,7 +27,7 @@ set PYTHONPATH=src && py -3.15 -m e7ge serve        # or double-click run.bat
 py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 ```
 
-- Runtime uses the **standard library only**. `scapy` is optional and only needed for the scanner. `pytest` is for development only.
+- Runtime uses the **standard library only**. Optional extras: `scapy` for the scanner; numpy, `opencv-python-headless` and the `winrt-*` packages for the reader (`reader.REQUIREMENTS`, pyproject extra `reader`). `pytest` is for development only. Tests that need numpy/OpenCV skip without them.
 - Tests never touch real app data: `conftest.py` sets `E7GE_DATA_DIR` to a temp folder and replaces hero data with fixed values, so nothing is downloaded.
 
 ## Architecture (`src/e7ge/`)
@@ -57,6 +57,12 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - Finds the window titled "Epic Seven" and takes its client area with `PrintWindow`, which works when the window is covered. It falls back to copying the screen and refuses a black picture. It never sends input.
   - Writes PNGs with zlib (no Pillow) to `screens/` in the data folder; `/screens/<name>.png` serves them.
   - `gameScreen` setting `{width, height}`, default 1493×840. A capture reports whether the game's size matches it.
+- `reader/`: reads the Manage Equipment screen from a capture (only reads, never clicks). `POST /api/reader/gear-list {heroKey}` → hero page **Check in game → Read gear list**.
+  - OCR choice (tested on real captures, no Python downgrade needed): Windows' built-in OCR (`ocr.py`, via winrt) for labels, names and layout; RapidOCR's PP-OCRv6 small recognition model run by OpenCV DNN (`rec.py`) for the small numbers, because Windows' OCR misreads values with % signs. onnxruntime has no 3.15 build; OpenCV runs the ONNX file itself. The model is downloaded once to `cache/models/` and checked by SHA-256.
+  - OpenCV's DNN crashes the process (exit 127, no traceback) when an input is wider than an earlier one, so `rec.read_line` always feeds a fixed 48×320 input, zero-padded.
+  - `gearlist.py`: positions measured at 1493×840 and scaled by width. Reads title, hero name, open tab, whether Substat 1 is "All", each grid square (rank colour, portrait = worn, set glyph matched against Fribbels' set icons, main value) and the selected item's details panel.
+  - `match.py`: tries every sort (each substat up/down, plus newest first) at every scroll position against the squares, so the sort is worked out, not assumed. `place` finds the planned item on screen or the rows to scroll; `compare_details` checks the selected item stat by stat (this is what makes sure the right item is chosen; the scan's position can be off); `identify` finds which scanned item is selected.
+  - `assist.py`: the plain-English messages, a marked copy of the capture (`screens/read-*.png`, last 10 kept), a warning when the game shows another hero, and below 1152 px wide (shrunk captures read right down to 1024×576; the details panel fails at 960×540).
 - `fribbels.py`: finds and launches `FribbelsE7Optimizer.exe`. The path is saved as `fribbelsExe` in settings.
 - `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\`:
   - `scan.json`;
@@ -83,11 +89,15 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 - A build moved to a hero Fribbels doesn't have creates that hero. The export adds it to Fribbels.
 - Fribbels' herodata has no plain "Moro", only "Bunny Girl Great Detective Moro".
 
+## Confirmed in the Steam client
+
+- The gear list: 5 items per row; items worn by heroes are in it; **Substat 1** sorts by that stat and hides items without it; ties are newest first. The locator's predictions matched.
+- Manage Equipment is per hero (name top left). Clicking an item shows its details on the left; **Change** equips it (never press it before step 7).
+
 ## Not yet confirmed on real data
 
 - That Fribbels' decoder returns both copies of a duplicate hero. Raw unit fields `id`, `name`, `g` (stars) and `z` (awaken) are read as in Fribbels' code.
 - Loading an export that contains a created hero into the real Fribbels.
-- That the locator's row/column matches the Steam client's gear list, including whether equipped items count in the list.
 
 ## Roadmap
 
@@ -95,8 +105,8 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 2. ✅ Own scanner, icons, filters/sorting, duplicate heroes, nicknames.
 3. ✅ Move builds, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move page with hero creation, back/forward.
-5. Screen reading on saved screenshots of the Steam client (English, at the `gameScreen` size): recognise screens and read item stats with OpenCV and OCR (e.g. RapidOCR/PaddleOCR). No clicking.
-   - Started: **Capture game screen** saves the game window as a PNG.
+5. Screen reading of the Steam client (English): recognise screens and read item stats. No clicking.
+   - Done: **Capture game screen**; **Read gear list** (`reader/`).
    - Claude can look at the game itself with the computer-use tools (access name `epicseven_steam.exe`). Never use `open_application` on the game: it starts a second copy. Restore a minimised window with Win32 `ShowWindow`.
 6. Assisted mode: show on screen what to click.
 7. Fully automatic equipping with `pydirectinput`/`SendInput`, a dry run, per-hero confirmation, an F12 stop key, and re-reading the screen after every step.

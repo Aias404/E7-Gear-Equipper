@@ -30,6 +30,7 @@ const state = {
   route: { page: "hero", key: null },
   pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
   gameHeroes: null,
+  reading: null, // last gear-list read: { key, busy | result + at | error }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -232,6 +233,45 @@ function heroTools(hero) {
   return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
 }
 
+// ---- reading the game's gear list (only reads the screen; never clicks) ----
+function gameCheck(hero) {
+  if (!hero.hasBuild || !hero.slots.some((s) => s.item)) return "";
+  const r = state.reading && state.reading.key === hero.key ? state.reading : null;
+  let body = `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game and pick a slot tab.
+    The app reads the game window, finds the planned item for that slot and checks the item you selected.</div>`;
+  if (r && r.busy) body = `<div class="note">Reading the game screen…</div>`;
+  else if (r && r.error) body = `<div class="read-msg bad">${esc(r.error)}</div>`;
+  else if (r && r.result) {
+    const res = r.result, sel = res.selected;
+    const slot = res.screen.slot ? `<b>${esc(res.screen.slot)}</b> tab` : "the game screen";
+    let check = "";
+    if (sel && sel.comparison && res.planned) {
+      const ok = sel.isPlanned;
+      const d = sel.details || {};
+      check = `<div class="read-check ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} Selected: ${esc(d.set ? d.set.replace(/Set$/, "") : "")} ${esc(d.gear || "")}
+        ${d.main ? `· ${esc(d.main.value)}${d.main.type.endsWith("Percent") ? "%" : ""}` : ""}${d.wornBy ? ` · worn by ${esc(d.wornBy)}` : ""}</div>`;
+    }
+    body = `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>
+      <ul class="read-msgs">${res.messages.map((m) => `<li class="${m.startsWith("✓") ? "ok" : m.startsWith("✗") ? "bad" : ""}">${esc(m)}</li>`).join("")}</ul>${check}
+      <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
+  }
+  return `<section class="game-check"><div class="game-check-head"><span class="find-title">Check in game</span>
+    <button type="button" id="readGearList" ${r && r.busy ? "disabled" : ""}>Read gear list</button></div>${body}</section>`;
+}
+
+async function readGearList() {
+  const key = state.selected;
+  state.reading = { key, busy: true };
+  renderDetail();
+  try {
+    const result = await call("/api/reader/gear-list", { heroKey: key });
+    state.reading = { key, result, at: new Date().toLocaleTimeString() };
+  } catch (err) {
+    state.reading = { key, error: err.message };
+  }
+  if (state.selected === key) renderDetail();
+}
+
 function renderDetail() {
   const ov = state.overview;
   const hero = ov && ov.heroes.find((h) => h.key === state.selected);
@@ -250,6 +290,7 @@ function renderDetail() {
   $("detail").innerHTML = `
     <div class="hero-head">${portrait(hero, true)}<div><h1>${esc(hero.displayName)}</h1><div class="hero-meta">${meta}</div></div></div>
     ${heroTools(hero)}${statLine(hero)}${note}<div class="progress">${progress}</div>
+    ${gameCheck(hero)}
     <div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div>`;
 }
 
@@ -437,6 +478,7 @@ $("detail").addEventListener("change", async (e) => {
 });
 $("detail").addEventListener("click", (e) => {
   if (e.target.id === "detectGameSize") return detectGameSize();
+  if (e.target.id === "readGearList") return readGearList();
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   if (e.target.closest("button[data-back]")) {

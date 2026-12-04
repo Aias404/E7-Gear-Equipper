@@ -13,10 +13,10 @@ from pathlib import Path
 
 from e7ge import appdata, fribbels, gamedata, moves, scanner, screen
 from e7ge.overview import build_overview
-from e7ge.save import Save, default_save_dir, load_save, parse_save
+from e7ge.save import Item, Save, default_save_dir, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
 
-_SCREEN_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
+_SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 _MAX_UPLOAD = 200 * 1024 * 1024
@@ -103,6 +103,51 @@ class AppState:
         if save is None:
             raise ValueError("Load your Fribbels optimizer save first.")
         return moves.add_created(save, moves.valid_created(save, settings.get("createdHeroes") or []))
+
+    def read_gear_list(self, hero_key: str | None, grab=None, read=None) -> dict:
+        """Capture the game's gear list and say where the hero's planned item is (see reader/assist.py).
+        The planned item is the one for the slot tab that's open in the game."""
+        from e7ge import reader
+        if read is None:
+            reader.require()
+        from e7ge.reader import assist, gearlist, rec
+        ov = self.overview()
+        hero = next((h for h in ov["heroes"] if h["key"] == hero_key), None)
+        if hero is None:
+            raise ValueError("Pick a hero first.")
+        if read is None:
+            rec.ensure_model()
+        w, h, pixels = (grab or screen.capture)()
+        img = assist.to_bgr(w, h, pixels)
+        shown = (read or gearlist.read_screen)(img)
+        scan = scanner.load_scan()
+        if scan:
+            items = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)]
+            unit_names = {u.get("unitId"): u.get("name") for u in scan.get("heroes") or [] if isinstance(u, dict)}
+        else:
+            save = self.save()
+            items, unit_names = (list(save.items) if save else []), {}
+        by_ingame = {i.ingame_id: i for i in items if i.ingame_id}
+        entry = next((s for s in hero["slots"] if s["slot"] == shown.slot), None)
+        planned = (entry or {}).get("item") or {}
+        target = by_ingame.get(planned.get("ingameId")) if planned.get("ingameId") else None
+        suggested = ((entry or {}).get("location") or {}).get("sortBy")
+        wearer = unit_names.get(target.ingame_equipped_id) if target and target.ingame_equipped_id else None
+        result = assist.explain(shown, items, target, wearer if scan else None, suggested, hero["name"])
+        if shown.is_gear_list and entry is not None:
+            slot = shown.slot.lower()
+            first = 1 if result.get("wrongHero") else 0  # the wrong-hero warning stays on top
+            if not planned:
+                result["messages"].insert(first, f"{hero['displayName']} has no planned {slot}.")
+            elif target is None:
+                result["messages"].insert(first, f"The planned {slot} isn't in the latest scan, so it can't be "
+                                             "found in the list.")
+            elif entry["status"] == "equipped":
+                result["messages"].insert(first, f"{hero['displayName']} already wears the planned {slot}.")
+        result["hero"] = {"key": hero["key"], "name": hero["displayName"]}
+        result["planned"] = planned or None
+        result["image"] = assist.save_marked(assist.mark(img, result.get("target")), screen.screens_dir())
+        return result
 
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():
@@ -234,6 +279,8 @@ def _make_handler(state: AppState):
                     self._open_fribbels(self._body_json())
                 elif path == "/api/screen/capture":
                     self._json(screen.save_capture(appdata.load_settings()))
+                elif path == "/api/reader/gear-list":
+                    self._json(state.read_gear_list(self._body_json().get("heroKey")))
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
