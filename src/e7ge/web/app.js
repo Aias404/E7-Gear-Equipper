@@ -5,6 +5,8 @@ const ROLES = [["warrior", "Warrior"], ["knight", "Knight"], ["assassin", "Thief
   ["mage", "Mage"], ["manauser", "Soul Weaver"]];
 const ROLE_LABEL = Object.fromEntries(ROLES);
 const ELEMENT_LABEL = Object.fromEntries(ELEMENTS);
+const SORT_LABEL = { spd: "Spd", atk: "Atk", hp: "HP", def: "Def", cd: "CD", stars: "★" };
+const rankClass = (rank) => rank === "Epic" ? "rank-epic" : rank === "Heroic" ? "rank-heroic" : "rank-low";
 const TODO = new Set(["on_other_hero", "in_inventory", "in_storage", "not_scanned", "missing"]);
 const BADGE = {
   equipped: "Already equipped", on_other_hero: "On another hero", in_inventory: "In inventory",
@@ -134,8 +136,14 @@ function renderList() {
       : h.hasBuild ? `<span class="pill none">no gear</span>` : "";
     const sub = [icon("element", h.element, ELEMENT_LABEL[h.element]), icon("class", h.role, ROLE_LABEL[h.role]),
       h.stars ? `${h.stars}★` : "", h.nickname ? esc(h.name) : "", h.notScanned ? "not in scan" : ""].filter(Boolean).join(" ");
+    let stat = "";
+    if (SORT_LABEL[state.sort]) {
+      const v = sortValue(h);
+      stat = state.sort === "stars" ? `<span class="sort-val">${v === null ? "–" : v + "★"}</span>`
+        : `<span class="sort-val"><small>${SORT_LABEL[state.sort]}</small> ${v === null ? "–" : esc(v) + (state.sort === "cd" ? "%" : "")}</span>`;
+    }
     return `<li data-key="${esc(h.key)}" class="${h.key === state.selected ? "active" : ""}">
-      ${portrait(h)}<span class="who"><span class="name">${esc(h.displayName)}</span><span class="sub">${sub}</span></span>${pill}</li>`;
+      ${portrait(h)}<span class="who"><span class="name">${esc(h.displayName)}</span><span class="sub">${sub}</span></span>${stat}${pill}</li>`;
   }).join("") || `<li>No heroes match.</li>`;
 }
 
@@ -173,7 +181,7 @@ function findBox(hero, slot) {
 
 function itemBlock(item, sortBy) {
   const subs = item.substats.map((s) => `<li class="${s.type === sortBy ? "sort-stat" : ""}">${esc(s.text)}</li>`).join("");
-  return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · ${esc(item.rank || "")} <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}</div>
+  return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · <span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}</div>
     <div class="item-main">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
 }
 
@@ -182,14 +190,14 @@ function slotCard(hero, slot) {
   const item = slot.item, current = slot.current;
   if (!item) {
     if (!current) return `<section class="slot">${head(hero.hasBuild ? BADGE.empty : "Empty", "empty")}</section>`;
-    return `<section class="slot">${head(hero.hasBuild ? BADGE.empty : "Wearing now", "current")}${itemBlock(current, null)}</section>`;
+    return `<section class="slot ${rankClass(current.rank)}">${head(hero.hasBuild ? BADGE.empty : "Wearing now", "current")}${itemBlock(current, null)}</section>`;
   }
   const todo = TODO.has(slot.status);
   const done = todo && isDone(hero, slot);
   const sortBy = slot.location && todo ? slot.location.sortBy : null;
   const now = todo && current && current.ingameId !== item.ingameId
-    ? `<div class="now">Wearing now: ${icon("set", current.setKey, current.set)} ${esc(current.set)} +${esc(current.enhance)} · ${esc(current.main)}</div>` : "";
-  return `<section class="slot ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
+    ? `<div class="now">Wearing now: ${icon("set", current.setKey, current.set)} ${esc(current.set)} · <span class="rank ${rankClass(current.rank)}">${esc(current.rank || "")}</span> +${esc(current.enhance)} · ${esc(current.main)}</div>` : "";
+  return `<section class="slot ${rankClass(item.rank)} ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
     ${itemBlock(item, sortBy)}${findBox(hero, slot)}${now}
     ${todo ? `<label class="done-toggle"><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done in game</label>` : ""}</section>`;
 }
