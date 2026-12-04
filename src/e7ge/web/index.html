@@ -13,18 +13,19 @@
       <div class="source"><span class="label">Scan</span> <span id="scanInfo">none yet</span></div>
       <div class="source"><span class="label">Optimizer</span> <span id="savePath" class="path">–</span></div>
     </div>
-    <div class="controls">
-      <button id="scanBtn" type="button" class="primary">Scan gear</button>
-      <span class="btn-group">
-        <button id="openFribbelsBtn" type="button" title="Start Fribbels' Epic 7 Optimizer">Open Fribbels</button><button id="fribbelsPathBtn" type="button" title="Set where Fribbels is installed">⚙</button>
-      </span>
-      <button id="exportBtn" type="button" title="Write your optimizer save, with the builds you moved here, as a file Fribbels can load">Export to Fribbels</button>
-      <label class="width-control" title="How many items fit in one row of the in-game gear list (Fribbels calls this the locator width).">
-        Items per row <input id="widthInput" type="number" min="1" max="20" value="5">
-      </label>
-      <label class="button" for="fileInput" title="Open a Fribbels optimizer save (autosave.json or an export)">Optimizer save…</label>
+    <div class="menu-wrap">
+      <button id="menuBtn" type="button" class="primary" aria-haspopup="true" aria-expanded="false">☰ Menu <span id="menuBadge" class="menu-badge" hidden></span></button>
+      <div id="menu" class="menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-action="scan">Scan gear…</button>
+        <button type="button" role="menuitem" data-action="export" id="exportItem">Export to Fribbels</button>
+        <button type="button" role="menuitem" data-action="openFribbels">Open Fribbels</button>
+        <hr>
+        <button type="button" role="menuitem" data-action="loadSave">Open optimizer save…</button>
+        <button type="button" role="menuitem" data-action="reload">Reload</button>
+        <hr>
+        <button type="button" role="menuitem" data-action="settings">Settings</button>
+      </div>
       <input id="fileInput" type="file" accept=".json,.txt,application/json" hidden>
-      <button id="reloadBtn" type="button" title="Reload">↻</button>
     </div>
   </header>
 

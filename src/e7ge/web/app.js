@@ -27,6 +27,9 @@ const state = {
   sort: stored("sort", "todo"),
   sortDesc: stored("sortDesc", true),
   scanPoll: null,
+  route: { page: "hero", key: null },
+  pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
+  gameHeroes: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -80,11 +83,18 @@ function setOverview(data) {
     : `<span class="warn">none yet — click Scan gear</span>`;
   $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath || "none");
   $("savePath").title = data.savePath || data.saveError || "";
-  $("exportBtn").textContent = data.moveCount ? `Export to Fribbels (${data.moveCount} moved)` : "Export to Fribbels";
-  $("exportBtn").classList.toggle("primary", !!data.moveCount);
+  $("exportItem").textContent = data.moveCount ? `Export to Fribbels (${data.moveCount} moved)` : "Export to Fribbels";
+  $("menuBadge").hidden = !data.moveCount;
+  $("menuBadge").textContent = data.moveCount || "";
+  $("menuBadge").title = data.moveCount ? `${data.moveCount} moved build(s) not exported yet` : "";
   if (!data.heroes.some((h) => h.key === state.selected)) {
     const first = data.heroes.find((h) => remaining(h) > 0) || data.heroes[0];
     state.selected = first ? first.key : null;
+    if (state.route.page === "hero" && state.selected) history.replaceState(null, "", "#/hero/" + encodeURIComponent(state.selected));
+  }
+  if (state.route.page === "hero" && !state.route.key && state.selected) {
+    history.replaceState(null, "", "#/hero/" + encodeURIComponent(state.selected));
+    state.route.key = state.selected;
   }
   render();
 }
@@ -217,9 +227,7 @@ function heroTools(hero) {
     parts.push(`<label>Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
   }
   if (hero.heroId && hero.assigned > 0 && !hero.movedTo) {
-    const targets = (state.overview.optimizerHeroes || []).filter((o) => o.heroId !== hero.heroId);
-    parts.push(`<label>Move build to <select id="moveSelect"><option value="">— keep on this hero —</option>${
-      targets.map((o) => `<option value="${esc(o.heroId)}">${esc(o.label)}${o.label !== o.name ? ` (${esc(o.name)})` : ""}</option>`).join("")}</select></label>`);
+    parts.push(`<a class="button" href="#/move/${encodeURIComponent(hero.key)}">Move build to another hero…</a>`);
   }
   return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
 }
@@ -245,16 +253,134 @@ function renderDetail() {
     <div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div>`;
 }
 
-function render() { renderFilters(); renderList(); renderDetail(); }
+function render() {
+  renderFilters(); renderList();
+  if (!state.overview) return;
+  if (state.route.page === "settings") renderSettings();
+  else if (state.route.page === "move") renderMove();
+  else renderDetail();
+}
+
+// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/settings) ----
+function parseRoute() {
+  const m = location.hash.match(/^#\/(hero|move|settings)(?:\/(.*))?$/);
+  if (!m) return { page: "hero", key: null };
+  return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
+}
+function applyRoute() {
+  state.route = parseRoute();
+  if (state.route.key && (state.route.page === "hero" || state.route.page === "move")) {
+    state.selected = state.route.key;
+    store("selectedKey", state.selected);
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+const go = (hash) => { if (location.hash !== hash) location.hash = hash; else applyRoute(); };
+window.addEventListener("hashchange", applyRoute);
+
+// ---- move build page ----
+function pickFilters(prefix) {
+  const btn = (kind, [key, label], set) =>
+    `<button type="button" data-pick="${kind}" data-key="${key}" class="${set.has(key) ? "on" : ""}" title="${label}">
+      <img src="/icons/${kind}/${key}.png" alt="${label}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fallback',textContent:'${label}'}))"></button>`;
+  return `<div class="filter-row">${ELEMENTS.map((e) => btn("element", e, state.pick.elements)).join("")}</div>
+    <div class="filter-row">${ROLES.map((r) => btn("class", r, state.pick.roles)).join("")}</div>`;
+}
+const pickMatches = (h, q) => (!q || (h.displayName || h.name).toLowerCase().includes(q) || h.name.toLowerCase().includes(q))
+  && (!state.pick.elements.size || state.pick.elements.has(h.element)) && (!state.pick.roles.size || state.pick.roles.has(h.role));
+
+function renderMove() {
+  const ov = state.overview;
+  const source = ov.heroes.find((h) => h.key === state.route.key);
+  if (!source || !source.heroId || source.assigned === 0) {
+    $("detail").innerHTML = `<div class="page-head"><button type="button" data-back>← Back</button><h1>Nothing to move</h1></div>
+      <p class="muted">This hero has no optimizer build to move.</p>`;
+    return;
+  }
+  const q = state.pick.search.toLowerCase();
+  const candidates = ov.heroes.filter((h) => h.key !== source.key && (h.unitId || h.heroId) && pickMatches(h, q))
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const card = (h) => {
+    const tags = [];
+    if (!h.heroId) tags.push(`<span class="tag new">not in Fribbels — will be added</span>`);
+    else if (h.createdHere) tags.push(`<span class="tag new">added here</span>`);
+    if (h.assigned > 0) tags.push(`<span class="tag build">has a build (replaced)</span>`);
+    if (h.notScanned) tags.push(`<span class="tag">not in scan</span>`);
+    return `<button type="button" class="pick" data-target="${esc(h.key)}">${portrait(h)}
+      <span class="who"><span class="name">${esc(h.displayName)}</span>
+      <span class="sub">${icon("element", h.element, ELEMENT_LABEL[h.element])}${icon("class", h.role, ROLE_LABEL[h.role])}${h.stars ? h.stars + "★" : ""} ${tags.join(" ")}</span></span></button>`;
+  };
+  const nq = state.pick.newSearch.toLowerCase();
+  let newList = `<p class="muted">Type a name to search every hero in the game.</p>`;
+  if (state.gameHeroes === null) newList = `<p class="muted">Loading heroes…</p>`;
+  else if (nq) {
+    const matches = state.gameHeroes.filter((h) => pickMatches(h, nq)).slice(0, 40);
+    newList = matches.length ? `<div class="pick-grid">${matches.map((h) => `<button type="button" class="pick" data-new="${esc(h.name)}">
+        ${h.hasIcon ? icon("hero", h.code, h.name, "portrait") : `<span class="portrait"></span>`}
+        <span class="who"><span class="name">${esc(h.name)}</span><span class="sub">${icon("element", h.element, ELEMENT_LABEL[h.element])}${icon("class", h.role, ROLE_LABEL[h.role])}${h.rarity ? h.rarity + "★ hero" : ""}</span></span></button>`).join("")}</div>`
+      : `<p class="muted">No hero called that.</p>`;
+  }
+  $("detail").innerHTML = `
+    <div class="page-head"><button type="button" data-back>← Back</button>${portrait(source)}<h1>Move ${esc(source.displayName)}'s build to…</h1></div>
+    <p class="muted">Pick the hero who should get this build. Their current build is taken off the plan. Heroes Fribbels doesn't have yet are added to Fribbels when you export.</p>
+    <div class="page-tools"><input id="pickSearch" type="search" placeholder="Search your heroes" value="${esc(state.pick.search)}" autocomplete="off"></div>
+    <div class="page-tools">${pickFilters()}</div>
+    <div class="section-title">Your heroes (${candidates.length})</div>
+    <div class="pick-grid">${candidates.map(card).join("") || `<p class="muted">No heroes match.</p>`}</div>
+    <div class="section-title">Create a new hero</div>
+    <div class="page-tools"><input id="newHeroSearch" type="search" placeholder="Search all game heroes" value="${esc(state.pick.newSearch)}" autocomplete="off"></div>
+    <div id="newHeroList">${newList}</div>`;
+  if (state.gameHeroes === null) {
+    state.gameHeroes = [];
+    call("/api/gamedata/heroes").then((list) => { state.gameHeroes = list; if (state.route.page === "move") rerenderMoveKeepingFocus(); })
+      .catch(() => { state.gameHeroes = null; });
+  }
+}
+function rerenderMoveKeepingFocus() {
+  const active = document.activeElement && document.activeElement.id;
+  const pos = active && document.activeElement.selectionStart;
+  renderMove();
+  if (active && $(active)) { $(active).focus(); if (pos !== undefined && pos !== null) $(active).setSelectionRange(pos, pos); }
+}
+async function moveTo(body) {
+  const source = state.overview.heroes.find((h) => h.key === state.route.key);
+  try {
+    const data = await call("/api/settings", { move: { fromHeroId: source.heroId, ...body } });
+    hideMessage();
+    state.overview = data;
+    const target = data.heroes.find((h) => h.heroId === data.moveTargetHeroId);
+    // Replace the move page in history, so Back goes to the hero the build came from.
+    if (target) location.replace("#/hero/" + encodeURIComponent(target.key));
+    setOverview(data);
+  } catch (err) { showMessage(err.message); }
+}
+
+// ---- settings page ----
+function renderSettings() {
+  const ov = state.overview;
+  $("detail").innerHTML = `
+    <div class="page-head"><button type="button" data-back>← Back</button><h1>Settings</h1></div>
+    <div class="settings">
+      <div class="setting"><h3>Items per row</h3>
+        <p>How many items fit in one row of the in-game gear list. Used for the row and column in "How to find it".</p>
+        <input id="widthInput" type="number" min="1" max="20" value="${esc(state.width)}"></div>
+      <div class="setting"><h3>Fribbels' optimizer</h3>
+        <p>${ov.fribbelsExe ? `Using <code>${esc(ov.fribbelsExe)}</code>.` : "Not set: the default install folder is used."} Paste the path to <code>FribbelsE7Optimizer.exe</code> (Shift + right-click → Copy as path).</p>
+        <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit">Save</button></form></div>
+      <div class="setting"><h3>Optimizer save</h3>
+        <p>The Fribbels save this app reads${ov.saveError ? ` <span class="warn">(${esc(ov.saveError)})</span>` : ""}.</p>
+        <form id="settingsSaveForm" class="path-form"><input name="path" type="text" value="${esc(ov.savePathSetting || ov.savePath || "")}"><button type="submit">Use this file</button></form></div>
+      <div class="setting"><h3>App data</h3><p>Scan, nicknames, moved builds and icons are kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
+    </div>`;
+}
 const selectedHero = () => state.overview.heroes.find((h) => h.key === state.selected);
 
 // ---- events ----
 $("heroList").addEventListener("click", (e) => {
   const li = e.target.closest("li[data-key]");
   if (!li) return;
-  state.selected = li.dataset.key;
-  store("selectedKey", state.selected);
-  renderList(); renderDetail();
+  go("#/hero/" + encodeURIComponent(li.dataset.key));
 });
 for (const id of ["elementFilter", "roleFilter"]) {
   $(id).addEventListener("click", (e) => {
@@ -275,10 +401,22 @@ $("sortSelect").addEventListener("change", (e) => {
 $("sortDir").addEventListener("click", () => { state.sortDesc = !state.sortDesc; store("sortDesc", state.sortDesc); renderFilters(); renderList(); });
 $("search").addEventListener("input", (e) => { state.search = e.target.value; renderList(); });
 $("onlyTodo").addEventListener("change", (e) => { state.onlyTodo = e.target.checked; store("onlyTodo", state.onlyTodo); renderList(); });
-$("widthInput").value = state.width;
-$("widthInput").addEventListener("input", (e) => {
-  const w = parseInt(e.target.value, 10);
-  if (w >= 1 && w <= 20) { state.width = w; store("width", w); renderDetail(); }
+$("detail").addEventListener("input", (e) => {
+  if (e.target.id === "widthInput") {
+    const w = parseInt(e.target.value, 10);
+    if (w >= 1 && w <= 20) { state.width = w; store("width", w); }
+  } else if (e.target.id === "pickSearch") { state.pick.search = e.target.value; rerenderMoveKeepingFocus(); }
+  else if (e.target.id === "newHeroSearch") { state.pick.newSearch = e.target.value; rerenderMoveKeepingFocus(); }
+});
+$("detail").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const path = e.target.path && e.target.path.value.trim();
+  if (!path) return;
+  if (e.target.id === "settingsExeForm") {
+    try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }
+  } else if (e.target.id === "settingsSaveForm") {
+    await load("/api/save-path", { path });
+  }
 });
 $("detail").addEventListener("change", async (e) => {
   const hero = selectedHero();
@@ -287,18 +425,32 @@ $("detail").addEventListener("change", async (e) => {
     renderList(); renderDetail();
   } else if (e.target.id === "nicknameInput") {
     await load("/api/settings", { nickname: { unitId: hero.unitId, name: e.target.value } });
-  } else if (e.target.id === "moveSelect" && e.target.value) {
-    await load("/api/settings", { move: { fromHeroId: hero.heroId, toHeroId: e.target.value } });
   } else if (e.target.id === "linkSelect") {
     await load("/api/settings", { link: { unitId: hero.unitId, heroId: e.target.value || null, previousHeroId: hero.heroId } });
   }
 });
 $("detail").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-undo]");
-  if (b) load("/api/settings", { undoMove: { heroId: b.dataset.undo } });
+  const undo = e.target.closest("button[data-undo]");
+  if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
+  if (e.target.closest("button[data-back]")) {
+    if (history.length > 1) history.back(); else go("#/hero/" + encodeURIComponent(state.selected || ""));
+    return;
+  }
+  const f = e.target.closest("button[data-pick]");
+  if (f) {
+    const set = f.dataset.pick === "element" ? state.pick.elements : state.pick.roles;
+    if (set.has(f.dataset.key)) set.delete(f.dataset.key); else set.add(f.dataset.key);
+    return rerenderMoveKeepingFocus();
+  }
+  const t = e.target.closest("button[data-target]");
+  if (t) {
+    const target = state.overview.heroes.find((h) => h.key === t.dataset.target);
+    return moveTo(target.heroId ? { toHeroId: target.heroId } : { toUnitId: target.unitId });
+  }
+  const n = e.target.closest("button[data-new]");
+  if (n) return moveTo({ toNewHeroName: n.dataset.new });
 });
 $("detail").addEventListener("keydown", (e) => { if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur(); });
-$("reloadBtn").addEventListener("click", () => load());
 $("fileInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (file) await load("/api/upload", await file.text(), { "X-File-Name": file.name });
@@ -306,13 +458,13 @@ $("fileInput").addEventListener("change", async (e) => {
 });
 
 // ---- Fribbels: export and open ----
-$("exportBtn").addEventListener("click", async () => {
+async function exportToFribbels() {
   try {
     const r = await call("/api/export/fribbels-save", {});
     showNotice(`Saved <code>${esc(r.path)}</code> (${r.heroes} heroes, ${r.items} items${r.moves ? `, ${r.moves} moved build${r.moves > 1 ? "s" : ""}` : ""}).
       In Fribbels: <b>Importer</b> tab → <b>Save / Load optimizer data</b> → <b>Load data</b>, and pick this file. Moved builds disappear from this app by themselves once Fribbels has them.`);
   } catch (err) { showMessage(err.message); }
-});
+}
 async function openFribbels(path) {
   const res = await fetch("/api/fribbels/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(path ? { path } : {}) });
   const data = await res.json().catch(() => ({}));
@@ -325,12 +477,6 @@ async function openFribbels(path) {
     $("fribbelsError").textContent = data.error || "That didn't work.";
   }
 }
-$("openFribbelsBtn").addEventListener("click", () => openFribbels());
-$("fribbelsPathBtn").addEventListener("click", () => {
-  $("fribbelsWhy").textContent = "Set or change where Fribbels' optimizer is installed.";
-  $("fribbelsError").textContent = "";
-  $("fribbelsDialog").showModal();
-});
 $("fribbelsForm").addEventListener("submit", (e) => { e.preventDefault(); openFribbels($("fribbelsPathInput").value); });
 
 // ---- scanning ----
@@ -358,7 +504,28 @@ async function scanAction(url) {
   try { renderScan(await call(url, {})); startPolling(); }
   catch (err) { renderScan({ state: "error", message: err.message }); }
 }
-$("scanBtn").addEventListener("click", () => { $("scanDialog").showModal(); pollScan(); });
+// ---- menu ----
+function setMenu(open) {
+  $("menu").hidden = !open;
+  $("menuBtn").setAttribute("aria-expanded", String(open));
+  if (open) $("menu").querySelector("button").focus();
+}
+$("menuBtn").addEventListener("click", (e) => { e.stopPropagation(); setMenu($("menu").hidden); });
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu-wrap")) setMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("menu").hidden) { setMenu(false); $("menuBtn").focus(); } });
+$("menu").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-action]");
+  if (!b) return;
+  setMenu(false);
+  ({
+    scan: () => { $("scanDialog").showModal(); pollScan(); },
+    export: exportToFribbels,
+    openFribbels: () => openFribbels(),
+    loadSave: () => $("fileInput").click(),
+    reload: () => load(),
+    settings: () => go("#/settings"),
+  })[b.dataset.action]();
+});
 $("scanStart").addEventListener("click", () => scanAction("/api/scan/start"));
 $("scanStop").addEventListener("click", () => scanAction("/api/scan/stop"));
 $("scanCancel").addEventListener("click", () => scanAction("/api/scan/cancel"));
@@ -372,9 +539,11 @@ $("gearTxtInput").addEventListener("change", async (e) => {
   } catch (err) { renderScan({ state: "error", message: err.message }); }
 });
 
+state.route = parseRoute();
+if (state.route.key) state.selected = state.route.key;
 load();
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
-  const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input[type=text], select");
+  const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
   if (!document.hidden && state.overview && !$("scanDialog").open && !$("fribbelsDialog").open && !typing) load();
 }, 5000);

@@ -21,28 +21,32 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 
 ## Use it
 
-1. Double-click **`run.bat`**. Your browser opens the app at `http://127.0.0.1:8765/`.
-2. **Scan your gear:** click **Scan gear** and follow the steps:
+1. Double-click **`run.bat`**. Your browser opens the app at `http://127.0.0.1:8765/`. Everything else (scan, export, open Fribbels, settings) is under the **☰ Menu** button.
+2. **Scan your gear:** **Menu → Scan gear…** and follow the steps:
    1. close Epic Seven,
    2. click **Start scan**,
    3. open Epic Seven and load into the lobby (open your storage too if you want storage items),
    4. click **Stop scan**.
 
    Already have a `gear.txt` from Fribbels' importer? Use **Import gear.txt…** in the same window instead.
-3. **Load your builds:** in the optimizer, optimize and click **Equip** on the builds you want. The app reads `Documents\FribbelsOptimizerSaves\autosave.json` automatically and picks up changes by itself. Use **Optimizer save…** to open another save, or start with `run.bat --save "C:\path\to\export.json"`.
+3. **Load your builds:** in the optimizer, optimize and click **Equip** on the builds you want. The app reads `Documents\FribbelsOptimizerSaves\autosave.json` automatically and picks up changes by itself. Use **Menu → Open optimizer save…** (or **Settings**) to open another save, or start with `run.bat --save "C:\path\to\export.json"`.
 4. Pick a hero on the left. Each slot shows the planned item, where it is, **How to find it** and what the hero wears now. Tick **Done in game** as you go.
 
 ### Moving a build to another hero
 
-On a hero's page, pick a hero in **Move build to** (e.g. move Peira's build to Moro). The app then shows that gear as Moro's plan, with where to find each piece, and Peira's page says where her build went (**Undo** puts it back). Moro's old planned pieces are taken off the plan.
+On a hero's page, click **Move build to another hero…**. A page opens with your heroes, with search and element/class filters; pick who gets the build (e.g. move Peira's build to Moro). The app then shows that gear as Moro's plan, with where to find each piece, and Peira's page says where her build went (**Undo** puts it back). Moro's old planned pieces are taken off the plan.
 
-The target hero must exist in Fribbels (add it on Fribbels' **Heroes** tab first): Fribbels can only hold builds for heroes it knows.
+Heroes Fribbels doesn't have yet are fine: they're marked *not in Fribbels — will be added*, and the export adds them to Fribbels. Under **Create a new hero** you can search every hero in Fribbels' hero list to create one you didn't scan.
 
-To get the moves into Fribbels, click **Export to Fribbels**. It writes your optimizer save, with the moves applied, as a new file next to your autosave (`…-e7ge-export.json`). In Fribbels: **Importer** tab → **Save / Load optimizer data** → **Load data**, and pick that file. Once Fribbels' autosave has the moved builds, the moves disappear from the app by themselves.
+To get the moves into Fribbels, use **Menu → Export to Fribbels**. It writes your optimizer save, with the moves applied, as a new file next to your autosave (`…-e7ge-export.json`). In Fribbels: **Importer** tab → **Save / Load optimizer data** → **Load data**, and pick that file. Once Fribbels' autosave has the moved builds, the moves disappear from the app by themselves.
 
 ### Opening Fribbels
 
-**Open Fribbels** starts the optimizer from its default install folder (`C:\Program Files\FribbelsE7Optimizer`). If it isn't there, the app asks for the path to `FribbelsE7Optimizer.exe` once (Shift + right-click the file → **Copy as path**) and remembers it. Use **⚙** next to the button to change it.
+**Menu → Open Fribbels** starts the optimizer from its default install folder (`C:\Program Files\FribbelsE7Optimizer`). If it isn't there, the app asks for the path to `FribbelsE7Optimizer.exe` once (Shift + right-click the file → **Copy as path**) and remembers it. Change it later under **Menu → Settings**.
+
+### Back and forward
+
+Every hero, the move page and the settings page have their own address, so the browser's back and forward buttons (and the side buttons on your mouse) move between them.
 
 ### How scanned heroes are matched to optimizer heroes
 
@@ -50,7 +54,7 @@ By name. When you own a hero twice, the app uses the optimizer's own import data
 
 ### Items per row
 
-Row and column depend on how many items fit in one row of the in-game gear list. Set **Items per row** in the top bar to match your game window (default 5).
+Row and column depend on how many items fit in one row of the in-game gear list. Set **Items per row** under **Menu → Settings** to match your game window (default 5).
 
 ### Where your data is kept
 
@@ -109,8 +113,9 @@ pytest
 1. ✅ Viewer: what each hero should wear and where to find it.
 2. ✅ Own gear scanner, icons, filters and sorting, duplicate heroes and nicknames.
 3. ✅ Move builds between heroes, export to Fribbels, open Fribbels.
-4. Screen reading on saved screenshots of the Steam client (1920×1080, English): recognise screens, read item stats (OpenCV + OCR). No clicking.
-5. Assisted mode: highlight what to click.
-6. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
+4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
+5. Screen reading on saved screenshots of the Steam client (1920×1080, English): recognise screens, read item stats (OpenCV + OCR). No clicking.
+6. Assisted mode: highlight what to click.
+7. Fully automatic equipping, with dry run, per-hero confirmation and an F12 stop key.
 
-Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 5 only reads.
+Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads.

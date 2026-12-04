@@ -77,6 +77,7 @@ def _summary(v: dict) -> dict:
     icon = ((v.get("assets") or {}).get("icon")) or ""
     return {
         "code": v.get("code"),
+        "attribute": v.get("attribute"),
         "element": ELEMENT_FILE.get(v.get("attribute") or "", None),
         "role": v.get("role") if v.get("role") in ROLES else None,
         "rarity": v.get("rarity"),
@@ -130,3 +131,10 @@ def icon_bytes(kind: str, key: str) -> bytes | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return data
+
+
+def all_heroes() -> list:
+    """Every hero in the game, for creating a hero in the optimizer."""
+    return sorted(({"name": n, "code": v.get("code"), "element": v.get("element"), "role": v.get("role"),
+                    "rarity": v.get("rarity"), "hasIcon": bool(v.get("icon"))}
+                   for n, v in hero_data().items()), key=lambda h: h["name"].lower())

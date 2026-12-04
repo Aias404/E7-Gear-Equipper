@@ -167,3 +167,43 @@ def test_move_export_and_open_fribbels(server, tmp_path, monkeypatch):
     assert appdata.load_settings()["fribbelsExe"] == str(exe)
     assert _post(base, "/api/fribbels/open", {})["started"] == str(exe)  # remembered
     assert len(started) == 2
+
+
+def test_move_to_hero_missing_from_fribbels_creates_it(server, save_dict):
+    base, save_path = server
+    items = [i for i in save_dict["items"] if i.get("ingameId")]
+    _post(base, "/api/scan/import", {"items": items, "heroes": [
+        {"id": "1001", "name": "Ruele of Light"}, {"id": "2001", "name": "Aki"}, {"id": "2002", "name": "Aki"}]})
+    names = [h["name"] for h in json.loads(_get(base + "/api/gamedata/heroes")[1])]
+    assert "Aki" in names and names == sorted(names, key=str.lower)
+
+    ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toUnitId": "2001"}})
+    aki1 = next(h for h in ov["heroes"] if h["unitId"] == "2001")
+    assert aki1["createdHere"] and aki1["movedFrom"] == "Ruele of Light" and aki1["assigned"] == 5
+    assert next(h for h in ov["heroes"] if h["unitId"] == "2002")["heroId"] is None  # the other Aki untouched
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base, "/api/settings", {"move": {"fromHeroId": "hero-kise", "toNewHeroName": "Not A Hero"}})
+    assert e.value.code == 422
+
+    exported = json.loads(open(_post(base, "/api/export/fribbels-save", {})["path"], encoding="utf-8").read())
+    new = next(h for h in exported["heroes"] if h["id"] == aki1["heroId"])
+    assert new["name"] == "Aki" and new["stars"] == 6 and new["rarity"] == 5 and new["builds"] == []
+    assert new["equipment"]["Helmet"]["id"] == "uuid-2"
+
+    # Fribbels loads the export and autosaves: the created hero and the move are done.
+    save_path.write_text(json.dumps(exported))
+    import os
+    os.utime(save_path, (5, 5))
+    ov = json.loads(_get(base + "/api/overview")[1])
+    assert ov["moveCount"] == 0
+    aki1 = next(h for h in ov["heroes"] if h["unitId"] == "2001")
+    assert not aki1["createdHere"] and aki1["assigned"] == 5
+
+
+def test_undo_removes_hero_created_for_the_move(server):
+    base, _ = server
+    ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toNewHeroName": "Aki"}})
+    created = next(o for o in ov["optimizerHeroes"] if o["created"])
+    assert created["name"] == "Aki"
+    ov = _post(base, "/api/settings", {"undoMove": {"heroId": created["heroId"]}})
+    assert not any(o["created"] for o in ov["optimizerHeroes"]) and ov["moveCount"] == 0
