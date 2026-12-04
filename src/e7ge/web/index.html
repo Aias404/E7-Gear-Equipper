@@ -9,18 +9,18 @@
 <body>
   <header class="topbar">
     <div class="brand">E7 Gear Equipper</div>
-    <div class="save-info">
-      <span class="label">Save file</span>
-      <span id="savePath" class="path">–</span>
+    <div class="sources">
+      <div class="source"><span class="label">Scan</span> <span id="scanInfo">none yet</span></div>
+      <div class="source"><span class="label">Optimizer</span> <span id="savePath" class="path">–</span></div>
     </div>
     <div class="controls">
-      <label class="width-control" title="How many items fit in one row of the in-game gear list. Fribbels calls this the locator width.">
-        Items per row
-        <input id="widthInput" type="number" min="1" max="20" value="5">
+      <button id="scanBtn" type="button" class="primary">Scan gear</button>
+      <label class="width-control" title="How many items fit in one row of the in-game gear list (Fribbels calls this the locator width).">
+        Items per row <input id="widthInput" type="number" min="1" max="20" value="5">
       </label>
-      <button id="reloadBtn" type="button">Reload</button>
-      <label class="button" for="fileInput">Open save…</label>
+      <label class="button" for="fileInput" title="Open a Fribbels optimizer save (autosave.json or an export)">Optimizer save…</label>
       <input id="fileInput" type="file" accept=".json,.txt,application/json" hidden>
+      <button id="reloadBtn" type="button" title="Reload">↻</button>
     </div>
   </header>
 
@@ -29,25 +29,62 @@
   <div class="layout">
     <aside class="sidebar">
       <input id="search" type="search" placeholder="Search heroes" autocomplete="off">
-      <label class="toggle"><input id="onlyTodo" type="checkbox" checked> Only heroes with gear to move</label>
+      <div class="filter-row" id="elementFilter" aria-label="Filter by element"></div>
+      <div class="filter-row" id="roleFilter" aria-label="Filter by class"></div>
+      <div class="sort-row">
+        <label for="sortSelect">Sort</label>
+        <select id="sortSelect">
+          <option value="todo">Items to equip</option>
+          <option value="name">Name</option>
+          <option value="spd">Speed</option>
+          <option value="atk">Attack</option>
+          <option value="hp">Health</option>
+          <option value="def">Defense</option>
+          <option value="cd">Crit damage</option>
+          <option value="stars">Stars</option>
+        </select>
+        <button id="sortDir" type="button" title="Reverse order">↓</button>
+      </div>
+      <label class="toggle"><input id="onlyTodo" type="checkbox"> Only heroes with gear to move</label>
       <div id="summary" class="summary"></div>
       <ul id="heroList" class="hero-list"></ul>
     </aside>
     <main id="detail" class="detail">
       <div class="empty-state">
-        <h2>Load a save to start</h2>
-        <p>In Fribbels' optimizer, import your gear with the auto importer, optimize, and click <b>Equip</b> on the builds you want.
-          The optimizer then writes <code>autosave.json</code> in <code>Documents/FribbelsOptimizerSaves</code>, which this page reads.</p>
+        <h2>Get started</h2>
+        <p>Click <b>Scan gear</b> to read what your heroes wear in game, and/or open your Fribbels optimizer save
+          (<code>Documents/FribbelsOptimizerSaves/autosave.json</code>) to see what the optimizer wants them to wear.</p>
       </div>
     </main>
   </div>
 
-  <template id="savePathForm">
-    <form class="path-form">
-      <input name="path" type="text" placeholder="C:\Users\you\Documents\FribbelsOptimizerSaves\autosave.json">
-      <button type="submit">Use this file</button>
-    </form>
-  </template>
+  <dialog id="scanDialog">
+    <form method="dialog" class="dialog-head"><h2>Scan your gear</h2><button value="close" title="Close">✕</button></form>
+    <ol class="steps">
+      <li>Close Epic Seven (keep Steam open).</li>
+      <li>Click <b>Start scan</b>.</li>
+      <li>Open Epic Seven and load into the lobby. To include storage, open your storage too.</li>
+      <li>Click <b>Stop scan</b>. Reading the gear takes up to 30 seconds.</li>
+    </ol>
+    <div class="scan-actions">
+      <button id="scanStart" type="button" class="primary">Start scan</button>
+      <button id="scanStop" type="button" class="primary" hidden>Stop scan</button>
+      <button id="scanCancel" type="button" hidden>Cancel</button>
+    </div>
+    <div id="scanStatus" class="scan-status"></div>
+    <details class="scan-more">
+      <summary>Requirements and how it works</summary>
+      <p>Like Fribbels' auto importer, the scanner listens to the game's network traffic. It needs
+        <a href="https://npcap.com/#download" target="_blank" rel="noopener">Npcap</a> and the Python package scapy
+        (<code>py -m pip install scapy</code>). The captured data is sent to Fribbels' decoding server, the same one his
+        optimizer uses, and the result is saved on this PC. Nothing is sent to the game.</p>
+    </details>
+    <div class="scan-import">
+      Already have a <code>gear.txt</code> from Fribbels' importer?
+      <label class="button" for="gearTxtInput">Import gear.txt…</label>
+      <input id="gearTxtInput" type="file" accept=".txt,.json" hidden>
+    </div>
+  </dialog>
 
   <script src="app.js"></script>
 </body>

@@ -42,13 +42,77 @@ def test_reloads_when_file_changes(server):
     assert json.loads(_get(base + "/api/overview")[1])["heroCount"] == 1
 
 
-def test_missing_file_reports_needs_save(server, tmp_path):
+def _post(base, path, payload):
+    req = urllib.request.Request(base + path, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read())
+
+
+def test_missing_file_is_refused(server, tmp_path):
     base, _ = server
-    req = urllib.request.Request(base + "/api/save-path", data=json.dumps({"path": str(tmp_path / "nope.json")}).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
     with pytest.raises(urllib.error.HTTPError) as e:
-        urllib.request.urlopen(req)
+        _post(base, "/api/save-path", {"path": str(tmp_path / "nope.json")})
     assert e.value.code == 404
+
+
+def test_overview_works_without_any_save(tmp_path):
+    srv = make_server(tmp_path / "nope.json", port=0)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        data = json.loads(_get(f"http://127.0.0.1:{srv.server_address[1]}/api/overview")[1])
+        assert data["heroes"] == [] and "not found" in data["saveError"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_import_gear_txt_nickname_and_link(server, save_dict):
+    base, _ = server
+    items = [i for i in save_dict["items"] if i.get("ingameId")]
+    heroes = [{"id": "1001", "name": "Ruele of Light"}, {"id": "2001", "name": "Aki"}, {"id": "2002", "name": "Aki"}]
+    ov = _post(base, "/api/scan/import", {"items": items, "heroes": heroes})
+    assert {h["displayName"] for h in ov["heroes"]} >= {"Aki #1", "Aki #2", "Ruele of Light"}
+    ov = _post(base, "/api/settings", {"nickname": {"unitId": "2002", "name": "Aki (crit)"}})
+    assert any(h["displayName"] == "Aki (crit)" for h in ov["heroes"])
+    # Link the scanned Ruele to nothing, then back to the optimizer's Ruele.
+    ov = _post(base, "/api/settings", {"link": {"unitId": "1001", "heroId": None, "previousHeroId": "hero-ruele"}})
+    assert next(h for h in ov["heroes"] if h["unitId"] == "1001")["heroId"] is None
+    ov = _post(base, "/api/settings", {"link": {"unitId": "1001", "heroId": "hero-ruele"}})
+    assert next(h for h in ov["heroes"] if h["unitId"] == "1001")["heroId"] == "hero-ruele"
+
+
+def test_scan_start_without_scapy_explains(server, monkeypatch):
+    base, _ = server
+    from e7ge.scanner import capture
+
+    def no_scapy():
+        raise capture.CaptureError("The scanner needs the Python package scapy.")
+    monkeypatch.setattr(capture, "_import_scapy", no_scapy)
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base, "/api/scan/start", {})
+    assert e.value.code == 503 and b"scapy" in e.value.read()
+    status = json.loads(_get(base + "/api/scan/status")[1])
+    assert status["state"] == "error"
+
+
+def test_icons_are_downloaded_once_and_cached(server, monkeypatch):
+    base, _ = server
+    from e7ge import gamedata
+    calls = []
+
+    def fake_download(url, timeout=20):
+        calls.append(url)
+        return b"\x89PNG fake"
+    monkeypatch.setattr(gamedata, "_download", fake_download)
+    assert _get(base + "/icons/set/speed.png")[1] == b"\x89PNG fake"
+    assert _get(base + "/icons/set/speed.png")[1] == b"\x89PNG fake"
+    assert calls == ["https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/app/assets/setspeed.png"]
+    assert _get(base + "/icons/hero/c2002.png")[0] == 200
+    for bad in ("/icons/hero/c9999.png", "/icons/set/..%2Fx.png", "/icons/element/wind.png"):
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(base + bad)
 
 
 def test_upload_and_cross_origin_refused(server, save_dict):

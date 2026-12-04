@@ -1,5 +1,5 @@
 from e7ge.locator import Locator
-from e7ge.overview import build_overview, build_unit_names
+from e7ge.overview import build_overview
 from e7ge.save import load_save, parse_save
 
 
@@ -19,9 +19,10 @@ def test_load_save_reads_items_and_heroes(save_file):
     assert helmet.equipped_by_name == "Ruele of Light"
 
 
-def test_unit_ids_map_to_hero_names_by_vote(save_dict):
-    names = build_unit_names(parse_save(save_dict))
-    assert names == {"1001": "Ruele of Light", "1002": "Tamarinne", "1003": "Kise"}
+def test_without_scan_heroes_link_to_units_by_vote(save_dict):
+    ov = build_overview(parse_save(save_dict))
+    assert {h["name"]: h["unitId"] for h in ov["heroes"]} == {
+        "Ruele of Light": "1001", "Tamarinne": "1002", "Kise": "1003", "Bellona": None}
 
 
 def test_slot_statuses(save_dict):

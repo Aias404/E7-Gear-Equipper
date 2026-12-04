@@ -8,3 +8,4 @@ dist/
 # Your own optimizer saves
 autosave.json
 *-export.json
+*.png

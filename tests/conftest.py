@@ -10,6 +10,24 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import sample_save  # noqa: E402
 
+HERO_DATA = {
+    "Ruele of Light": {"code": "c2002", "element": "light", "role": "manauser", "rarity": 5,
+                       "icon": "https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/data/cachedimages/c2002_s.png"},
+    "Tamarinne": {"code": "c1067", "element": "fire", "role": "manauser", "rarity": 5, "icon": None},
+    "Kise": {"code": "c1047", "element": "ice", "role": "assassin", "rarity": 5, "icon": None},
+    "Aki": {"code": "c1155", "element": "dark", "role": "assassin", "rarity": 5, "icon": None},
+}
+
+
+@pytest.fixture(autouse=True)
+def isolated_app_data(tmp_path, monkeypatch):
+    """Every test gets its own app data folder and fixed hero data (no downloads)."""
+    from e7ge import gamedata
+    monkeypatch.setenv("E7GE_DATA_DIR", str(tmp_path / "appdata"))
+    gamedata.set_hero_data(dict(HERO_DATA))
+    yield
+    gamedata._heroes = None
+
 
 @pytest.fixture
 def save_dict():
