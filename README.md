@@ -12,7 +12,7 @@ The long-term goal is to equip the gear automatically in the Steam client (see [
 
 ## Requirements
 
-- Windows with **Python 3.10 or newer** ([python.org](https://www.python.org/downloads/)). Nothing else to install.
+- Windows with **Python 3.9 or newer** ([python.org](https://www.python.org/downloads/)). Nothing else to install.
 - Fribbels' Epic 7 Optimizer, with gear imported through its **auto importer** (that is what gives each item its in-game ID).
 
 ## Use it
