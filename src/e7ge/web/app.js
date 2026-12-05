@@ -859,7 +859,7 @@ $("fileInput").addEventListener("change", async (e) => {
 async function exportToFribbels() {
   try {
     const r = await call("/api/export/fribbels-save", {});
-    showNotice(`Saved <code>${esc(r.path)}</code> (${r.heroes} heroes, ${r.items} items${r.moves ? `, ${r.moves} moved build${r.moves > 1 ? "s" : ""}` : ""}).
+    showNotice(`Saved (replacing the last export) <code>${esc(r.path)}</code> (${r.heroes} heroes, ${r.items} items${r.moves ? `, ${r.moves} moved build${r.moves > 1 ? "s" : ""}` : ""}).
       In Fribbels: <b>Importer</b> tab → <b>Save / Load optimizer data</b> → <b>Load data</b>, and pick this file. Moved builds disappear from this app by themselves once Fribbels has them.`);
   } catch (err) { showMessage(err.message); }
 }

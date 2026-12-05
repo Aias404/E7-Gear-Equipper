@@ -49,7 +49,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 - `locator.py`: port of Fribbels' `app/js/lib/locator.js`. Within a slot, excluding storage, sort by each of the item's substats (highest first, ties → newest ingameId first) and take the best index. Row/column = index ÷ items per row (default 5).
 - `moves.py`: moving a build from one optimizer hero to another, and heroes created in this app.
   - A move stores the exact item IDs it moves and the items it pushes off the target. It is applied on top of the save everywhere.
-  - `export_fribbels_save` writes a Fribbels-loadable save (Importer → Save / Load optimizer data → Load data).
+  - `export_fribbels_save` writes a Fribbels-loadable save (Importer → Save / Load optimizer data → Load data), always to `e7ge-export.json` next to the save (`server.EXPORT_NAME`), replaced each time (the user 2026-12-05).
     With a scan, each item (by `ingameId`) takes its current `SCANNED_FIELDS` (main, substats, rank, set, level, enhance, …) so reforges and substat changes reach Fribbels (the user 2026-12-05); assignments and `ingameEquippedId` stay the save's. Fribbels recomputes augmentedStats/reforge/WSS on Load and reads hero equipment back from items by ID.
   - Moves and created heroes drop out by themselves once Fribbels' autosave contains them (`valid_moves`, `valid_created`). They are never applied twice.
   - Fribbels only needs `{id, name, rarity, attribute, role, stars, equipment, builds}` for a new hero. The name must be in Fribbels' herodata.

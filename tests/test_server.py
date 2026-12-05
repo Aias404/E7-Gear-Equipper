@@ -143,6 +143,8 @@ def test_move_export_and_open_fribbels(server, tmp_path, monkeypatch):
     assert {o["name"] for o in ov["optimizerHeroes"]} >= {"Kise", "Ruele of Light"}
     res = _post(base, "/api/export/fribbels-save", {})
     exported = json.loads(open(res["path"], encoding="utf-8").read())
+    assert _post(base, "/api/export/fribbels-save", {})["path"] == res["path"]  # replaced, not a new file
+    assert res["path"].endswith("e7ge-export.json")
     assert res["moves"] == 1 and str(save_path.parent) in res["path"]
     assert any(i.get("equippedById") == "hero-kise" and i["id"] == "uuid-2" for i in exported["items"])
     ov = _post(base, "/api/settings", {"undoMove": {"heroId": "hero-kise"}})

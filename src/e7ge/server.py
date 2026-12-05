@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import re
 import socket
 import shutil
@@ -22,6 +24,7 @@ _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 _MAX_UPLOAD = 200 * 1024 * 1024
+EXPORT_NAME = "e7ge-export.json"  # Export to Fribbels: one file, replaced each time
 UNDO_FILE = "undo.json"  # heroKey -> {"slots": {slot: in-game ID or None}, "at": time}: the gear before Equip
 
 
@@ -669,8 +672,12 @@ def _make_handler(state: AppState):
             save = state.full_save(settings)
             active = moves.valid_moves(save, settings.get("moves") or [])
             data = moves.export_fribbels_save(save, active, scanner.load_scan())
-            out = state.export_dir() / time.strftime("%Y-%m-%d-%H%M%S-e7ge-export.json")
-            out.write_text(json.dumps(data), encoding="utf-8")
+            # One file, replaced on every export (the user 2026-12-05: no new file each time).
+            out = state.export_dir() / EXPORT_NAME
+            fd, tmp = tempfile.mkstemp(dir=str(out.parent), prefix=out.name, suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            appdata._replace(tmp, out)
             self._json({"path": str(out), "moves": len(active), "heroes": len(data["heroes"]), "items": len(data["items"])})
 
         def _open_fribbels(self, body: dict) -> None:
