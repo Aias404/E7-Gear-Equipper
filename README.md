@@ -117,7 +117,7 @@ py -3.15 -m pytest
 
 Then start it with `run.bat` (`run.bat --browser` opens it in your browser instead of its own window; `run.bat shortcut` makes a shortcut).
 
-**Releases:** put the new version in `pyproject.toml` and `src/e7ge/__init__.py`, write `packaging/RELEASE_NOTES.md`, then push a tag such as `v1.0.1`. GitHub builds `E7GearEquipper.exe` (`packaging/build.py`, PyInstaller), checks that it loads every package (`E7GearEquipper.exe selftest`) and publishes the release. To build it yourself: `py -3.15 -m pip install pyinstaller` and `py -3.15 packaging/build.py`.
+**Releases:** put the new version in `pyproject.toml` and `src/e7ge/__init__.py`, write `packaging/RELEASE_NOTES.md`, then push a tag such as `v1.0.1`, or publish a release with that tag on GitHub's Releases page. GitHub builds `E7GearEquipper.exe` (`packaging/build.py`, PyInstaller), checks that it loads every package (`E7GearEquipper.exe selftest`) and publishes the release. To build it yourself: `py -3.15 -m pip install pyinstaller` and `py -3.15 packaging/build.py`.
 
 The app uses only Python's standard library, plus the optional packages above. The code lives in `src/e7ge/`, and `CLAUDE.md` describes how it's built. `py -3.15 -m e7ge list` prints the plan in a terminal. `py -3.15 -m e7ge input-test --live` checks that clicks land in the right place: it clicks the six slot tabs, never Change.
 
