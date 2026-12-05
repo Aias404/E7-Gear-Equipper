@@ -172,3 +172,18 @@ def test_several_heroes_count_as_a_run():
     s = State(False, True)
     desktop.stop_runs(s)
     assert s.stopped == ["equip", "fleet"]
+
+
+def test_strip_is_shown_and_hidden_through_pywebview():
+    calls = []
+    status = {"running": True}
+    clock = Clock()
+    guard = RunGuard(lambda: status, lambda: None, api=FakeApi(), clock=clock,
+                     show_strip=lambda: calls.append("show"), hide_strip=lambda: calls.append("hide"))
+    guard.tick()
+    guard.tick()
+    status["running"] = False
+    guard.tick()
+    clock.t = desktop.LINGER + 1
+    guard.tick()
+    assert calls == ["show", "hide"]
