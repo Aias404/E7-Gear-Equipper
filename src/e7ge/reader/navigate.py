@@ -238,11 +238,24 @@ def which_twin(panel: dict, twins: dict) -> str | None:
     return top[0] if len(top) == 1 else None
 
 
+def build_complete(hero: dict) -> bool:
+    """Whether the optimizer plans an item for all six slots. Builds with fewer pieces (Straze with 5,
+    the user 2026-12-05) are left out of a several-heroes run."""
+    slots = hero.get("slots") or []
+    return len(slots) == 6 and all(s.get("status") != "empty" for s in slots)
+
+
 def heroes_to_change(heroes: list) -> list:
-    """Overview heroes with planned gear that can be put on in the game now (in the inventory or on
-    another hero), and who are in the scan."""
-    return [h for h in heroes if h.get("unitId") and any(s.get("status") in ("on_other_hero", "in_inventory")
-                                                          for s in h.get("slots") or [])]
+    """Overview heroes with a complete build (six planned pieces) and planned gear that can be put on
+    in the game now (in the inventory or on another hero), and who are in the scan."""
+    return [h for h in heroes if h.get("unitId") and build_complete(h)
+            and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
+
+
+def incomplete_to_change(heroes: list) -> list:
+    """The heroes `heroes_to_change` leaves out only because their build has fewer than six pieces."""
+    return [h for h in heroes if h.get("unitId") and not build_complete(h)
+            and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
 
 
 class Lost(Exception):

@@ -95,8 +95,9 @@ class AppState:
         ov["gameScreen"] = {"width": w, "height": h}
         ov["autoScan"] = self.auto_status(settings)
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
-        from e7ge.reader.navigate import heroes_to_change
+        from e7ge.reader.navigate import heroes_to_change, incomplete_to_change
         ov["toChange"] = [h["key"] for h in heroes_to_change(ov["heroes"])]
+        ov["incompleteBuilds"] = [h["key"] for h in incomplete_to_change(ov["heroes"])]
         return ov
 
     # --- loading gear when the game starts ---

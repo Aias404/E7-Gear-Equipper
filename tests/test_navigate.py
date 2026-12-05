@@ -316,11 +316,15 @@ def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
 
 
 def test_heroes_to_change():
-    heroes = [{"key": "a", "unitId": "1", "slots": [{"status": "equipped"}, {"status": "in_inventory"}]},
-              {"key": "b", "unitId": "2", "slots": [{"status": "equipped"}, {"status": "in_storage"}]},
-              {"key": "c", "unitId": None, "slots": [{"status": "on_other_hero"}]},
-              {"key": "d", "unitId": "4", "slots": [{"status": "on_other_hero"}]}]
+    six = lambda *st: [{"status": x} for x in st] + [{"status": "equipped"}] * (6 - len(st))
+    heroes = [{"key": "a", "unitId": "1", "slots": six("equipped", "in_inventory")},
+              {"key": "b", "unitId": "2", "slots": six("equipped", "in_storage")},
+              {"key": "c", "unitId": None, "slots": six("on_other_hero")},
+              {"key": "d", "unitId": "4", "slots": six("on_other_hero")},
+              {"key": "e", "unitId": "5", "slots": six("on_other_hero", "empty")},  # 5 pieces: skipped
+              {"key": "f", "unitId": "6", "slots": [{"status": "in_inventory"}]}]
     assert [h["key"] for h in navigate.heroes_to_change(heroes)] == ["a", "d"]
+    assert [h["key"] for h in navigate.incomplete_to_change(heroes)] == ["e", "f"]
 
 
 def test_server_runs_a_fleet_and_keeps_the_undo(save_file, monkeypatch):

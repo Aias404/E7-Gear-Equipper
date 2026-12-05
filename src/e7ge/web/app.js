@@ -542,7 +542,11 @@ function renderFleet() {
       <input type="checkbox" data-fleet="${esc(h.key)}" ${state.fleetOff.has(h.key) ? "" : "checked"} ${running ? "disabled" : ""}>
       ${portrait(h)} <span class="name">${esc(h.displayName)}</span>
       <span class="muted">${toPut(h)} item${toPut(h) === 1 ? "" : "s"} to put on</span></label></li>`).join("")}</ul>`
-    : `<p class="note">No hero has planned gear that's in the inventory or on another hero. ${ov.scan ? "" : "Scan your gear first."}</p>`;
+    : `<p class="note">No hero with a complete build (6 pieces) has planned gear that's in the inventory or on another hero. ${ov.scan ? "" : "Scan your gear first."}</p>`;
+  const byKey = Object.fromEntries(ov.heroes.map((h) => [h.key, h]));
+  const skipped = (ov.incompleteBuilds || []).map((k) => byKey[k]).filter(Boolean);
+  const skippedNote = skipped.length ? `<p class="note">Left out because their build in Fribbels has fewer than 6 pieces:
+      ${skipped.map((h) => esc(h.displayName)).join(", ")}. Use <b>Equip for me</b> on the hero's page for those.</p>` : "";
   let run = "";
   if (st) {
     const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
@@ -568,7 +572,7 @@ function renderFleet() {
       <button type="button" id="fleetAll" ${running ? "disabled" : ""}>Tick all</button>
       <button type="button" id="fleetNone" ${running ? "disabled" : ""}>Untick all</button>
     </div>
-    ${run}${list}`;
+    ${run}${list}${skippedNote}`;
   if (running) updateFleetFrame();
 }
 async function startFleet() {

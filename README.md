@@ -122,7 +122,7 @@ Both work on the hero's whole plan, slot by slot: open the slot's tab, sort Subs
 
 #### Equip several heroes
 
-**☰ Menu → Equip several heroes…** lists every hero with planned gear that's in your inventory or on another hero. All are ticked; untick the ones to leave alone (**Tick all** / **Untick all**). Open Epic Seven on any hero's **Manage Equipment** screen (or the hero screen), press **Start**, then click the game window.
+**☰ Menu → Equip several heroes…** lists every hero with planned gear that's in your inventory or on another hero. Heroes whose build in Fribbels has fewer than 6 pieces (for example only 5 planned) are left out; they're named under the list. All are ticked; untick the ones to leave alone (**Tick all** / **Untick all**). Open Epic Seven on any hero's **Manage Equipment** screen (or the hero screen), press **Start**, then click the game window.
 
 For each ticked hero the app goes back to the hero screen, opens **Search**, types the hero's name, clicks the hero's card, makes sure the gearing page (2nd icon on the left) is open, presses **Manage Equipment** and then does what **Equip for me** does. Pieces planned for this hero are taken from other heroes when needed.
 
