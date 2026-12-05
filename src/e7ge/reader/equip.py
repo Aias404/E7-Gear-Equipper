@@ -276,6 +276,8 @@ class Equipper:
             except Exception as e:
                 if type(e).__name__ != "Stopped" or getattr(e, "reason", str(e)) != "not_in_front":
                     raise
+                if hasattr(self._inp, "stopped"):
+                    self._inp.stopped = None  # the layer latches a stop until begin(): look again next time
             if self._clock() - started > START_TIMEOUT:
                 raise Stop(f"The game window wasn't brought to the front within {START_TIMEOUT:.0f} seconds.")
             self._update(state="your turn", message="Click on the game window to start. (The app only clicks "
