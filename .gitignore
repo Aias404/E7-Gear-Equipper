@@ -12,3 +12,5 @@ autosave.json
 !docs/images/*.png
 # Personal notes for Claude Code
 CLAUDE.local.md
+# Written by packaging/code_pack.py stamp in the GitHub workflows
+src/e7ge/_build.json

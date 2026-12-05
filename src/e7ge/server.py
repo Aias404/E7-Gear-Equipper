@@ -32,7 +32,7 @@ class AppState:
     """The optimizer save (file on disk, reloaded when it changes, or an uploaded copy),
     the latest scan, and the settings."""
 
-    def __init__(self, save_path: Path | None, session: scanner.ScanSession | None = None, auto=None):
+    def __init__(self, save_path: Path | None, session: scanner.ScanSession | None = None, auto=None, updater=None):
         self._lock = threading.Lock()
         self.save_path = save_path
         self._save: Save | None = None
@@ -46,6 +46,7 @@ class AppState:
         self.equipper = None  # reader.equip.Equipper while one hero is being equipped
         self.equip_key = None
         self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
+        self.updater = updater  # update.Updater: updates the release exe from GitHub
 
     # --- optimizer save ---
     def set_save_path(self, path: Path) -> None:
@@ -99,11 +100,24 @@ class AppState:
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
         ov["autoScan"] = self.auto_status(settings)
+        ov["update"] = self.update_status()
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         from e7ge.reader.navigate import heroes_to_change, incomplete_to_change
         ov["toChange"] = [h["key"] for h in heroes_to_change(ov["heroes"])]
         ov["incompleteBuilds"] = [h["key"] for h in incomplete_to_change(ov["heroes"])]
         return ov
+
+    # --- updating the app ---
+    def update_status(self) -> dict:
+        if self.updater is None:
+            return {"enabled": False, "state": "idle", "message": "", "offer": {"kind": None}}
+        return self.updater.status()
+
+    def update_auto(self, on: bool) -> dict:
+        settings = appdata.load_settings()
+        settings["autoUpdate"] = bool(on)
+        appdata.save_settings(settings)
+        return self.update_status()
 
     # --- loading gear when the game starts ---
     def auto_status(self, settings: dict | None = None) -> dict:
@@ -447,6 +461,9 @@ def _make_handler(state: AppState):
             if path == "/api/scan/status":
                 self._json(state.session.status())
                 return
+            if path == "/api/update/status":
+                self._json(state.update_status())
+                return
             if path == "/api/auto/status":
                 self._json(state.auto_status())
                 return
@@ -538,6 +555,16 @@ def _make_handler(state: AppState):
                     self._json(state.session.status())
                 elif path == "/api/auto/enable":
                     self._json(state.auto_enable(bool(self._body_json().get("on"))))
+                elif path == "/api/update/check":
+                    if state.updater is None:
+                        raise RuntimeError("Updates aren't available here.")
+                    self._json(state.updater.check())
+                elif path == "/api/update/apply":
+                    if state.updater is None:
+                        raise RuntimeError("Updates aren't available here.")
+                    self._json(state.updater.apply())
+                elif path == "/api/update/auto":
+                    self._json(state.update_auto(bool(self._body_json().get("on"))))
                 elif path == "/api/auto/reload":
                     self._json(state.auto_reload())
                 elif path == "/api/scan/import":
@@ -731,8 +758,8 @@ class _Server(ThreadingHTTPServer):
 
 
 def make_server(save_path: Path | None, host: str = "127.0.0.1", port: int = 8765,
-                session: scanner.ScanSession | None = None, auto=None) -> ThreadingHTTPServer:
-    state = AppState(save_path, session, auto)
+                session: scanner.ScanSession | None = None, auto=None, updater=None) -> ThreadingHTTPServer:
+    state = AppState(save_path, session, auto, updater)
     server = _Server((host, port), _make_handler(state))
     server.state = state  # the desktop window watches the equip run (desktop.RunGuard)
     return server

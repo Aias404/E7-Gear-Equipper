@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "e7-gear-equipper"
-version = "1.0.0"
+version = "1.1.0"
 description = "Scans your Epic Seven gear, shows the plan from Fribbels' Epic 7 Optimizer and where to find each item in game."
 readme = "README.md"
 requires-python = ">=3.15"

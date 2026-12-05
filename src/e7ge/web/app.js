@@ -105,6 +105,7 @@ function setOverview(data) {
   $("menuBadge").hidden = !data.moveCount;
   $("menuBadge").textContent = data.moveCount || "";
   $("menuBadge").title = data.moveCount ? `${data.moveCount} moved build(s) not exported yet` : "";
+  renderUpdateButton(data.update);
   if (!data.heroes.some((h) => h.key === state.selected)) {
     const first = data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
     state.selected = first ? first.key : null;
@@ -749,8 +750,64 @@ function renderSettings() {
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
+      ${updateSetting(ov.update)}
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
+}
+function updateSetting(u) {
+  if (!u || !u.enabled) return `<div class="setting"><h3>Updates</h3><p>Running from source: update with <code>git pull</code>. The app from the GitHub release updates itself.</p></div>`;
+  const version = `Version ${esc(u.version)}${u.build ? `, build ${esc(u.build)}` : ""}${u.commit ? ` (${esc(u.commit)})` : ""}`;
+  const checked = u.checkedAt ? ` Last checked ${esc(new Date(u.checkedAt * 1000).toLocaleString())}.` : "";
+  const notes = u.offer && u.offer.notes ? `<p class="update-notes" title="What changed">${esc(u.offer.notes)}</p>` : "";
+  return `<div class="setting"><h3>Updates</h3>
+    <p>${version}.${checked}</p>
+    <p id="updateMessage">${esc(u.message || "")}${u.progress != null ? ` ${Math.round(u.progress * 100)} %` : ""}</p>${notes}
+    <div class="update-actions">
+      <label class="toggle" title="Check GitHub when the app starts and every 6 hours. Small updates download by themselves and are used from the next start; a new app version waits for you to press Update."><input id="autoUpdate" type="checkbox"${u.auto ? " checked" : ""}> Update by itself</label>
+      <button type="button" id="updateCheck" title="Ask GitHub for a newer version now"${["checking", "downloading", "restarting"].includes(u.state) ? " disabled" : ""}>Check now</button>
+      ${updateAction(u) ? `<button type="button" class="primary" id="updateApply" title="${esc(updateAction(u).tip)}">${esc(updateAction(u).label)}</button>` : ""}
+    </div></div>`;
+}
+function updateAction(u) {
+  if (!u || !u.enabled) return null;
+  if (u.state === "ready") return { label: "Restart to update", tip: "Closes the app and opens it again with the update (build " + (u.offer.build ?? "") + "). Your settings and gear stay." };
+  if (u.state === "available") return { label: `Update to ${u.offer.version}`, tip: "Downloads the new app version from GitHub, replaces E7GearEquipper.exe with it and restarts the app. Your settings and gear stay." };
+  if (u.state === "downloading" && u.offer.kind === "exe") return { label: `Downloading ${u.progress != null ? Math.round(u.progress * 100) + " %" : "…"}`, tip: u.message, busy: true };
+  if (u.state === "restarting") return { label: "Restarting…", tip: "The app opens again in a moment", busy: true };
+  return null;
+}
+function renderUpdateButton(u) {
+  const a = updateAction(u), b = $("updateBtn");
+  b.hidden = !a;
+  if (!a) return;
+  b.textContent = a.label; b.disabled = !!a.busy;
+  b.dataset.tip = a.tip; b.setAttribute("aria-description", a.tip);
+}
+async function applyUpdate() {
+  try {
+    const u = await call("/api/update/apply", {});
+    state.overview.update = u; renderUpdateButton(u);
+    if (state.route.page === "settings") renderSettings();
+    if (u.state === "downloading") pollUpdate();
+  } catch (err) { showMessage(err.message); }
+}
+async function checkUpdate() {
+  try {
+    const u = await call("/api/update/check", {});
+    state.overview.update = u; renderUpdateButton(u);
+    if (state.route.page === "settings") renderSettings();
+    showNotice(esc(u.message || "Checked."));
+  } catch (err) { showMessage(err.message); }
+}
+function pollUpdate() {
+  setTimeout(async () => {
+    try {
+      const u = await call("/api/update/status");
+      state.overview.update = u; renderUpdateButton(u);
+      if (state.route.page === "settings") renderSettings();
+      if (u.state === "downloading" || u.state === "restarting") pollUpdate();
+    } catch { pollUpdate(); } // the app is restarting
+  }, 500);
 }
 function gameHow(game) {
   if (!game || !game.how) return `<span class="warn">Not found in Steam.</span> Start the game once while the app is open, or paste the path to its exe.`;
@@ -813,6 +870,10 @@ $("detail").addEventListener("change", async (e) => {
     store("fleetOff", [...state.fleetOff]);
     return renderFleet();
   }
+  if (e.target.id === "autoUpdate") {
+    try { state.overview.update = await call("/api/update/auto", { on: e.target.checked }); } catch (err) { showMessage(err.message); }
+    return;
+  }
   if (e.target.matches("input[data-slot]")) {
     setDone(hero, hero.slots.find((s) => s.slot === e.target.dataset.slot), e.target.checked);
     renderList(); renderDetail();
@@ -824,6 +885,8 @@ $("detail").addEventListener("change", async (e) => {
 });
 $("detail").addEventListener("click", (e) => {
   if (e.target.id === "detectGameSize") return detectGameSize();
+  if (e.target.id === "updateCheck") return checkUpdate();
+  if (e.target.id === "updateApply") return applyUpdate();
   if (e.target.id === "readGearList") return readGearList();
   if (e.target.id === "watchStart") return startWatch();
   if (e.target.id === "watchStop") return stopWatch();
@@ -1023,9 +1086,11 @@ $("menu").addEventListener("click", (e) => {
     loadSave: () => $("fileInput").click(),
     reload: () => load(),
     settings: () => go("#/settings"),
+    checkUpdate,
     several: () => go("#/several"),
   })[b.dataset.action]();
 });
+$("updateBtn").addEventListener("click", applyUpdate);
 $("scanStart").addEventListener("click", () => scanAction("/api/scan/start"));
 $("scanStop").addEventListener("click", () => scanAction("/api/scan/stop"));
 $("scanCancel").addEventListener("click", () => scanAction("/api/scan/cancel"));

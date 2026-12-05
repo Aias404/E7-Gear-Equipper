@@ -386,6 +386,8 @@ def run(server, url: str, state, data: Path) -> None:
             pass
 
     main.events.closed += closed
+    if getattr(state, "updater", None) is not None:  # Restart to update closes this window; the new app opens its own
+        state.updater.quit = main.destroy
     guard = RunGuard(lambda: run_status(state), lambda: stop_runs(state), icon=icon_file(data),
                      show_strip=strip.show, hide_strip=strip.hide)
     try:

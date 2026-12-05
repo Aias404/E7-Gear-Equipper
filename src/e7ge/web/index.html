@@ -14,6 +14,7 @@
       <div class="source" title="Whether the app loads your gear by itself when Epic Seven starts. Change it in Menu → Load gear from the game."><span class="label">Auto-load</span> <span id="autoInfo">–</span></div>
       <div class="source" title="The Fribbels optimizer save the builds come from. The app re-reads it by itself when it changes."><span class="label">Builds</span> <span id="savePath" class="path">–</span></div>
     </div>
+    <button id="updateBtn" type="button" class="update-btn" hidden></button>
     <div class="menu-wrap">
       <button id="menuBtn" type="button" class="primary" aria-haspopup="true" aria-expanded="false" title="Loading gear, equipping several heroes, Fribbels and settings">☰ Menu <span id="menuBadge" class="menu-badge" hidden></span></button>
       <div id="menu" class="menu" role="menu" hidden>
@@ -37,7 +38,9 @@
         <div class="menu-head">App</div>
         <button type="button" role="menuitem" data-action="reload" title="Reads the optimizer save and your latest gear again and redraws the page. The app also does this every few seconds by itself.">
           <span class="mi">Refresh</span></button>
-        <button type="button" role="menuitem" data-action="settings" title="Items per row, where Fribbels is installed, which save to read, the game's screen size.">
+        <button type="button" role="menuitem" data-action="checkUpdate" title="Asks GitHub for a newer version of the app now. The app also checks by itself when it starts and every 6 hours (Settings → Updates).">
+          <span class="mi">Check for updates</span></button>
+        <button type="button" role="menuitem" data-action="settings" title="Items per row, where Fribbels is installed, which save to read, the game's screen size, updates.">
           <span class="mi">Settings</span></button>
       </div>
       <input id="fileInput" type="file" accept=".json,.txt,application/json" hidden>

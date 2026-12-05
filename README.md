@@ -26,7 +26,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 
 Not sure what a button does? **Hover over it**: every button has a short description.
 
-To update, download the new exe and replace the old one. Your gear, settings and nicknames stay, because they are kept outside the exe.
+**Updates come by themselves.** The app checks GitHub when it starts and every 6 hours. Small fixes download in the background and are used from the next start (or press **Restart to update** at the top). A bigger update, a new version of the exe, shows an **Update to v…** button: it downloads the new exe, swaps it in and restarts the app. Your gear, settings and nicknames stay, because they are kept outside the exe. Turn it off or check by hand in **Settings → Updates**.
 
 ## Equipping
 
@@ -116,6 +116,8 @@ py -3.15 -m pytest
 ```
 
 Then start it with `run.bat` (`run.bat --browser` opens it in your browser instead of its own window; `run.bat shortcut` makes a shortcut).
+
+**Updates:** every push to `main` that changes `src/e7ge/` and passes the tests is packed by `.github/workflows/app-update.yml` onto the GitHub release `code-latest`; the exe downloads it by itself (`src/e7ge/update.py`). When a change needs a new exe (a new package, a change to `packaging/build.py`), raise `RUNTIME` in `src/e7ge/__init__.py` and make a release: the app then waits for that release. Updates need the repository to be public, since the app downloads without signing in.
 
 **Releases:** put the new version in `pyproject.toml` and `src/e7ge/__init__.py`, write `packaging/RELEASE_NOTES.md`, then push a tag such as `v1.0.1`, or publish a release with that tag on GitHub's Releases page. GitHub builds `E7GearEquipper.exe` (`packaging/build.py`, PyInstaller), checks that it loads every package (`E7GearEquipper.exe selftest`) and publishes the release. To build it yourself: `py -3.15 -m pip install pyinstaller` and `py -3.15 packaging/build.py`.
 

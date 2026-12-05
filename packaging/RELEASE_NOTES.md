@@ -1,4 +1,5 @@
-The first release of E7 Gear Equipper.
+**New in 1.1.0: the app updates itself.** It checks GitHub when it starts and every 6 hours. Small fixes download in the background and are used from the next start; a new version of the exe shows an **Update** button that downloads and swaps it in. This is the last time you need to download the exe by hand. Settings → Updates turns it off or checks now.
+
 
 **Download `E7GearEquipper.exe` below** and double-click it. No Python needed. You still need [Npcap](https://npcap.com/#download) (for loading your gear) and [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer) (for the builds). Windows may warn that it doesn't know the app: **More info → Run anyway**.
 

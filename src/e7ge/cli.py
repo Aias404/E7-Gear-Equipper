@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -29,16 +32,23 @@ def _save_path(arg: str | None) -> Path:
 def cmd_serve(args) -> int:
     from e7ge import desktop
     from e7ge.scanner.auto import AutoScanner
-    from e7ge.server import make_server
+
+    from e7ge import boot
+    from e7ge.update import Updater
 
     path = _save_path(args.save)
     auto = AutoScanner()
+    updater = Updater()
+    restarted = bool(os.environ.get("E7GE_RESTART"))
     try:
-        server = make_server(path, port=args.port, auto=auto)
+        server = _start_server(path, args.port, auto, updater)
     except OSError:  # the port is taken: most likely the app is already open
         if desktop.bring_forward():
             return 0
         raise
+    boot.started()  # a downloaded update got this far: it works
+    updater.busy = lambda: desktop.run_status(server.state)["running"]
+    updater.start()
     if appdata.load_settings().get("autoScan", True):
         auto.start()  # a missing Npcap/scapy shows on the page, it doesn't stop the app
     url = f"http://127.0.0.1:{server.server_address[1]}/"
@@ -48,6 +58,7 @@ def cmd_serve(args) -> int:
             desktop.run(server, url, server.state, appdata.data_dir())
         finally:
             auto.stop()
+            updater.stop()
         return 0
     print(f"E7 Gear Equipper {__version__} running at {url}")
     print(f"Save file: {path}{'' if path.is_file() else '  (not found - pick one in the page)'}")
@@ -58,18 +69,34 @@ def cmd_serve(args) -> int:
     if sys.platform == "win32":  # F12 stops Guide me too (the app window isn't there to lock)
         guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state))
         guard.start()
-    if not args.no_browser:
+    if not args.no_browser and not restarted:  # a restart keeps the open page
         webbrowser.open(url)
+    updater.quit = lambda: threading.Thread(target=server.shutdown, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         auto.stop()
+        updater.stop()
         if guard is not None:
             guard.close()
         server.server_close()
     return 0
+
+
+def _start_server(path, port, auto, updater):
+    """make_server; after an update restart, wait for the old app to free the port."""
+    from e7ge.server import make_server
+
+    deadline = time.monotonic() + (20 if os.environ.pop("E7GE_RESTART", None) else 0)
+    while True:
+        try:
+            return make_server(path, port=port, auto=auto, updater=updater)
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
 
 
 def cmd_shortcut(args) -> int:
@@ -95,7 +122,7 @@ def cmd_selftest(args) -> int:
 
     from e7ge.reader import REQUIREMENTS
 
-    modules = ["webview", "scapy.all", *REQUIREMENTS.values()]
+    modules = ["webview", "scapy.all", "e7ge.update", *REQUIREMENTS.values()]
     failed = []
     for name in modules + (["webview.platforms.winforms"] if sys.platform == "win32" else []):
         try:
@@ -110,6 +137,9 @@ def cmd_selftest(args) -> int:
     else:
         print("FAILED  web/index.html is missing")
         failed.append("web")
+    from e7ge import boot
+    build = boot.bundled_info().get("build")
+    print(f"{'ok' if build else 'note'}    build {build or 'not stamped (no updates for this copy)'}")
     print(f"E7 Gear Equipper {__version__}: {'all good' if not failed else f'{len(failed)} failed'}")
     return 1 if failed else 0
 

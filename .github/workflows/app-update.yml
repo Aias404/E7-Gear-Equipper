@@ -1,0 +1,68 @@
+# The "small update": every push to main that changes the app's code and passes the tests is packed and put on
+# the GitHub release "code-latest". The app downloads it by itself and uses it from its next start, without a
+# new exe (src/e7ge/update.py). A change that needs a new exe raises RUNTIME in src/e7ge/__init__.py and
+# then waits for the next release v*.
+name: App update
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/e7ge/**", "packaging/code_pack.py", ".github/workflows/app-update.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-update
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the build number is the number of commits
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest pywebview scapy numpy opencv-python-headless winrt-runtime winrt-Windows.Media.Ocr winrt-Windows.Graphics.Imaging winrt-Windows.Storage.Streams winrt-Windows.Globalization winrt-Windows.Foundation winrt-Windows.Foundation.Collections
+
+      - name: Stamp the build number
+        run: python packaging/code_pack.py stamp
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Pack the code
+        run: python packaging/code_pack.py pack --out dist/code
+
+      - name: Publish on the code-latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "code-latest"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --prerelease --latest=false --target $env:GITHUB_SHA `
+              --title "App updates (downloaded by the app)" `
+              --notes "The app downloads the files here by itself (Settings → Updates). To install the app, take the newest release with E7GearEquipper.exe instead."
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $zip = Get-ChildItem dist/code/e7ge-code-*.zip | Select-Object -First 1
+          # The zip first, then update.json: the app never sees a manifest whose zip isn't there yet.
+          gh release upload $tag $zip.FullName --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release upload $tag dist/code/update.json --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $old = gh release view $tag --json assets -q '.assets[].name' | Where-Object { $_ -like "e7ge-code-*.zip" -and $_ -ne $zip.Name }
+          # Keep the previous zip for a while: an app that read the old update.json may still be downloading it.
+          $old | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -SkipLast 1 | ForEach-Object { gh release delete-asset $tag $_ -y }
