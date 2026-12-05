@@ -8,6 +8,11 @@ from test_reader import _cells, _details_of, _screen, _weapons
 HERO = "Ruele of Light"
 
 
+@pytest.fixture(autouse=True)
+def no_hands_off_pause(monkeypatch):
+    monkeypatch.setattr(equip, "HANDS_OFF", 0.0)
+
+
 def _context(items, target, status="in_inventory", sort_by="Speed"):
     slots = [{"slot": s, "item": None, "status": "empty", "location": None} for s in gearlist.SLOTS]
     slots[0] = {"slot": "Weapon", "item": {"ingameId": target.ingame_id}, "status": status,
