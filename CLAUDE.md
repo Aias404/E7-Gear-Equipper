@@ -106,6 +106,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 
 - The gear list: 5 items per row; items worn by heroes are in it; **Substat 1** sorts by that stat and hides items without it; ties are newest first. The locator's predictions matched.
 - Manage Equipment is per hero (name top left). Clicking an item shows its details on the left; **Change** equips it (never press it before step 7).
+- The input layer works live (2026-12-05, `input-test --live` on Sea Phantom Politis): hovering and clicking the six slot tabs landed right and switched tabs, with the game on the main monitor.
 
 ## Not yet confirmed on real data
 
