@@ -91,7 +91,10 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
             return Step("confirm", f"Press Change in the game's confirm dialog{cp}.", "confirm",
                         d["change"][0], d["change"][1])
         return Step("stop", "Something lies over the game screen (a dialog or a popup?).")
-    if not assist.same_hero(shown.hero, hero["name"]):
+    # With an item selected, its details panel covers the lower half of a long hero name ("Bunny Girl
+    # Great Detective Moro" read as "tootivo h/nrn", live 2026-12-05): only check the name when it's
+    # all in view. The hero can't change on this screen without leaving it.
+    if shown.details is None and not assist.same_hero(shown.hero, hero["name"]):
         return Step("stop", f"The game shows another hero's equipment, not {hero['displayName']}'s.")
     entry = ctx.slot_entry(slot) or {}
     planned = entry.get("item")

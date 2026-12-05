@@ -37,6 +37,9 @@ def test_stops_on_another_screen_a_dialog_or_another_hero(setup):
     assert equip.next_step(_screen([], covered=True), ctx, "Weapon").kind == "stop"
     step = equip.next_step(_screen(_cells(ordered[:10]), hero="Kise ★"), ctx, "Weapon")
     assert step.kind == "stop" and "another hero" in step.why
+    # an item selected: its details panel covers half of a long name (Moro, live 2026-12-05)
+    covered = _screen(_cells(ordered[:10]), hero="tootivo h/nrn", details=_details_of(target, wornBy="Kise"))
+    assert equip.next_step(covered, ctx, "Weapon").kind == "change"
 
 
 def test_skips_slots_without_a_plan_or_already_equipped(setup):

@@ -591,6 +591,9 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
     # real capture); a stray mark from the item art may come before it ("a Heroic").
     rank_re = re.compile(r"(?:^|\s)(" + "|".join(RANKS) + r")(?:\s+(?:" + "|".join(SLOTS) + r"))?$")
     rank_line = next(((m.group(1), x, y) for t, x, y, r in lines if (m := rank_re.search(t.strip()))), None)
+    if rank_line is None:  # the red rank word over the red art can be missed ("Epic" over Yufine's
+        # weapon, live 2026-12-05): the slot on a line of its own marks the place, the rank stays unknown
+        rank_line = next(((None, x, y) for t, x, y, r in lines if clean(t) in {g.lower() for g in SLOTS}), None)
     score_y = next((y for t, x, y, r in lines if "equipment score" in t.lower()), None)
     if rank_line is None or score_y is None:
         return None
@@ -638,6 +641,6 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
                   if rank_line[2] < y < (min((v[2] for v in lines if clean(v[0]).endswith((gear or "?").lower())),
                                              default=rank_line[2]) + 70 * s)
                   and x >= rank_line[1] - 5 * s and not clean(t).endswith((gear or "?").lower())]
-    return {"rank": rank_line[0].strip(), "gear": gear, "name": " ".join(name_lines) or None,
+    return {"rank": rank_line[0].strip() if rank_line[0] else None, "gear": gear, "name": " ".join(name_lines) or None,
             "main": stats[0] if stats else None, "substats": stats[1:5], "set": set_name,
             "wornBy": worn_by, "equipped": equipped}

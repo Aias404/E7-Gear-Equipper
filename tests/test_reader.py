@@ -133,10 +133,11 @@ def test_parse_details_reads_a_panel():
                  "set": "SpeedSet", "wornBy": "Aube", "equipped": True}
 
 
-def test_parse_details_tolerates_a_stray_mark_and_needs_a_rank():
+def test_parse_details_tolerates_a_stray_mark_and_needs_a_rank_or_slot():
     lines = [("a Heroic", 130, 30, 185)] + PANEL[1:]
     assert gearlist.parse_details(lines)["rank"] == "Heroic"
-    assert gearlist.parse_details(PANEL[1:]) is None  # no rank line: not a details panel
+    assert gearlist.parse_details(PANEL[1:])["rank"] is None  # the rank missed: the slot line will do
+    assert gearlist.parse_details(PANEL[2:]) is None  # neither: not a details panel
 
 
 ONE_LINE_PANEL = [  # rank and slot on one line, an item nobody wears (frame of a real capture, positions guessed)
@@ -433,3 +434,20 @@ def test_rank_votes_the_corner_twice():
     assert gearlist._rank([red, magenta, red]) == "Epic"
     assert gearlist._rank([red, magenta, red, magenta], (1, 1, 1, 2)) == "Heroic"
     assert gearlist._rank([red, magenta, red, magenta]) is None  # a tie
+
+
+def test_parse_details_when_the_rank_word_is_missed():
+    """Yufine's weapon (live 2026-12-05): OCR missed the red "Epic" over the red art; the run clicked
+    the right item four times without seeing its details."""
+    lines = [("Weapon", 144, 58, 224), ("Twilight Essence", 144, 85, 318), ("V Attack", 33, 183, 140),
+             ("Health", 31, 240, 93), ("Effectiveness", 31, 270.5, 166), ("Effect Resistance", 31, 301, 205),
+             ("Speedo", 30, 333.5, 113), ("Equipment Score", 33, 373, 201), ("525", 290, 182.5, 336),
+             ("32%", 284, 238, 336), ("18%", 285, 269, 336), ("18%", 285, 299, 336), ("4", 321, 329.5, 337),
+             ("102", 298, 371.5, 337), ("Counter Set (1/4)", 73, 429.8, 258),
+             ("This item is not equipped.", 71, 622.1, 296)]
+    d = gearlist.parse_details(lines)
+    assert d["rank"] is None and d["gear"] == "Weapon" and d["set"] == "CounterSet"
+    assert d["main"] == {"type": "Attack", "value": 525.0}
+    assert [s["type"] for s in d["substats"]] == ["HealthPercent", "EffectivenessPercent",
+                                                  "EffectResistancePercent", "Speed"]
+    assert gearlist.parse_details([ln for ln in lines if ln[0] != "Weapon"]) is None
