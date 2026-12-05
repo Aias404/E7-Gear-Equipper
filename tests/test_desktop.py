@@ -142,3 +142,15 @@ def test_overlay_page_is_served():
     from pathlib import Path
     page = Path(desktop.__file__).parent / "web" / "overlay.html"
     assert OVERLAY_TITLE in page.read_text(encoding="utf-8")
+
+
+def test_second_server_on_the_same_port_fails(tmp_path):
+    import pytest
+    from e7ge.server import make_server
+
+    first = make_server(None, port=0)
+    try:
+        with pytest.raises(OSError):
+            make_server(None, port=first.server_address[1])
+    finally:
+        first.server_close()
