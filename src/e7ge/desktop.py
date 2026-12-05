@@ -164,12 +164,15 @@ class RunGuard:
     behind the game while it runs. `tick()` does one check; `start()` runs it every 0.1 s."""
 
     def __init__(self, status, stop, api=None, app_title: str = TITLE, strip_title: str = OVERLAY_TITLE,
-                 clock=time.monotonic, period: float = 0.1, icon=None):
+                 clock=time.monotonic, period: float = 0.1, icon=None, show_strip=None, hide_strip=None):
         self.status, self.stop_run = status, stop
         self.api = api
         self.app_title, self.strip_title = app_title, strip_title
         self.clock, self.period = clock, period
         self.icon = icon
+        # pywebview's own show/hide: WebView2 draws nothing in a window shown behind pywebview's back
+        self.show_strip, self.hide_strip = show_strip, hide_strip
+        self.strip_visible = False
         self.locked = False
         self.app = self.strip = self.game = None
         self.hide_at = None
@@ -206,6 +209,9 @@ class RunGuard:
 
     def _show_strip(self) -> None:
         if self.strip and self.game:
+            if not self.strip_visible and self.show_strip is not None:
+                self.show_strip()
+            self.strip_visible = True
             self.api.place_topmost(self.strip, *strip_place(self.api.rect(self.game), self.api.work_area(self.game)))
 
     def tick(self) -> None:
@@ -230,7 +236,10 @@ class RunGuard:
                 self.hide_at = self.clock() + LINGER
             if self.hide_at is not None and self.clock() >= self.hide_at:
                 self.hide_at = None
-                if self.strip:
+                self.strip_visible = False
+                if self.hide_strip is not None:
+                    self.hide_strip()
+                elif self.strip:
                     self.api.hide(self.strip)
 
     def _run(self) -> None:
@@ -375,7 +384,8 @@ def run(server, url: str, state, data: Path) -> None:
             pass
 
     main.events.closed += closed
-    guard = RunGuard(lambda: run_status(state), lambda: stop_runs(state), icon=icon_file(data))
+    guard = RunGuard(lambda: run_status(state), lambda: stop_runs(state), icon=icon_file(data),
+                     show_strip=strip.show, hide_strip=strip.hide)
     try:
         # private_mode=False keeps localStorage (the "done in game" ticks) between starts
         webview.start(guard.start, private_mode=False, storage_path=str(data / "webview"))
