@@ -511,6 +511,18 @@ STAT_LABELS = {
 }
 
 
+def _stat_label(label: str) -> str | None:
+    """A substat's label as read. A modified substat has a small ⟳ icon after its name, which the OCR
+    reads as a letter or two ("Health O"; seen on a real capture, 2026-12-05), so a short tail is dropped."""
+    if label in STAT_LABELS:
+        return STAT_LABELS[label]
+    for known in sorted(STAT_LABELS, key=len, reverse=True):
+        tail = label[len(known):] if label.startswith(known) else None
+        if tail and ((tail.startswith(" ") and len(tail) <= 4) or len(tail) <= 2):  # "health o", "healthg"
+            return STAT_LABELS[known]
+    return None
+
+
 def read_details(img, sc=None) -> dict | None:
     """The selected item's details panel, or None when no item is selected.
 
@@ -561,7 +573,7 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
         label = clean(t)
         if label.startswith("v "):
             label = label[2:]  # the main stat's icon reads as a "V"
-        stat = STAT_LABELS.get(label)
+        stat = _stat_label(label)
         if stat is None or x > 150 * s or y > score_y:
             continue
         number = _number(value_at(y)) if value_at else None

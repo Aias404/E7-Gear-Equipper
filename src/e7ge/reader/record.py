@@ -54,6 +54,7 @@ def facts(img, shown, result: dict) -> dict:
         "equipped": d.get("equipped"),
         "wornBy": d.get("wornBy"),
         "isPlanned": sel.get("isPlanned"),
+        "differences": (sel.get("comparison") or {}).get("differences") or None,
         "heroGear": _hero_gear(shown.hero_panel),
         "recorded": (result or {}).get("recorded"),
     }

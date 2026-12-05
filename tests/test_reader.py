@@ -157,6 +157,22 @@ def test_parse_details_reads_rank_and_slot_on_one_line():
     assert d["equipped"] is False and d["wornBy"] is None and len(d["substats"]) == 4
 
 
+def test_parse_details_reads_a_modified_substat():
+    # Young Senya's helmet: "Health ⟳ 14%", the ⟳ marking a modified substat read as a stray letter
+    lines = [("Epic Helmet", 145, 45, 285), ("Origin Spider", 145, 72, 280), ("Queen's Helm", 145, 97, 280),
+             ("Health", 30, 160, 110), ("2,835", 290, 160, 345),
+             ("Health O", 30, 217, 130), ("14%", 300, 217, 345), ("Speed", 30, 247, 90), ("16", 315, 247, 345),
+             ("Defense", 30, 277, 100), ("9%", 315, 277, 345), ("Effect Resistance", 30, 307, 205),
+             ("18%", 300, 307, 345), ("Equipment Score", 30, 348, 200), ("99", 315, 348, 345),
+             ("Immunity Set (1/2)", 75, 405, 260), ("This item is not equipped.", 70, 622, 300)]
+    d = gearlist.parse_details(lines)
+    assert d["main"] == {"type": "Health", "value": 2835.0} and d["set"] == "ImmunitySet"
+    assert d["substats"] == [{"type": "HealthPercent", "value": 14.0}, {"type": "Speed", "value": 16.0},
+                             {"type": "DefensePercent", "value": 9.0}, {"type": "EffectResistancePercent", "value": 18.0}]
+    assert gearlist._stat_label("effect resistance") == "EffectResistance"
+    assert gearlist._stat_label("healthg") == "Health" and gearlist._stat_label("health something long") is None
+
+
 # --- assist.py: the messages ---
 
 def _screen(cells, **kw):
