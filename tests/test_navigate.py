@@ -383,7 +383,7 @@ def test_a_filter_is_set_back_to_all(monkeypatch):
     shown.no_heroes, shown.filter_on = True, True
     assert nav_step(shown, Goal("Last Rider Krau", searched=True)).what == "filter:open"
     window = _hero("Straze")
-    window.filter_window = [("Element", 550, 234), ("Hide Max Level Heroes", 136, 554)]
+    window.filter_window = [("Element", 550, 234), ("Class", 550, 345)]
     step = nav_step(window, Goal("Last Rider Krau"))
     assert (step.what, step.x, step.y) == ("filter:Element", 550, 234)
     window.filter_window = []
@@ -397,20 +397,20 @@ def test_a_filter_is_set_back_to_all(monkeypatch):
 
 def test_reads_the_filter_window(monkeypatch):
     from e7ge.reader import ocr
-    img = _image(1)
+    img = _image(None)  # the window dims the screen, the lit page icon too
     for what, box, at in navigate.FILTER_ALL:
-        if what != "Class":  # Class is on Warrior
+        if what != "Class":  # Class is on Ranger
             x0, y0, x1, y1 = box
             img[y0:y1, x0:x1] = 228
-    x0, y0, x1, y1 = navigate.FILTER_TICKS[1][1]
-    img[y0 + 5:y1 - 5, x0 + 5:x1 - 5] = 240  # Locked Heroes Only is ticked
     x0, y0, x1, y1 = navigate.FILTER_ICON
     img[y0:y1, x0:x1] = 235
     fx0, fy0, fx1, fy1 = navigate.FILTER_LABEL
     monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [ocr.Line("Element", (ocr.Word("Element", 5, 5, 60, 20),))]
                         if im.shape[:2] == (fy1 - fy0, fx1 - fx0) else [])
     shown = navigate.read_nav(img)
-    assert shown.filter_on and [w for w, x, y in shown.filter_window] == ["Class", "Locked Heroes Only"]
+    assert shown.kind == "hero" and shown.filter_on and [w for w, x, y in shown.filter_window] == ["Class"]
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [])
+    assert navigate.read_nav(img).kind == "unknown"
 
 
 def test_a_run_turns_a_filter_off_and_finds_the_hero():

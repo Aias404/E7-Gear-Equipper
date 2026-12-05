@@ -43,19 +43,10 @@ FILTER_ICON = (1200, 95, 1232, 122)  # the filter icon left of "Level": white wh
 FILTER_AT = (1245, 108)  # the filter/sort button ("Level"): opens the filter window
 # The filter window (captured 2026-12-05). the user: to show every hero, set the filters to "All".
 FILTER_LABEL = (505, 165, 700, 197)  # "Element", the window's first heading on the right
-FILTER_ALL = (  # (what, box that's white when "All" is picked, where to click to get "All")
+FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button). the user: these three do it.
     ("Element", (520, 215, 580, 255), (550, 234)),
     ("Class", (520, 325, 580, 365), (550, 345)),
     ("Grade", (520, 435, 580, 477), (550, 456)),
-    ("Set", (129, 223, 155, 248), (455, 180)),  # the white "All" tag; else its ⟲ (reset) button
-    ("Skill Effect", (129, 344, 155, 371), (458, 300)),
-    ("Skill Effect", (129, 405, 155, 432), (458, 300)),
-    ("Skill Effect", (129, 466, 155, 493), (458, 300)),
-)
-FILTER_TICKS = (  # check boxes that hide heroes: empty (dark) unless ticked; GUESS: ticked shows something bright
-    ("Hide Max Level Heroes", (125, 543, 147, 565), (136, 554)),
-    ("Locked Heroes Only", (446, 543, 468, 565), (457, 554)),
-    ("Hide Friendship Level 15", (766, 543, 788, 565), (777, 554)),
 )
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
@@ -125,14 +116,13 @@ def read_nav(img, read_gear=None) -> NavScreen:
     if "manage equipment" in title.lower():
         return NavScreen(w, h, "gear_list", title, gear=(read_gear or gearlist.read_screen)(img))
     page = lit_page(img, sc)
-    if page is None:
-        return NavScreen(w, h, "unknown", title)
-    shown = NavScreen(w, h, "hero", title, page=page)
-    shown.filter_on = _frac(img, sc, FILTER_ICON, _white) >= 0.3
-    label = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(FILTER_LABEL)), scale=scale))
-    if "element" in label.lower():
-        shown.filter_window = read_filter_window(img, sc)
-        return shown
+    filter_on = _frac(img, sc, FILTER_ICON, _white) >= 0.3
+    if page is None:  # the filter window dims the screen behind it, the lit page icon too (seen 2026-12-05)
+        label = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(FILTER_LABEL)), scale=scale))
+        if "element" not in label.lower():
+            return NavScreen(w, h, "unknown", title)
+        return NavScreen(w, h, "hero", title, filter_on=filter_on, filter_window=read_filter_window(img, sc))
+    shown = NavScreen(w, h, "hero", title, page=page, filter_on=filter_on)
     shown.popup = _frac(img, sc, INPUT, _white) >= 0.5 and \
         _frac(img, sc, GO, lambda b, g, r: (g > r + 40) & (g > b + 40)) >= 0.1
     if shown.popup:  # it covers the button and part of the list
@@ -149,17 +139,9 @@ def read_nav(img, read_gear=None) -> NavScreen:
 
 
 def read_filter_window(img, sc) -> list:
-    """What to click in the open filter window so that it shows every hero: each group not on "All"
-    (one click per group), each ticked box that hides heroes."""
-    todo, seen = [], set()
-    for what, box, at in FILTER_ALL:
-        if what not in seen and _frac(img, sc, box, _white) < 0.4:
-            todo.append((what, sc(at[0]), sc(at[1])))
-            seen.add(what)
-    for what, box, at in FILTER_TICKS:
-        if _frac(img, sc, box, _white) >= 0.1:
-            todo.append((what, sc(at[0]), sc(at[1])))
-    return todo
+    """What to click in the open filter window so that it shows every hero: the "All" button of
+    Element, Class and Grade where another choice is lit."""
+    return [(what, sc(at[0]), sc(at[1])) for what, box, at in FILTER_ALL if _frac(img, sc, box, _white) < 0.4]
 
 
 def _words(text: str) -> list:
