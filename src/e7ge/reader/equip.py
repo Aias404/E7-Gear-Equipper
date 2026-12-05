@@ -41,6 +41,7 @@ MAX_SAME = 3  # the same click this many times for one slot means it isn't worki
 MAX_SCROLLS = 40
 SETTLE = 0.15  # seconds to let the game react before looking
 SETTLE_TIMEOUT = 3.0
+HANDS_OFF = 1.5  # seconds between the game coming to the front and the first step
 START_TIMEOUT = 30.0  # waiting this long for the user to bring the game to the front stops the run
 USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
 
@@ -261,6 +262,9 @@ class Equipper:
                 raise Stop("Stopped from the page.")
             try:
                 self._inp.check()
+                # begin() takes the cursor's place as the start: let the hand that clicked the game rest
+                self._update(state="running", message="Hands off the mouse: starting…")
+                self._wait(HANDS_OFF)
                 return
             except Exception as e:
                 if type(e).__name__ != "Stopped" or getattr(e, "reason", str(e)) != "not_in_front":
