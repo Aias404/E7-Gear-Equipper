@@ -121,6 +121,10 @@ Then start it with `run.bat` (`run.bat --browser` opens it in your browser inste
 
 The app uses only Python's standard library, plus the optional packages above. The code lives in `src/e7ge/`, and `CLAUDE.md` describes how it's built. `py -3.15 -m e7ge list` prints the plan in a terminal. `py -3.15 -m e7ge input-test --live` checks that clicks land in the right place: it clicks the six slot tabs, never Change.
 
+## License
+
+MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it.
+
 ## Thanks to Fribbels
 
 This app wouldn't exist without **[Fribbels](https://github.com/fribbels)** and his [Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer).
