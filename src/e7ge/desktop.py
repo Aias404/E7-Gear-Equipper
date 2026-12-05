@@ -351,9 +351,17 @@ def run(server, url: str, state, data: Path) -> None:
         pass
 
     threading.Thread(target=server.serve_forever, name="server", daemon=True).start()
-    webview.create_window(TITLE, url, width=1360, height=900, min_size=(900, 600), text_select=True)
-    webview.create_window(OVERLAY_TITLE, url + "overlay.html", width=900, height=OVERLAY_HEIGHT, hidden=True,
+    main = webview.create_window(TITLE, url, width=1360, height=900, min_size=(900, 600), text_select=True)
+    strip = webview.create_window(OVERLAY_TITLE, url + "overlay.html", width=900, height=OVERLAY_HEIGHT, hidden=True,
                           frameless=True, on_top=True, focus=False, background_color="#1b1d24")
+    def closed():  # the hidden strip would keep webview.start() (and the server) running
+        guard.close()
+        try:
+            strip.destroy()
+        except Exception:  # already gone
+            pass
+
+    main.events.closed += closed
     guard = RunGuard(state.equip_status, state.equip_stop, icon=icon_file(data))
     try:
         # private_mode=False keeps localStorage (the "done in game" ticks) between starts
