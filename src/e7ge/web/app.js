@@ -261,7 +261,7 @@ function equipBody(q) {
   const live = st.mode === "live";
   const head = `<div class="read-when">${st.undo ? "Undo: the app puts back the gear from before. Press F12 or move the mouse to stop."
     : live ? "Equipping: the app clicks in the game. Press F12 or move the mouse to stop."
-    : "Guide: do each step in the game; the app checks it and shows the next one. It never clicks."}</div>`;
+    : "Guide: do each step in the game; the app checks it and shows the next one. It never clicks. Press F12 to stop."}</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
   const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";

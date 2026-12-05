@@ -558,4 +558,7 @@ def _make_handler(state: AppState):
 
 def make_server(save_path: Path | None, host: str = "127.0.0.1", port: int = 8765,
                 session: scanner.ScanSession | None = None) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), _make_handler(AppState(save_path, session)))
+    state = AppState(save_path, session)
+    server = ThreadingHTTPServer((host, port), _make_handler(state))
+    server.state = state  # the desktop window watches the equip run (desktop.RunGuard)
+    return server
