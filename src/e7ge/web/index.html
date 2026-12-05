@@ -19,26 +19,26 @@
       <div id="menu" class="menu" role="menu" hidden>
         <div class="menu-head">Equip</div>
         <button type="button" role="menuitem" data-action="several" title="Pick heroes and let the app go from hero to hero in the game, equipping each one's planned gear. F12 or moving the mouse stops it.">
-          <span class="mi">Equip several heroes…</span><span class="mi-desc">The app equips many heroes in one run</span></button>
-        <div class="menu-head">Gear from the game</div>
+          <span class="mi">Equip several heroes…</span></button>
+        <div class="menu-head">Gear</div>
         <button type="button" role="menuitem" data-action="scan" title="Turn loading gear at game start on or off, scan by hand like Fribbels' importer, or import a gear.txt.">
-          <span class="mi">Load gear from the game…</span><span class="mi-desc">Auto-load, scan by hand, import gear.txt</span></button>
+          <span class="mi">Load gear…</span></button>
         <button type="button" role="menuitem" data-action="gameReload" title="Epic Seven only sends your gear when it starts. This force-quits the game and starts it again through Steam; you tap through the title screen and the gear loads by itself. Not in the middle of a battle!">
-          <span class="mi">Reload gear (restarts the game)</span><span class="mi-desc">After farming, enhancing or selling gear</span></button>
+          <span class="mi">Reload gear (restarts game)</span></button>
         <button type="button" role="menuitem" data-action="capture" title="Saves a picture of the Epic Seven window as a PNG in the app's screens folder. Useful to report a problem. It never clicks in the game.">
-          <span class="mi">Save a screenshot of the game</span><span class="mi-desc">For reporting a problem</span></button>
-        <div class="menu-head">Fribbels' optimizer</div>
+          <span class="mi">Screenshot the game</span></button>
+        <div class="menu-head">Fribbels</div>
         <button type="button" role="menuitem" data-action="export" title="Writes your optimizer save, with the builds you moved here applied, as a new file next to the autosave. Load it in Fribbels: Importer → Save / Load optimizer data → Load data.">
-          <span class="mi" id="exportItem">Export moved builds to Fribbels</span><span class="mi-desc">Saves a file Fribbels can load</span></button>
+          <span class="mi" id="exportItem">Export to Fribbels</span></button>
         <button type="button" role="menuitem" data-action="openFribbels" title="Starts FribbelsE7Optimizer.exe. If it isn't in the default install folder, the app asks where it is once.">
-          <span class="mi">Open Fribbels' optimizer</span><span class="mi-desc">Starts the optimizer program</span></button>
+          <span class="mi">Open Fribbels</span></button>
         <button type="button" role="menuitem" data-action="loadSave" title="Read builds from another Fribbels save file than Documents\FribbelsOptimizerSaves\autosave.json.">
-          <span class="mi">Open another optimizer save…</span><span class="mi-desc">Use a different save file</span></button>
+          <span class="mi">Open save file…</span></button>
         <div class="menu-head">App</div>
         <button type="button" role="menuitem" data-action="reload" title="Reads the optimizer save and your latest gear again and redraws the page. The app also does this every few seconds by itself.">
-          <span class="mi">Refresh the page</span><span class="mi-desc">Re-read the save and the gear</span></button>
+          <span class="mi">Refresh</span></button>
         <button type="button" role="menuitem" data-action="settings" title="Items per row, where Fribbels is installed, which save to read, the game's screen size.">
-          <span class="mi">Settings</span><span class="mi-desc">Fribbels location, save file, game size</span></button>
+          <span class="mi">Settings</span></button>
       </div>
       <input id="fileInput" type="file" accept=".json,.txt,application/json" hidden>
     </div>
@@ -66,7 +66,7 @@
         </select>
         <button id="sortDir" type="button" title="Highest first. Click for lowest first.">↓</button>
       </div>
-      <label class="toggle" title="Hide heroes that already wear their planned gear, or have no complete build in Fribbels"><input id="onlyTodo" type="checkbox"> Only heroes with gear to equip</label>
+      <label class="toggle" title="Hide heroes that already wear their planned gear, or have no complete build in Fribbels"><input id="onlyTodo" type="checkbox"> Only heroes to equip</label>
       <div id="summary" class="summary"></div>
       <ul id="heroList" class="hero-list"></ul>
     </aside>
@@ -74,11 +74,9 @@
       <div class="empty-state">
         <h2>Get started</h2>
         <ol class="steps">
-          <li><b>Load your gear:</b> keep this app open and start Epic Seven. Once you reach the lobby, the app reads your gear and heroes by itself
-            (game already open? <b>☰ Menu → Reload gear</b>).</li>
-          <li><b>Load your builds:</b> in Fribbels' optimizer, click <b>Equip</b> on the builds you want. The app reads
-            <code>Documents/FribbelsOptimizerSaves/autosave.json</code> by itself.</li>
-          <li><b>Equip:</b> pick a hero on the left and press <b>Equip for me</b>, or use <b>☰ Menu → Equip several heroes</b>.</li>
+          <li>Start Epic Seven while this app is open: your gear loads in the lobby.</li>
+          <li>In Fribbels, click <b>Equip</b> on the builds you want.</li>
+          <li>Pick a hero and press <b>Equip</b>.</li>
         </ol>
       </div>
     </main>
@@ -86,20 +84,16 @@
 
   <dialog id="scanDialog">
     <form method="dialog" class="dialog-head"><h2>Load your gear from the game</h2><button value="close" title="Close this window">✕</button></form>
-    <label class="auto-toggle" title="While the app is open it listens for Epic Seven starting and reads your gear when you reach the lobby. Nothing is sent to the game."><input id="autoToggle" type="checkbox"> Load gear by itself every time I start Epic Seven</label>
-    <p class="muted">While the app is open, it reads your gear and heroes when the game logs in. To include storage,
-      open your storage within three minutes of reaching the lobby. Epic Seven only sends everything when it starts, so to
-      load again while you're playing, use <b>Reload gear</b>: the app force-quits the game and starts it again through Steam;
-      you tap through the title screen.</p>
-    <div class="scan-actions"><button id="autoReload" type="button" class="primary" title="Force-quits Epic Seven and starts it again through Steam, so the game sends your gear again. Tap through the title screen; the gear loads by itself.">Reload gear (restarts the game)</button></div>
+    <label class="auto-toggle" title="While the app is open it listens for Epic Seven starting and reads your gear when you reach the lobby. Nothing is sent to the game."><input id="autoToggle" type="checkbox"> Load gear when Epic Seven starts</label>
+    <p class="muted">The game only sends your gear when it starts. For storage, open it within 3 minutes of reaching the lobby.</p>
+    <div class="scan-actions"><button id="autoReload" type="button" class="primary" title="Force-quits Epic Seven and starts it again through Steam, so the game sends your gear again. Tap through the title screen; the gear loads by itself.">Reload gear (restarts game)</button></div>
     <div id="autoStatus" class="scan-status"></div>
     <p id="gearTxtInfo" class="muted"></p>
     <h3>Scan by hand</h3>
     <ol class="steps">
-      <li>Close Epic Seven (keep Steam open).</li>
-      <li>Click <b>Start scan</b>.</li>
-      <li>Open Epic Seven and load into the lobby. To include storage, open your storage too.</li>
-      <li>Click <b>Stop scan</b>. Reading the gear takes up to 30 seconds.</li>
+      <li>Close Epic Seven, click <b>Start scan</b>.</li>
+      <li>Open Epic Seven, reach the lobby (and storage).</li>
+      <li>Click <b>Stop scan</b>.</li>
     </ol>
     <div class="scan-actions">
       <button id="scanStart" type="button" class="primary" title="Start listening to the game's network traffic. Close Epic Seven first, then open it after clicking this.">Start scan</button>
@@ -108,7 +102,7 @@
     </div>
     <div id="scanStatus" class="scan-status"></div>
     <details class="scan-more">
-      <summary>Requirements and how it works</summary>
+      <summary>How it works</summary>
       <p>Like Fribbels' auto importer, the scanner listens to the game's network traffic. It needs
         <a href="https://npcap.com/#download" target="_blank" rel="noopener">Npcap</a> and the Python package scapy
         (<code>py -m pip install scapy</code>). The captured data is sent to Fribbels' decoding server, the same one his
