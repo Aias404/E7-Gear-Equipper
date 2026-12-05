@@ -16,7 +16,8 @@ Long-term goal: equip the gear in the game automatically. See "Roadmap" below.
   - Packages installed from inside the Claude app land in its private AppData copy, which `run.bat` doesn't see. Ask the user to run `py -3.15 -m pip install …` themselves.
 - Fribbels' optimizer is installed in its default folder, `C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe`.
 - Fribbels' auto importer works with the user's Steam client, so Npcap is installed. `scapy` is installed with pip for Python 3.15.
-- The user starts the app with `run.bat`, which serves `http://127.0.0.1:8765/`.
+- The user starts the app with `run.bat` (or the shortcut), which opens the app window (`desktop.py`) on `http://127.0.0.1:8765/`.
+- One Python: 3.15. Fribbels' auto importer runs plain `py` (its `scanner.js`), which used to pick 3.9; README "One Python" makes 3.15 the default.
 - The user tests on the real game and reports problems. Ask design questions before big features; the user likes being asked.
 
 ## Run and test
@@ -81,6 +82,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - Stops (`Stopped(reason)`, latched until `begin()`): F12 (`stop_key`), cursor more than 4 px from where the layer left it (`mouse_moved`, live only), game not in front (`not_in_front`, live only; never brings it forward), window gone. A watcher thread polls F12 and the mouse every 15 ms. The mouse button is always released, even when stopped mid-click or mid-drag. Outside the game picture → `InputError`.
   - `type_text(name)`: types a hero name into the search box with KEYEVENTF_UNICODE (only `[A-Za-z0-9 .,'&()-]`, ≤40 chars; F12 checked between characters). Keys allowed: esc, enter, backspace. Not yet tried in the game.
   - `FakeBackend` for tests. `run_test` / `py -3.15 -m e7ge input-test [--live] [--no-clicks]`: hover the six slot tabs and Change, then click the six tabs (never Change).
+- `desktop.py`: the app as a Windows desktop window (pywebview → Edge WebView2; `serve` uses it when pywebview is installed, `--browser` for the old way). Window title "E7 Gear Equipper"; a second start brings it forward (port taken). `RunGuard` polls `run_status` (equip or fleet running) every 0.1 s: while a run goes (one hero or several) it disables the app window (`EnableWindow`), puts it right below the game, brings the game to the front, shows `web/overlay.html` as a topmost click-through, never-activated strip under the game window (`strip_place`), and stops the run on F12 (guide mode too). `e7ge shortcut` makes desktop/Start menu shortcuts to `pythonw -m e7ge` with a generated icon; pythonw output goes to `app.log`. localStorage lives in `<data>/webview`.
 - `fribbels.py`: finds and launches `FribbelsE7Optimizer.exe`. The path is saved as `fribbelsExe` in settings.
 - `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\` (writes are atomic; `os.replace` is retried for 1 s and reads share the lock, because Windows refuses the replace while the file is open, seen on `scan.json`):
   - `scan.json`;

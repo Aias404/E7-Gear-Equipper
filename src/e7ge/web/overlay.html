@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>E7 Gear Equipper - step</title>
+<!-- The strip next to the game during Guide me / Equip for me (desktop.py). Click-through: it only shows. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d24; color: #e6e8ef;
+    font: 15px "Segoe UI", system-ui, sans-serif; user-select: none; cursor: default; }
+  body { display: flex; align-items: center; gap: 12px; padding: 0 14px; border-top: 3px solid #e0b24f; box-sizing: border-box; }
+  #mode { font-weight: 600; color: #e0b24f; white-space: nowrap; }
+  #msg { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #slots { white-space: nowrap; color: #9aa1b5; font-size: 13px; }
+  #slots .ok { color: #4fbf7f; }
+  #stop { white-space: nowrap; color: #9aa1b5; font-size: 13px; }
+  body.turn { border-top-color: #6fa8ff; } body.ok { border-top-color: #4fbf7f; } body.bad { border-top-color: #e46a6a; }
+</style>
+</head>
+<body>
+<span id="mode"></span><span id="msg">Starting…</span><span id="slots"></span><span id="stop">F12 stops</span>
+<script>
+const SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
+let seq = -1;
+async function poll() {
+  try {
+    const get = async (u) => (await fetch(u, { cache: "no-store" })).json();
+    const fleet = await get("/api/fleet/status").catch(() => null);
+    let st, mode;
+    if (fleet && fleet.running) {  // several heroes: the current hero's run, or the hero-to-hero steps
+      const done = fleet.heroes.filter((h) => h.state === "done").length;
+      const cur = fleet.heroes.find((h) => h.key === fleet.current);
+      mode = `Several heroes ${done}/${fleet.heroes.length}${cur ? " · " + cur.name : ""}`;
+      st = fleet.equip && fleet.equip.running ? fleet.equip : { ...fleet, slots: {} };
+      st = { ...st, running: true, seq: `${fleet.seq}-${st.seq}` };
+    } else {
+      st = await get("/api/equip/status");
+      mode = st.undo ? "Undo" : st.mode === "live" ? "Equip for me" : "Guide me";
+    }
+    if (st.seq !== seq) {
+      seq = st.seq;
+      document.getElementById("mode").textContent = mode;
+      document.getElementById("msg").textContent = (st.slot && st.running ? st.slot + ": " : "") + (st.message || st.error || st.state || "");
+      document.getElementById("slots").innerHTML = SLOTS.map((s) => {
+        const v = (st.slots || {})[s];
+        return v === "done" ? `<span class="ok">${s[0]}✓</span>` : `<span>${s[0]}·</span>`;
+      }).join(" ");
+      document.getElementById("stop").hidden = !st.running;
+      document.body.className = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
+    }
+  } catch { /* the app is closing */ }
+  setTimeout(poll, 250);
+}
+poll();
+</script>
+</body>
+</html>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import shutil
 import threading
 import time
@@ -678,6 +679,22 @@ def _make_handler(state: AppState):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    """No address reuse: on Windows SO_REUSEADDR lets a second copy of the app take over a port
+    that is in use, so the second start must fail (and then brings the open window forward)."""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
 def make_server(save_path: Path | None, host: str = "127.0.0.1", port: int = 8765,
                 session: scanner.ScanSession | None = None, auto=None) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), _make_handler(AppState(save_path, session, auto)))
+    state = AppState(save_path, session, auto)
+    server = _Server((host, port), _make_handler(state))
+    server.state = state  # the desktop window watches the equip run (desktop.RunGuard)
+    return server
