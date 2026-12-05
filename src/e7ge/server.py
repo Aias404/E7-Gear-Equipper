@@ -29,7 +29,7 @@ class AppState:
     """The optimizer save (file on disk, reloaded when it changes, or an uploaded copy),
     the latest scan, and the settings."""
 
-    def __init__(self, save_path: Path | None, session: scanner.ScanSession | None = None):
+    def __init__(self, save_path: Path | None, session: scanner.ScanSession | None = None, auto=None):
         self._lock = threading.Lock()
         self.save_path = save_path
         self._save: Save | None = None
@@ -37,6 +37,7 @@ class AppState:
         self._uploaded = False
         self._save_error: str | None = None
         self.session = session or scanner.ScanSession()
+        self.auto = auto  # scanner.auto.AutoScanner: loads gear each time the game starts (app only)
         self.watcher = None  # reader.watch.Watcher while watch mode runs
         self.watch_key = None
         self.equipper = None  # reader.equip.Equipper while one hero is being equipped
@@ -92,10 +93,40 @@ class AppState:
         ov["dataDir"] = str(appdata.data_dir())
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
+        ov["autoScan"] = self.auto_status(settings)
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         from e7ge.reader.navigate import heroes_to_change
         ov["toChange"] = [h["key"] for h in heroes_to_change(ov["heroes"])]
         return ov
+
+    # --- loading gear when the game starts ---
+    def auto_status(self, settings: dict | None = None) -> dict:
+        settings = settings if settings is not None else appdata.load_settings()
+        st = self.auto.status() if self.auto else {"state": "unavailable", "message": "", "packets": 0,
+                                                    "reload": "", "reloadMessage": ""}
+        st["enabled"] = settings.get("autoScan", True)
+        scan = scanner.load_scan() or {}
+        st["scannedAt"], st["gearTxt"] = scan.get("scannedAt"), scan.get("gearTxt")
+        return st
+
+    def auto_enable(self, on: bool) -> dict:
+        settings = appdata.load_settings()
+        settings["autoScan"] = bool(on)
+        appdata.save_settings(settings)
+        if self.auto:
+            if on:
+                self.auto.start()
+            else:
+                self.auto.stop()
+        return self.auto_status(settings)
+
+    def auto_reload(self) -> dict:
+        if not self.auto:
+            raise ValueError("Reload only works in the app started with run.bat.")
+        if self.auto.state == "off":
+            self.auto_enable(True)
+        self.auto.reload()
+        return self.auto_status()
 
     def settings(self, save: Save | None = None) -> dict:
         """Settings, with moves and created heroes brought up to date with Fribbels' save:
@@ -399,6 +430,9 @@ def _make_handler(state: AppState):
             if path == "/api/scan/status":
                 self._json(state.session.status())
                 return
+            if path == "/api/auto/status":
+                self._json(state.auto_status())
+                return
             if path == "/api/watch/status":
                 self._json(state.watch_status())
                 return
@@ -485,6 +519,10 @@ def _make_handler(state: AppState):
                 elif path == "/api/scan/cancel":
                     state.session.cancel()
                     self._json(state.session.status())
+                elif path == "/api/auto/enable":
+                    self._json(state.auto_enable(bool(self._body_json().get("on"))))
+                elif path == "/api/auto/reload":
+                    self._json(state.auto_reload())
                 elif path == "/api/scan/import":
                     scanner.import_fribbels_export(self._body_json())
                     self._json(state.overview())
@@ -655,8 +693,8 @@ class _Server(ThreadingHTTPServer):
 
 
 def make_server(save_path: Path | None, host: str = "127.0.0.1", port: int = 8765,
-                session: scanner.ScanSession | None = None) -> ThreadingHTTPServer:
-    state = AppState(save_path, session)
+                session: scanner.ScanSession | None = None, auto=None) -> ThreadingHTTPServer:
+    state = AppState(save_path, session, auto)
     server = _Server((host, port), _make_handler(state))
     server.state = state  # the desktop window watches the equip run (desktop.RunGuard)
     return server

@@ -1,6 +1,7 @@
 """Screenshots of the Epic Seven window, for reading the game's screens later (roadmap step 5).
 
-This only looks: it never sends input to the game. Windows only; standard library only
+This only looks: it never sends input to the game (GameProcess.close, used by Reload, asks the
+window to close). Windows only; standard library only
 (ctypes for the Windows calls, zlib for the PNG).
 
 The game's size in pixels (without the window border) is a setting, `gameScreen`, because
@@ -217,3 +218,84 @@ def save_capture(settings: dict, grab=None) -> dict:
     expected = game_size(settings)
     return {"path": str(out), "name": out.name, "width": w, "height": h,
             "expected": list(expected), "matches": (w, h) == tuple(expected)}
+
+
+# --- the game process (for loading gear when the game starts, scanner/auto.py) ---
+
+class GameProcess:
+    """Is Epic Seven open, where is its exe, and closing it (Reload). Not Windows: never open."""
+
+    WM_CLOSE = 0x0010
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+    def __init__(self):
+        self._remembered = None
+
+    def _hwnd(self):
+        if sys.platform != "win32":
+            return None, None
+        ctypes, wintypes, user32, _ = _win32()
+        hwnd = user32.FindWindowW(None, GAME_TITLE)
+        if not hwnd:
+            return None, None
+        exe = self._exe(ctypes, wintypes, user32, hwnd)
+        if exe and "epicseven" not in Path(exe).name.lower().replace(" ", ""):
+            return None, None  # some other window with that title
+        return hwnd, exe
+
+    @staticmethod
+    def _exe(ctypes, wintypes, user32, hwnd):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                         ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(GameProcess.PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not handle:
+            return None
+        try:
+            size = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(size.value)
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return None
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def running(self) -> bool:
+        hwnd, exe = self._hwnd()
+        if hwnd and exe:
+            self._last_exe = exe
+        return bool(hwnd)
+
+    def remember(self, appdata) -> None:
+        """Keep the game's exe in the settings (gameExe), so Reload can start it again."""
+        exe = getattr(self, "_last_exe", None)
+        if not exe or exe == self._remembered:
+            return
+        settings = appdata.load_settings()
+        if settings.get("gameExe") != exe:
+            settings["gameExe"] = exe
+            settings.pop("gameSteamAppId", None)
+            appdata.save_settings(settings)
+        self._remembered = exe
+
+    def to_front(self) -> bool:
+        hwnd, _ = self._hwnd()
+        if not hwnd:
+            return False
+        ctypes, wintypes, user32, _ = _win32()
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        return bool(user32.SetForegroundWindow(hwnd))
+
+    def close(self) -> None:
+        """Ask the game window to close, like its own close button (the game decides)."""
+        hwnd, _ = self._hwnd()
+        if hwnd:
+            ctypes, wintypes, user32, _ = _win32()
+            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            user32.PostMessageW(hwnd, self.WM_CLOSE, 0, 0)

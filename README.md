@@ -26,13 +26,12 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 ## Use it
 
 1. Double-click **`run.bat`** (or the **E7 Gear Equipper** shortcut, see [The app window](#the-app-window)). The app opens in its own window. Everything else (scan, export, open Fribbels, settings) is under the **☰ Menu** button.
-2. **Scan your gear:** **Menu → Scan gear…** and follow the steps:
-   1. close Epic Seven,
-   2. click **Start scan**,
-   3. open Epic Seven and load into the lobby (open your storage too if you want storage items),
-   4. click **Stop scan**.
+2. **Load your gear:** leave the app open and start Epic Seven. When the game reaches the lobby, the app reads your gear and heroes by itself (the **Game** line at the top says what it's doing). To include storage items, open your storage within three minutes of reaching the lobby.
+   - The game only sends your gear when it starts; it has no log out. To load again while playing (after farming, enhancing or selling), use **Menu → Reload gear (restarts Epic Seven)**: the app closes the game (and clicks Confirm on its quit question), starts it again through Steam, and you tap through the title screen. Gear changed with **Guide me**, **Watch** or **Equip for me** is updated without a reload.
+   - If the game was already open when you started the app, the app missed its start: use **Reload** once.
+   - Every load also writes a **`gear.txt` for Fribbels** in `Documents\FribbelsOptimizerSaves`. In Fribbels: **Importer → Merge** and pick that file, and the optimizer has the same gear.
+   - Turn it off, or scan by hand like Fribbels' importer (close the game, **Start scan**, open the game, **Stop scan**), in **Menu → Load gear from the game…**. Already have a `gear.txt` from Fribbels' importer? Use **Import gear.txt…** in the same window.
 
-   Already have a `gear.txt` from Fribbels' importer? Use **Import gear.txt…** in the same window instead.
 3. **Load your builds:** in the optimizer, optimize and click **Equip** on the builds you want. The app reads `Documents\FribbelsOptimizerSaves\autosave.json` automatically and picks up changes by itself. Use **Menu → Open optimizer save…** (or **Settings**) to open another save, or start with `run.bat --save "C:\path\to\export.json"`.
 4. Pick a hero on the left. Each slot shows the planned item, where it is, **How to find it** and what the hero wears now. Tick **Done in game** as you go.
 
