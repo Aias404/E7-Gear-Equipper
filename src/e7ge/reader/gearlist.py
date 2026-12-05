@@ -147,8 +147,8 @@ def is_covered(img, sc) -> bool:
 
 # The confirm dialog after pressing Change (first captured 2026-12-05, Steam client): the title
 # "Change", "Equipment will change as follows:", the CP before > after, and a brown Cancel and a
-# green Change button. It came up for an item another hero wore; whether it also comes up for an
-# item nobody wears is not confirmed yet. Confirming sends the game back to the Weapon tab with
+# green Change button. It comes up both for an item another hero wears and for one nobody wears
+# (seen on three heroes). Confirming sends the game back to the Weapon tab with
 # nothing selected, so the details panel never shows the new wearer.
 DIALOG_CANCEL = (507, 583, 735, 650)
 DIALOG_CHANGE = (757, 583, 1035, 650)
