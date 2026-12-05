@@ -449,7 +449,7 @@ class Equipper:
             self._update(step=step.as_dict(), message=step.why)
             if step.kind == "next_slot":
                 if step.equipped_now and self._on_equipped is not None:
-                    self._on_equipped(self._context_now.target(slot))
+                    self._record(slot)
                 with self._lock:
                     self._state["slots"][slot] = "done" if step.done else "skipped"
                 self._log(slot, step, "app")
@@ -494,7 +494,7 @@ class Equipper:
                     step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} already wears the planned "
                                              f"{slot.lower()} ({why}).", done=True, equipped_now=True)
                     if self._on_equipped is not None:
-                        self._on_equipped(self._context_now.target(slot))
+                        self._record(slot)
                     with self._lock:
                         self._state["slots"][slot] = "done"
                     self._log(slot, step, "app")
@@ -518,6 +518,14 @@ class Equipper:
             if step.what.startswith("item:"):
                 clicked_item = True
             self._wait(SETTLE)
+
+    def _record(self, slot: str) -> None:
+        """Save the equip in the scan. A failure there is noted, not a reason to stop equipping."""
+        try:
+            self._on_equipped(self._context_now.target(slot))
+        except Exception as e:  # noqa: BLE001
+            with self._lock:
+                self._state["error"] = f"Equipped in the game, but couldn't save it in the scan: {e}"
 
     def _act(self, step: Step) -> None:
         if step.kind in ("click", "change", "confirm"):

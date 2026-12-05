@@ -79,7 +79,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - Stops (`Stopped(reason)`, latched until `begin()`): F12 (`stop_key`), cursor more than 4 px from where the layer left it (`mouse_moved`, live only), game not in front (`not_in_front`, live only; never brings it forward), window gone. A watcher thread polls F12 and the mouse every 15 ms. The mouse button is always released, even when stopped mid-click or mid-drag. Outside the game picture → `InputError`.
   - `FakeBackend` for tests. `run_test` / `py -3.15 -m e7ge input-test [--live] [--no-clicks]`: hover the six slot tabs and Change, then click the six tabs (never Change).
 - `fribbels.py`: finds and launches `FribbelsE7Optimizer.exe`. The path is saved as `fribbelsExe` in settings.
-- `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\`:
+- `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\` (writes are atomic; `os.replace` is retried for 1 s and reads share the lock, because Windows refuses the replace while the file is open, seen on `scan.json`):
   - `scan.json`;
   - `settings.json` (`nicknames`, `links`, `moves`, `createdHeroes`, `fribbelsExe`, `gameScreen`);
   - `screens/` (game screen captures);

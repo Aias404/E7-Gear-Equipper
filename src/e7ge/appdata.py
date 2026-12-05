@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 _lock = threading.Lock()
@@ -27,7 +28,7 @@ def data_dir() -> Path:
 def read_json(name: str, default=None):
     path = data_dir() / name
     try:
-        with path.open(encoding="utf-8") as f:
+        with _lock, path.open(encoding="utf-8") as f:  # an open file blocks os.replace on Windows
             return json.load(f)
     except FileNotFoundError:
         return default
@@ -43,7 +44,7 @@ def write_json(name: str, data) -> Path:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f)
-            os.replace(tmp, path)
+            _replace(tmp, path)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -51,6 +52,19 @@ def write_json(name: str, data) -> Path:
                 pass
             raise
     return path
+
+
+def _replace(tmp: str, path: Path, tries: int = 20, pause: float = 0.05) -> None:
+    """os.replace, retried: on Windows it fails with "Access is denied" while another program (a virus
+    scanner, an editor, Windows' search indexer) has the file open for a moment (seen on scan.json)."""
+    for n in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if n == tries - 1:
+                raise
+            time.sleep(pause)
 
 
 SCAN_FILE = "scan.json"
