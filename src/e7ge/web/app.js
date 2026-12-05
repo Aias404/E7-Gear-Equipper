@@ -566,7 +566,7 @@ function renderFleet() {
   }
   $("detail").innerHTML = `
     <div class="page-head"><button type="button" data-back>← Back</button><h1>Equip several heroes</h1></div>
-    <p>Open Epic Seven on any hero's <b>Manage Equipment</b> screen (or the hero screen), press <b>Start</b>, then click the game
+    <p>Open Epic Seven in the lobby, on the hero screen or on any hero's <b>Manage Equipment</b> screen, press <b>Start</b>, then click the game
       window. The app goes to each ticked hero (back, Search, the hero's card, Manage Equipment), equips it and goes on.
       Press <b>F12</b> or move the mouse to stop. Every equip is saved in the scan as it happens, so a stopped run
       (daily reset, lost connection) can simply be started again.</p>

@@ -163,6 +163,8 @@ class NavGame:
                                                       for n, k in enumerate(self.cards()[:6])])
 
     def click(self, x, y):
+        if self.lost:
+            return
         if self.where == "gear":
             assert (x, y) == navigate.BACK_AT
             self.where = "hero"
@@ -319,6 +321,7 @@ def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
     st = fleet.status()
     assert st["state"] == "stopped" and "doesn't know" in st["message"] and "saved" in st["message"]
     assert [h["state"] for h in st["heroes"]] == ["stopped", "queued"]
+    assert inp.log == [("click", *navigate.WAKE_AT)]  # the one tap, in case it's a quiet lobby
 
 
 def test_heroes_to_change():
@@ -445,3 +448,109 @@ def test_a_run_turns_a_filter_off_and_finds_the_hero():
     assert st["state"] == "finished", st
     assert game.equipped == [("u:r1", "r1"), ("u:z1", "z1")]
     assert inp.log.count(("click", *navigate.FILTER_AT)) == 2  # opened and closed once
+
+
+# --- from the lobby ---
+
+def _lobby_icon(img, shape):
+    """Draws the lobby's menu button: four blue squares, or the ✖ it turns into while the menu is open."""
+    cv2 = pytest.importorskip("cv2")
+    blue = (230, 132, 67)
+    if shape == "menu":
+        for x, y in ((1421, 18), (1441, 18), (1421, 38), (1441, 38)):
+            cv2.rectangle(img, (x, y), (x + 17, y + 17), blue, -1)
+    else:
+        cv2.line(img, (1422, 18), (1453, 48), blue, 5)
+        cv2.line(img, (1453, 18), (1422, 48), blue, 5)
+    return img
+
+
+def test_reads_the_lobby_and_its_menu(monkeypatch):
+    from e7ge.reader import ocr
+    np = pytest.importorskip("numpy")
+    gx0, gy0, gx1, gy1 = navigate.MENU_GRID
+    hero_label = [True]
+
+    def read(im, scale=1.0):
+        if im.shape[:2] == (gy1 - gy0, gx1 - gx0):  # the menu: "Hero" under its icon, top right
+            lines = [ocr.Line("Orbis Guide", (ocr.Word("Orbis Guide", 25, 80, 120, 20),))]
+            if hero_label[0]:
+                lines.append(ocr.Line("Hero", (ocr.Word("Hero", 345, 80, 40, 20),)))
+            return lines
+        return []
+    monkeypatch.setattr(ocr, "read", read)
+    sc = gearlist._Scale(1493, 840)
+    dark = lambda: np.full((840, 1493, 3), (60, 45, 40), np.uint8)
+    assert navigate.menu_icon(_lobby_icon(dark(), "menu"), sc) == "menu"
+    assert navigate.menu_icon(_lobby_icon(dark(), "close"), sc) == "close"
+    assert navigate.menu_icon(dark(), sc) is None
+    big = dark()
+    big[0:80, 1395:1493] = (230, 132, 67)  # a blue sky there is no button
+    assert navigate.menu_icon(big, sc) is None
+    assert navigate.read_nav(_lobby_icon(dark(), "menu")).kind == "lobby"
+    shown = navigate.read_nav(_lobby_icon(dark(), "close"))
+    assert shown.kind == "menu" and shown.hero_at == (gx0 + 365, gy0 + 90 - navigate.MENU_ICON_ABOVE)
+    hero_label[0] = False  # a ✖ without the menu's Hero is some other popup
+    assert navigate.read_nav(_lobby_icon(dark(), "close")).kind == "unknown"
+
+
+def test_from_the_lobby_the_menu_then_hero():
+    step = nav_step(NavScreen(1493, 840, "lobby", ""), Goal("Ran"))
+    assert (step.kind, step.what, step.x, step.y) == ("click", "lobby:menu", *navigate.MENU_AT)
+    step = nav_step(NavScreen(1493, 840, "menu", "", hero_at=(1394, 162)), Goal("Ran"))
+    assert (step.what, step.x, step.y) == ("menu:hero", 1394, 162)
+
+
+def test_a_run_starts_in_a_quiet_lobby():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG)]
+    game = NavGame(heroes)
+    game.where, game.page = "lobby", 0
+    game.hidden = True  # left alone: the lobby shows no buttons
+    plain, click = game.read, game.click
+
+    def read(img=None):
+        if game.where == "lobby":
+            return NavScreen(1493, 840, "unknown" if game.hidden else "lobby", "Aias")
+        if game.where == "menu":
+            return NavScreen(1493, 840, "menu", "Aias", hero_at=(1394, 162))
+        return plain(img)
+
+    def clicks(x, y):
+        if game.where == "lobby":
+            if (x, y) == navigate.WAKE_AT:
+                game.hidden = False
+            else:
+                assert not game.hidden and (x, y) == navigate.MENU_AT
+                game.where = "menu"
+        elif game.where == "menu":
+            assert (x, y) == (1394, 162)
+            game.where = "hero"
+        else:
+            click(x, y)
+    game.read, game.click = read, clicks
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:r1", "r1")]
+    assert inp.log.count(("click", *navigate.WAKE_AT)) == 1
+
+
+def test_a_lobby_that_stays_unknown_is_tapped_only_once():
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)])
+    game.lost = True
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.run()
+    assert fleet.status()["state"] == "stopped"
+    assert inp.log == [("click", *navigate.WAKE_AT)]
+
+
+def test_no_tap_when_the_game_gets_lost_later_in_the_run():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG)]
+    game = NavGame(heroes)
+    plain = game.read
+    game.read = lambda img=None: NavScreen(1493, 840, "unknown", "") if game.where == "hero" else plain(img)
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.run()
+    assert fleet.status()["state"] == "stopped"
+    assert ("click", *navigate.WAKE_AT) not in inp.log

@@ -8,7 +8,10 @@ and the list shows only heroes whose name contains the text (the button above th
 "Cancel"). Clicking a card shows that hero.
 
 `read_nav` reads a capture into a `NavScreen`; `nav_step` is pure and gives the one next step towards
-the goal hero, like `equip.next_step` does for a slot. Two heroes of the same name (duplicates) both
+the goal hero, like `equip.next_step` does for a slot. A run can also start in the lobby (the user,
+2026-12-05): the lobby looks different each time, so only its menu button top right (four blue
+squares) is looked for; it opens a menu whose "Hero" icon leads to the hero screen. A lobby left alone
+for a while hides that button until it's tapped once (anywhere; the run taps the middle). Two heroes of the same name (duplicates) both
 show in the list; which card is which is found out on their Manage Equipment screen, from the gear
 they wear (`which_twin`). `Fleet` runs it all in a thread: for each hero, go there and run `Equipper`.
 
@@ -49,11 +52,18 @@ FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button
     ("Grade", (520, 435, 580, 477), (550, 456)),
 )
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
+# The lobby (captures of 2026-12-05). The menu button is four blue squares; with the menu open it's a blue ✖.
+MENU_ICON = (1395, 0, 1493, 80)  # where the button lies (the icon itself is ~39 px wide)
+MENU_AT = (1440, 37)
+MENU_GRID = (1030, 110, 1475, 640)  # the open menu's icons with their names under them ("Hero" top right)
+MENU_ICON_ABOVE = 38  # an icon's middle lies this far above the middle of its name
+WAKE_AT = (746, 420)  # a lobby left alone hides its buttons until it's tapped once: the middle is fine (the user)
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
 
 TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
 MAX_SAME = 3
 UNKNOWN_LOOKS, UNKNOWN_PAUSE = 10, 0.5  # an unknown screen for ~5 s (a transition is shorter) stops the run
+WAKE_AFTER = 3  # unknown looks in a row before the one tap in the middle (a quiet lobby hides its buttons)
 MAX_SCROLLS = 6
 MAX_STEPS = 60  # navigating to one hero never takes this many steps
 MAX_FAILED = 3  # this many heroes in a row not finished: stop the run
@@ -63,7 +73,7 @@ MAX_FAILED = 3  # this many heroes in a row not finished: stop the run
 class NavScreen:
     width: int
     height: int
-    kind: str  # gear_list / hero / unknown
+    kind: str  # gear_list / hero / lobby / menu / unknown
     title: str = ""  # the text top left: "Manage Equipment", or the hero's name on the hero screen
     page: int | None = None  # the hero screen's open page (index of the lit left icon)
     filtered: bool = False  # the hero list shows a search result ("Cancel" above it)
@@ -74,12 +84,13 @@ class NavScreen:
     no_heroes: bool = False  # the list says "There are no Heroes to display."
     filter_window: list | None = None  # the filter window is open: [(what, x, y)] to click to show every hero
     gear: gearlist.GearListScreen | None = None  # the reading of Manage Equipment
+    hero_at: tuple | None = None  # the lobby menu's "Hero" icon (x, y)
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "title": self.title, "page": self.page, "filtered": self.filtered,
                 "popup": self.popup, "text": self.text, "cards": [c[0] for c in self.cards],
                 "filterOn": self.filter_on, "noHeroes": self.no_heroes, "filterWindow": self.filter_window,
-                "hero": self.gear.hero if self.gear else None}
+                "hero": self.gear.hero if self.gear else None, "heroAt": self.hero_at}
 
 
 def _frac(img, sc, box, test) -> float:
@@ -102,6 +113,49 @@ def lit_page(img, sc) -> int | None:
     return on[0]
 
 
+def menu_icon(img, sc) -> str | None:
+    """The lobby's menu button top right: "menu" (four blue squares, the menu is closed), "close" (a blue
+    ✖, the menu is open) or None. Told apart by the shape of the blue pixels in a 6×6 grid over them:
+    the squares fill most of the grid, edges included; the ✖ is thin, with its middle filled and the
+    middles of its edges empty."""
+    import numpy as np
+    part = gearlist._crop(img, sc.box(MENU_ICON)).astype(int)
+    b, g, r = part[:, :, 0], part[:, :, 1], part[:, :, 2]
+    blue = (b > 150) & (b > r + 60)
+    ys, xs = np.nonzero(blue)
+    if len(xs) < 30:
+        return None
+    shape = blue[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    h, w = shape.shape
+    if not (sc(26) <= w <= sc(50) and sc(26) <= h <= sc(50)):
+        return None
+    grid = np.array([[shape[i * h // 6:(i + 1) * h // 6, j * w // 6:(j + 1) * w // 6].mean() for j in range(6)]
+                     for i in range(6)])
+    edges = np.mean([grid[0, 2:4].mean(), grid[5, 2:4].mean(), grid[2:4, 0].mean(), grid[2:4, 5].mean()])
+    middle = grid[2:4, 2:4].mean()
+    corners = np.mean([grid[0, 0], grid[0, 5], grid[5, 0], grid[5, 5]])
+    if shape.mean() >= 0.5 and edges >= 0.5 and middle >= 0.4:  # measured 0.66, 0.75, 0.58
+        return "menu"
+    if shape.mean() < 0.5 and middle >= 0.6 and edges <= 0.3 and corners >= 0.5:  # measured 0.37, 0.85, 0.11, 0.8
+        return "close"
+    return None
+
+
+def _read_menu(img, sc, scale, title, w, h) -> NavScreen:
+    """The lobby, or its open menu, or (when neither) an unknown screen."""
+    from e7ge.reader import ocr
+    icon = menu_icon(img, sc)
+    if icon == "menu":
+        return NavScreen(w, h, "lobby", title)
+    if icon == "close":  # a ✖ alone could be any popup's: the menu's "Hero" must show too
+        x0, y0 = sc.box(MENU_GRID)[:2]
+        for line in ocr.read(gearlist._crop(img, sc.box(MENU_GRID)), scale=scale):
+            if _words(line.text) == ["hero"]:
+                at = (round(x0 + (line.x + line.right) / 2), round(y0 + line.cy) - sc(MENU_ICON_ABOVE))
+                return NavScreen(w, h, "menu", title, hero_at=at)
+    return NavScreen(w, h, "unknown", title)
+
+
 def _white(b, g, r):
     return (b > 190) & (g > 190) & (r > 190)
 
@@ -120,7 +174,7 @@ def read_nav(img, read_gear=None) -> NavScreen:
     if page is None:  # the filter window dims the screen behind it, the lit page icon too (seen 2026-12-05)
         label = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(FILTER_LABEL)), scale=scale))
         if "element" not in label.lower():
-            return NavScreen(w, h, "unknown", title)
+            return _read_menu(img, sc, scale, title, w, h)
         return NavScreen(w, h, "hero", title, filter_on=filter_on, filter_window=read_filter_window(img, sc))
     shown = NavScreen(w, h, "hero", title, page=page, filter_on=filter_on)
     shown.popup = _frac(img, sc, INPUT, _white) >= 0.5 and \
@@ -203,6 +257,10 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
     if shown.kind == "unknown":
         return Step("stop", "The game shows a screen the app doesn't know (daily reset? connection lost?).",
                     "unknown")
+    if shown.kind == "lobby":
+        return click(MENU_AT, "lobby:menu", "Open the lobby's menu (top right).")
+    if shown.kind == "menu":
+        return Step("click", "Open the hero screen (Hero in the menu).", "menu:hero", *shown.hero_at)
     if shown.kind == "gear_list":
         gear = shown.gear
         if gear.covered:
@@ -342,6 +400,7 @@ class Fleet:
         self._equipper = None
         self._picks = {}  # unitId -> which card of its name it was (duplicates), a first guess next time
         self._filters_ok = False  # the filter window was set to show every hero during this run
+        self._woke = False  # the middle of the screen was tapped once (a lobby left alone hides its buttons)
         self._img = None
         self._frame = None
         heroes = []
@@ -503,11 +562,24 @@ class Fleet:
                 # Between two screens the game can show a mix (seen 2026-12-05: the hero's name already in
                 # the title over Manage Equipment's layout), so look again for a while before giving up.
                 tries["unknown"] += 1
+                if tries["unknown"] == WAKE_AFTER and not self._woke:
+                    # Maybe a lobby that hides its buttons: tap it once, only when the run starts on a screen
+                    # unknown for a few looks (a screen in transition, or the filter window, is never tapped).
+                    self._woke = True
+                    sc = gearlist._Scale(shown.width, shown.height)
+                    step = Step("click", "Tap the lobby once so it shows its buttons again.", "lobby:wake",
+                                sc(WAKE_AT[0]), sc(WAKE_AT[1]))
+                    self._update(step=step.as_dict(), message=step.why)
+                    self._act(step, goal)
+                    self._log(step, "app")
+                    self._wait(1.0)
+                    continue
                 if tries["unknown"] > UNKNOWN_LOOKS:
                     raise Lost(step.why)
                 self._wait(UNKNOWN_PAUSE)
                 continue
             tries["unknown"] = 0
+            self._woke = True  # only a run that starts on an unknown screen taps it (not a daily reset later)
             if step.kind == "stop":
                 raise (Lost if step.what == "filter" else Stop)(step.why)  # a filter hides every hero
             key = step.key if step.kind != "scroll" else ("scroll",)
