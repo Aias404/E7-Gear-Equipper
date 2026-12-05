@@ -284,6 +284,14 @@ class GameProcess:
             appdata.save_settings(settings)
         self._remembered = exe
 
+    def to_front(self) -> bool:
+        hwnd, _ = self._hwnd()
+        if not hwnd:
+            return False
+        ctypes, wintypes, user32, _ = _win32()
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        return bool(user32.SetForegroundWindow(hwnd))
+
     def close(self) -> None:
         """Ask the game window to close, like its own close button (the game decides)."""
         hwnd, _ = self._hwnd()

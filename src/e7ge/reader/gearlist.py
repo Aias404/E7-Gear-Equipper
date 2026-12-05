@@ -193,6 +193,26 @@ def read_change_dialog(img, sc, numbers: bool = True) -> dict | None:
     return out
 
 
+# The game's own "Are you sure you want to quit the game?" dialog (closing the window, Esc; seen
+# 2026-12-05 over Sea Phantom Politis's hero page): brown Cancel, dark blue Confirm, both buttons
+# exactly as wide as the Change dialog's, 80 px higher. Reload confirms it (scanner/auto.py).
+QUIT_CANCEL = (507, 503, 735, 570)
+QUIT_CONFIRM = (757, 503, 1035, 570)
+
+
+def read_quit_dialog(img, sc) -> list | None:
+    """Where the quit dialog's Confirm is, or None if the brown Cancel / blue Confirm aren't there."""
+    confirm, cancel = _mean_bgr(img, sc, QUIT_CONFIRM), _mean_bgr(img, sc, QUIT_CANCEL)
+    if confirm is None or cancel is None:
+        return None
+    if not (confirm[0] > confirm[2] + 15 and confirm[0] > confirm[1]):
+        return None
+    if not (cancel[2] > cancel[0] + 15 and cancel[2] > cancel[1] + 5):
+        return None
+    x0, y0, x1, y1 = sc.box(QUIT_CONFIRM)
+    return [round((x0 + x1) / 2), round((y0 + y1) / 2)]
+
+
 def change_enabled(img, sc) -> bool:
     """The Change button is green only while an item is selected (grey otherwise)."""
     import numpy as np

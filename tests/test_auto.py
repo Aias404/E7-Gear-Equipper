@@ -231,3 +231,59 @@ def test_server_auto_endpoints(save_file):
     assert appdata.load_settings()["autoScan"] is False
     state.auto_reload()
     assert Auto.reloaded == 1
+
+
+def _quit_dialog_picture(w=1493, h=840, dialog=True):
+    import numpy as np
+    img = np.full((h, w, 4), 20, np.uint8)
+    if dialog:
+        img[503:570, 507:735, :3] = (47, 63, 90)  # brown Cancel (BGR)
+        img[503:570, 757:1035, :3] = (95, 55, 30)  # dark blue Confirm
+    return w, h, img.tobytes()
+
+
+def test_quit_dialog_is_confirmed():
+    import pytest
+    pytest.importorskip("numpy")
+    from e7ge.inputs import FakeBackend, Input
+
+    class G(Game):
+        def to_front(self):
+            self.front = True
+
+    game, made = G(running=True), []
+
+    def make_input():
+        made.append(Input(backend=FakeBackend(), dry_run=True))
+        return made[0]
+
+    assert auto.confirm_quit(game, grab=lambda: _quit_dialog_picture(dialog=False), make_input=make_input) is False
+    assert not made
+    assert auto.confirm_quit(game, grab=_quit_dialog_picture, make_input=make_input) is True
+    assert game.front and [e for e in made[0].log if e["action"] == "click"][0]["x"] == 896
+
+
+def test_reload_confirms_the_quit_question(save_dict, monkeypatch):
+    monkeypatch.setattr(auto.time, "sleep", lambda s: None)
+    clock, confirmed = Clock(), []
+
+    class Stubborn(Game):
+        def close(self):
+            self.closed += 1  # the game only asks; it closes once Confirm is clicked
+
+    game = Stubborn(running=True)
+
+    def confirm(g):
+        confirmed.append(True)
+        g.is_running = False
+        return True
+
+    a = _scanner(Decoder([]), game, clock)
+    a.confirm = confirm
+    a.starter = lambda settings: "steam"
+    a.state = auto.WAITING
+    ticks = iter(range(0, 10000, 1))
+    monkeypatch.setattr(auto.time, "monotonic", lambda: next(ticks))
+    a._reload()  # the game never comes back here, so it ends saying so
+    assert game.closed == 1 and confirmed
+    assert a.reload_state == "error" and "didn't start" in a.reload_message
