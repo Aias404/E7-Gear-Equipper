@@ -232,3 +232,71 @@ def test_change_doing_nothing_means_the_hero_wears_it(setup):
     st = e.status()
     assert st["slots"]["Weapon"] == "done" and recorded == [target] and st["state"] == "finished"
     assert inp.log.count(("click", *equip.CHANGE_AT)) == 1
+
+
+# --- resuming after a stop (the user 2026-12-05: "in case the equipping gets stopped cuz of moving the mouse") ---
+
+def _stop_once(inp, when):
+    """The input layer stops (the user moved the mouse) the first time `when(x, y)` is clicked."""
+    from e7ge.inputs import Stopped
+    real, fired = inp.click, []
+    inp.reset = lambda: inp.log.append(("reset",))
+
+    def click(x, y):
+        if not fired and when(x, y):
+            fired.append(1)
+            raise Stopped("mouse_moved")
+        real(x, y)
+
+    inp.click = click
+
+
+@pytest.mark.parametrize("at", ["item", "dialog"])
+def test_a_run_stopped_by_the_mouse_resumes_where_it_was(setup, at):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
+    if at == "item":  # stopped just before pressing Change: the item is selected
+        _stop_once(inp, lambda x, y: (x, y) == equip.CHANGE_AT)
+    else:  # stopped after the app pressed Change, with the game's confirm dialog open
+        _stop_once(inp, lambda x, y: (x, y) == tuple(DIALOG["change"]))
+    e.run()
+    st = e.status()
+    assert st["state"] == "stopped" and st["stoppedBy"] == "user" and st["canResume"]
+    assert "moved the mouse" in st["message"] and recorded == []
+    e.resume()
+    e._thread.join(5)
+    st = e.status()
+    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target], st
+    assert ("reset",) in inp.log and not st["canResume"] and st["resumes"] == 1
+    assert any(entry["kind"] == "resume" for entry in st["log"])
+    with pytest.raises(ValueError):
+        e.resume()  # finished: nothing to go on with
+
+
+def test_a_run_stopped_by_a_check_cant_be_resumed(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    game.button = "Sell"
+    e, inp = _equipper(game, ctx, allow_change=True)
+    e.run()
+    st = e.status()
+    assert st["stoppedBy"] == "check" and not st["canResume"]
+    with pytest.raises(ValueError):
+        e.resume()
+
+
+def test_resume_skips_the_slots_already_done(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    e, inp = _equipper(game, ctx, allow_change=True)
+    e._state.update(state="stopped", stoppedBy="game", slots={"Weapon": "done"})
+    inp.reset = lambda: None
+    seen = []
+    real_slot = e._slot
+    e._slot = lambda slot: (seen.append(slot), real_slot(slot))
+    e.resume()
+    e._thread.join(5)
+    assert "Weapon" not in seen and e.status()["state"] == "finished" and inp.log == []

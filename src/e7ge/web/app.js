@@ -251,7 +251,8 @@ function gameCheck(hero) {
     ? `<button type="button" id="equipStop" class="watching">■ Stop (F12)</button>`
     : w
     ? `<button type="button" id="watchStop" class="watching">■ Stop watching</button>`
-    : `<button type="button" id="equipGuide" title="Shows each step in the game, one at a time; you do them, the app checks">Guide me</button>
+    : `${q && q.st && q.st.canResume ? `<button type="button" id="equipResume" class="primary" title="Go on from where it stopped: the slots already done are left alone">▶ Resume</button>` : ""}
+       <button type="button" id="equipGuide" title="Shows each step in the game, one at a time; you do them, the app checks">Guide me</button>
        <button type="button" id="equipLive" title="The app clicks in the game and equips the planned gear">Equip for me</button>
        ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back the gear ${esc(hero.name)} wore before the first Equip for me">↩ Undo equip</button>` : ""}
        <button type="button" id="watchStart" title="Read the game 5 times a second and keep these instructions up to date">Watch</button>
@@ -273,6 +274,7 @@ function equipBody(q) {
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
   const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
   const err = st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : "";
+  const resume = st.canResume ? `<div class="note">Press <b>▶ Resume</b> to go on from here, then click the game window.</div>` : "";
   const SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
   const slots = `<div class="worn-check">${SLOTS.map((s) => {
     const v = st.slots[s];
@@ -283,7 +285,7 @@ function equipBody(q) {
   const log = (st.log || []).slice(-8).reverse().map((l) =>
     `<li>${esc(l.slot)}: ${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
   const learned = st.notchesPerRow ? `<div class="note">Scrolling: ${st.notchesPerRow} wheel notches per row (measured).</div>` : "";
-  return head + now + err + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
+  return head + now + err + resume + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
 }
 
 function gameCheckBody(hero) {
@@ -400,6 +402,17 @@ async function startEquip(mode, undo = false) {
   try {
     const st = await call("/api/equip/start", { heroKey: key, mode, undo });
     state.equip = { key, running: st.running, seq: 0, frameSeq: 0, st: null };
+    hideMessage();
+    renderDetail();
+    pollEquip();
+  } catch (err) { showMessage(err.message); }
+}
+async function resumeEquip() {
+  const q = state.equip;
+  if (!q) return;
+  try {
+    const st = await call("/api/equip/resume", {});
+    q.running = st.running; q.st = st; q.seq = st.seq;
     hideMessage();
     renderDetail();
     pollEquip();
@@ -560,6 +573,7 @@ function renderFleet() {
     const log = !eq ? (st.log || []).slice(-6).reverse().map((l) => `<li>${esc(l.why)}${l.note ? ` <span class="muted">(${esc(l.note)})</span>` : ""}</li>`).join("") : "";
     run = `<section class="game-check fleet-run">
       ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}
+      ${st.canResume && !running ? `<div class="note">Press <b>▶ Resume</b> to go on, then click the game window. The app finds its way back from the lobby, the hero screen or Manage Equipment.</div>` : ""}
       ${st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : ""}
       <ol class="fleet-progress">${rows}</ol>${eq}${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}
       ${running ? `<img class="capture" id="fleetFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
@@ -568,10 +582,12 @@ function renderFleet() {
     <div class="page-head"><button type="button" data-back>← Back</button><h1>Equip several heroes</h1></div>
     <p>Open Epic Seven in the lobby, on the hero screen or on any hero's <b>Manage Equipment</b> screen, press <b>Start</b>, then click the game
       window. The app goes to each ticked hero (back, Search, the hero's card, Manage Equipment), equips it and goes on.
-      Press <b>F12</b> or move the mouse to stop. Every equip is saved in the scan as it happens, so a stopped run
-      (daily reset, lost connection) can simply be started again.</p>
+      Press <b>F12</b> or move the mouse to stop. Every equip is saved in the scan as it happens, and a stopped run
+      (a mouse move, daily reset, lost connection) can be resumed with <b>▶ Resume</b>.</p>
     <div class="page-tools">
       ${running ? `<button type="button" id="fleetStop" class="primary">Stop (F12)</button>`
+        : st && st.canResume ? `<button type="button" id="fleetResume" class="primary" title="Go on with the heroes not done yet, starting with the one it stopped on">▶ Resume: ${st.heroes.filter((h) => h.state === "queued" || h.state === "stopped").length} left</button>
+          <button type="button" id="fleetStart" ${picked.length ? "" : "disabled"}>Start again: ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`
         : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"}>Start: ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`}
       <button type="button" id="fleetAll" ${running ? "disabled" : ""}>Tick all</button>
       <button type="button" id="fleetNone" ${running ? "disabled" : ""}>Untick all</button>
@@ -586,6 +602,17 @@ async function startFleet() {
   try {
     const st = await call("/api/fleet/start", { heroKeys: keys });
     state.fleet = { running: st.running, seq: 0, st: null };
+    hideMessage();
+    renderFleet();
+    pollFleet();
+  } catch (err) { showMessage(err.message); }
+}
+async function resumeFleet() {
+  const q = state.fleet;
+  if (!q) return;
+  try {
+    const st = await call("/api/fleet/resume", {});
+    q.running = st.running; q.st = st; q.seq = st.seq;
     hideMessage();
     renderFleet();
     pollFleet();
@@ -791,6 +818,8 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "equipLive") return startEquip("live");
   if (e.target.id === "equipUndo") return startEquip("live", true);
   if (e.target.id === "equipStop") return stopEquip();
+  if (e.target.id === "equipResume") return resumeEquip();
+  if (e.target.id === "fleetResume") return resumeFleet();
   if (e.target.id === "fleetStart") return startFleet();
   if (e.target.id === "fleetStop") return stopFleet();
   if (e.target.id === "fleetAll" || e.target.id === "fleetNone") {
@@ -1005,10 +1034,10 @@ call("/api/watch/status").then((st) => {
   if (st.running && st.heroKey) { state.watch = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, result: null }; pollWatch(); }
 }).catch(() => {});
 call("/api/fleet/status").then((st) => {
-  if (st.running) { state.fleet = { running: true, seq: 0, st: null }; pollFleet(); }
+  if (st.running || st.canResume) { state.fleet = { running: st.running, seq: 0, st: null }; pollFleet(); }
 }).catch(() => {});
 call("/api/equip/status").then((st) => {
-  if (st.running && st.heroKey) { state.equip = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, st: null }; pollEquip(); }
+  if ((st.running || st.canResume) && st.heroKey) { state.equip = { key: st.heroKey, running: st.running, seq: 0, frameSeq: 0, st: null }; pollEquip(); }
 }).catch(() => {});
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {

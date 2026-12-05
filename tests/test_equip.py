@@ -279,6 +279,38 @@ def test_server_runs_the_guide(save_file, monkeypatch):
         time.sleep(0.05)
     st = state.equip_status()
     assert st["state"] == "stopped" and st["log"][-1]["what"].startswith("tab:") and st["log"][-1]["by"] == "you"
+    assert not st["canResume"]  # the guide gave up waiting: a check, not the user
+
+
+def test_server_resumes_a_run_stopped_from_the_page(save_file, monkeypatch):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import time
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    hero = next(h for h in state.overview()["heroes"] if h["name"] == "Ruele of Light")
+    shown = _screen([], slot="Ring")
+    pixels = bytes(1493 * 840 * 4)
+    with pytest.raises(ValueError):
+        state.equip_resume()  # nothing ran yet
+
+    def wait():
+        for _ in range(100):
+            if not state.equipper.running:
+                return
+            time.sleep(0.05)
+
+    state.equip_start(hero["key"], "guide", grab=lambda: (1493, 840, pixels), read=lambda img: shown)
+    state.equip_stop()
+    wait()
+    st = state.equip_status()
+    assert st["state"] == "stopped" and st["stoppedBy"] == "user" and st["canResume"]
+    first = state.equipper
+    st = state.equip_resume()
+    assert state.equipper is first and st["heroKey"] == hero["key"]
+    state.equip_stop()
+    wait()
+    assert state.equip_status()["resumes"] == 1
 
 
 def test_live_run_waits_for_the_game_to_come_to_the_front(setup, monkeypatch):

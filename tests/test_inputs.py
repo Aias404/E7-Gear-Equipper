@@ -123,6 +123,13 @@ def test_moving_the_mouse_stops_a_live_run():
             inp.click(20, 20)
     assert e.value.reason == "mouse_moved"
     assert fake.events.count(("down",)) == 1
+    # resuming: reset() forgets the stop, and the mouse where the user left it doesn't count
+    inp.reset()
+    assert inp.stopped is None
+    inp.check()
+    inp.begin()
+    inp.click(30, 30)
+    inp.end()
 
 
 def test_stopped_while_the_button_is_down_still_releases_it():

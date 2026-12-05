@@ -47,6 +47,7 @@ SETTLE_TIMEOUT = 3.0
 HANDS_OFF = 1.5  # seconds between the game coming to the front and the first step
 START_TIMEOUT = 30.0  # waiting this long for the user to bring the game to the front stops the run
 USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
+RESUMABLE = ("user", "game")  # who stopped a run that may go on from where it stopped
 
 
 @dataclass
@@ -267,12 +268,39 @@ class Equipper:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def resumable(self) -> bool:
+        """Stopped by the user (F12, the mouse, the page) or the game (not in front, window gone),
+        not by a failed check or an error: going on from where it stopped is safe."""
+        with self._lock:
+            st = dict(self._state)
+        return not self.running and st["state"] == "stopped" and st["stoppedBy"] in RESUMABLE
+
+    def resume(self) -> None:
+        """Go on after a stop (see `resumable`): the slots already done are left alone, the screen is
+        read again first, so whatever the user did in the game meanwhile is taken into account."""
+        if self.running:
+            raise ValueError("The run is still going.")
+        if not self.resumable:
+            raise ValueError("This run can't be resumed: it finished, or a check stopped it. Start it again.")
+        if self._inp is not None:
+            self._inp.reset()
+        self._paused = False
+        with self._lock:
+            self._state["resumes"] = self._state.get("resumes", 0) + 1
+            self._state["log"].append({"kind": "resume", "why": "Resumed.", "slot": self._state.get("slot"),
+                                       "by": "you", "t": round(self._clock(), 2)})
+        self._update(state="starting", message="Resuming…", stoppedBy=None, error=None)
+        self.start()
+
     def status(self) -> dict:
         with self._lock:
             out = dict(self._state)
             out["slots"] = dict(out["slots"])
             out["log"] = list(out["log"][-40:])
             out["notchesPerRow"] = self.notches_per_row if self._learned else None
+            out["canResume"] = (out["state"] == "stopped" and out["stoppedBy"] in RESUMABLE
+                                and not self.running)
             return out
 
     def frame(self) -> bytes | None:
@@ -298,6 +326,8 @@ class Equipper:
                 self._wait_for_game()
                 self._inp.begin()
             for slot in gearlist.SLOTS:
+                if self._state["slots"].get(slot) in ("done", "skipped"):  # a resumed run: decided before
+                    continue
                 self._slot(slot)
             done = [s for s, v in self._state["slots"].items() if v == "done"]
             self._update(state="finished", step=None,

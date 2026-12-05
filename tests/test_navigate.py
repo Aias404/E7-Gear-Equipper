@@ -207,6 +207,9 @@ class NavInput:
     def begin(self):
         pass
 
+    def reset(self):
+        self.log.append(("reset",))
+
     def check(self):
         pass
 
@@ -322,6 +325,50 @@ def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
     assert st["state"] == "stopped" and "doesn't know" in st["message"] and "saved" in st["message"]
     assert [h["state"] for h in st["heroes"]] == ["stopped", "queued"]
     assert inp.log == [("click", *navigate.WAKE_AT)]  # the one tap, in case it's a quiet lobby
+    assert st["stoppedBy"] == "game" and st["canResume"]
+
+
+def test_a_stopped_run_resumes_with_the_heroes_left():
+    """the user (2026-12-05): resume after the mouse stopped the run. The finished and failed heroes
+    are left alone; the stopped one is gone to again (from whatever screen the game shows)."""
+    from e7ge.inputs import Stopped
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG), ("Kise", "k1", SIG)]
+    game = NavGame(heroes)
+    fleet, inp = _fleet(game, ["u:r1", "u:z1", "u:k1"], failing={"u:r1"})
+    real = game.click
+
+    def click(x, y):  # the user moves the mouse while the app goes to Kise
+        if game.heroes[game.current][0] == "Zio" and game.where == "gear" and ("u:z1", "z1") in game.equipped \
+                and not getattr(game, "moved", False):
+            game.moved = True
+            raise Stopped("mouse_moved")
+        real(x, y)
+
+    game.click = click
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "stopped" and st["stoppedBy"] == "user" and st["canResume"], st
+    assert [h["state"] for h in st["heroes"]] == ["failed", "done", "stopped"]
+    fleet.resume()
+    fleet._thread.join(5)
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert [h["state"] for h in st["heroes"]] == ["failed", "done", "done"] and not st["canResume"]
+    assert game.equipped == [("u:r1", "r1"), ("u:z1", "z1"), ("u:k1", "k1")]  # nobody twice
+    assert ("reset",) in inp.log
+    with pytest.raises(ValueError):
+        fleet.resume()
+
+
+def test_a_page_stop_while_going_to_a_hero_ends_the_run():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
+    game = NavGame(heroes)
+    fleet, inp = _fleet(game, ["u:r1", "u:z1"])
+    real = game.click
+    game.click = lambda x, y: (fleet.stop(), real(x, y))
+    fleet.run()
+    st = fleet.status()
+    assert [h["state"] for h in st["heroes"]] == ["stopped", "queued"] and st["stoppedBy"] == "user", st
 
 
 def test_heroes_to_change():

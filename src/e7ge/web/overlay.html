@@ -39,7 +39,7 @@ async function poll() {
     if (st.seq !== seq) {
       seq = st.seq;
       document.getElementById("mode").textContent = mode;
-      document.getElementById("msg").textContent = (st.slot && st.running ? st.slot + ": " : "") + (st.message || st.error || st.state || "");
+      document.getElementById("msg").textContent = (st.slot && st.running ? st.slot + ": " : "") + (st.message || st.error || st.state || "") + (st.canResume ? " Resume it from the app." : "");
       document.getElementById("slots").innerHTML = SLOTS.map((s) => {
         const v = (st.slots || {})[s];
         return v === "done" ? `<span class="ok">${s[0]}✓</span>` : `<span>${s[0]}·</span>`;

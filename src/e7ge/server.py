@@ -279,6 +279,15 @@ class AppState:
             self.equipper.stop()
         return self.equip_status()
 
+    def equip_resume(self) -> dict:
+        """Go on with the last one-hero run after F12, a mouse move or the game leaving the front."""
+        if self.equipper is None:
+            raise ValueError("There's no stopped run to resume.")
+        self.watch_stop()
+        self.fleet_stop()
+        self.equipper.resume()
+        return self.equip_status()
+
     def equip_status(self) -> dict:
         if self.equipper is None:
             return {"running": False, "seq": 0, "state": None, "heroKey": None}
@@ -325,6 +334,15 @@ class AppState:
     def fleet_stop(self) -> dict:
         if self.fleet is not None:
             self.fleet.stop()
+        return self.fleet_status()
+
+    def fleet_resume(self) -> dict:
+        """Go on with the last several-heroes run, from the hero it stopped on."""
+        if self.fleet is None:
+            raise ValueError("There's no stopped run to resume.")
+        self.watch_stop()
+        self.equip_stop()
+        self.fleet.resume()
         return self.fleet_status()
 
     def fleet_status(self) -> dict:
@@ -551,6 +569,8 @@ def _make_handler(state: AppState):
                     self._json(state.equip_start(body.get("heroKey"), mode, undo=bool(body.get("undo"))))
                 elif path == "/api/equip/stop":
                     self._json(state.equip_stop())
+                elif path == "/api/equip/resume":
+                    self._json(state.equip_resume())
                 elif path == "/api/fleet/start":
                     body = self._body_json()
                     keys = body.get("heroKeys")
@@ -559,6 +579,8 @@ def _make_handler(state: AppState):
                     self._json(state.fleet_start(keys))
                 elif path == "/api/fleet/stop":
                     self._json(state.fleet_stop())
+                elif path == "/api/fleet/resume":
+                    self._json(state.fleet_resume())
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:

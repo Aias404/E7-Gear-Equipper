@@ -373,6 +373,9 @@ def incomplete_to_change(heroes: list) -> list:
             and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
 
 
+LEFT = ("queued", "stopped")  # hero states a resumed run goes through again
+
+
 class Lost(Exception):
     """The game shows a screen the app doesn't know: the whole run stops."""
 
@@ -409,7 +412,9 @@ class Fleet:
             heroes.append({"key": key, "name": ctx.hero["displayName"], "state": "queued", "message": None,
                            "slots": {}})
         self._state = {"running": False, "state": "starting", "message": None, "current": None, "heroes": heroes,
-                       "step": None, "log": [], "seq": 0, "error": None}
+                       "step": None, "log": [], "seq": 0, "error": None,
+                       "stoppedBy": None}  # user (F12, mouse, page) / game (not in front, gone, unknown screen)
+        self._runs = Counter()  # hero index -> Equipper runs (a resumed hero gets a new picture folder)
 
     # --- thread and status ---
     def start(self) -> None:
@@ -427,11 +432,41 @@ class Fleet:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    def _can_resume(self) -> bool:
+        st = self._state
+        return (not self.running and st["state"] == "stopped" and st["stoppedBy"] in ("user", "game")
+                and any(h["state"] in LEFT for h in st["heroes"]))
+
+    def resume(self) -> None:
+        """Go on after a stop by the user or the game (a daily reset, say): the heroes done, partly
+        done or failed are left alone; the stopped one and the queued ones are gone through again.
+        The app finds its way from whatever screen the game shows (lobby, hero screen, Manage Equipment)."""
+        from e7ge.reader import equip
+        if self.running:
+            raise ValueError("The run is still going.")
+        with self._lock:
+            ok = self._can_resume()
+        if not ok:
+            raise ValueError("This run can't be resumed: it finished, or a check stopped it. Start it again.")
+        self._inp.reset()
+        self._equipper = None
+        self._woke = False  # it may stop on a quiet lobby again
+        with self._lock:
+            self._state["resumes"] = self._state.get("resumes", 0) + 1
+            for h in self._state["heroes"]:
+                if h["state"] == "stopped":
+                    h.update(state="queued", message="Resumed.")
+            self._state["log"].append({**equip.Step("resume", "Resumed.").as_dict(), "hero": self._state.get("current"),
+                                       "by": "you", "t": round(self._clock(), 2)})
+        self._update(state="starting", message="Resuming…", stoppedBy=None, error=None)
+        self.start()
+
     def status(self) -> dict:
         with self._lock:
             out = dict(self._state)
             out["heroes"] = [dict(h) for h in out["heroes"]]
             out["log"] = list(out["log"][-40:])
+            out["canResume"] = self._can_resume()
         eq = self._equipper
         out["equip"] = eq.status() if eq is not None else None
         return out
@@ -462,6 +497,8 @@ class Fleet:
             self._wait_for_game()
             self._inp.begin()
             for n, key in enumerate(self._keys):
+                if self._state["heroes"][n]["state"] not in LEFT:  # a resumed run: dealt with before
+                    continue
                 self._update(current=key)
                 ok = self._one(n, key)
                 failed_in_row = 0 if ok else failed_in_row + 1
@@ -471,13 +508,15 @@ class Fleet:
             self._update(state="finished", current=None, step=None,
                          message=f"Finished: {done} of {len(self._keys)} heroes wear their planned gear.")
         except (Stop, Lost) as e:
-            self._update(state="stopped", message=str(e) + " What was equipped so far is saved.")
+            by = "game" if isinstance(e, Lost) else getattr(e, "by", None) or ("user" if self._stop.is_set() else "check")
+            self._update(state="stopped", message=str(e) + " What was equipped so far is saved.", stoppedBy=by)
         except Exception as e:  # noqa: BLE001  the input layer's Stopped lands here too
             name = type(e).__name__
             if name == "Stopped":
-                self._update(state="stopped", message=str(e) + " What was equipped so far is saved.")
+                by = "game" if getattr(e, "reason", "") in ("not_in_front", "window_gone") else "user"
+                self._update(state="stopped", message=str(e) + " What was equipped so far is saved.", stoppedBy=by)
             else:
-                self._update(state="stopped", error=f"{name}: {e}")
+                self._update(state="stopped", error=f"{name}: {e}", stoppedBy="error")
         finally:
             for h in self._state["heroes"]:
                 if h["state"] in ("going", "equipping"):
@@ -495,10 +534,14 @@ class Fleet:
         try:
             self._go(n, ctx, twins)
         except Stop as e:
+            if self._stop.is_set():  # the page's Stop: the whole run ends (finally marks the hero stopped)
+                raise
             self._hero(n, state="failed", message=str(e))
             return False
         self._hero(n, state="equipping", message=None)
-        sub = self._save_dir / f"hero-{n + 1:02d}" if self._save_dir is not None else None
+        self._runs[n] += 1
+        part = f"hero-{n + 1:02d}" + (f"-{self._runs[n]}" if self._runs[n] > 1 else "")
+        sub = self._save_dir / part if self._save_dir is not None else None
         eq = self._make(key, sub)
         self._equipper = eq
         eq.run()  # in this thread; it catches its own stops and says why in its status
@@ -509,11 +552,13 @@ class Fleet:
                      if s.get("status") in ("on_other_hero", "in_inventory"))
             self._hero(n, state="done" if ok else "partly", message=st.get("message"), slots=slots)
             return True
+        if self._stop.is_set() or st.get("stoppedBy") in ("user", "game"):
+            # not the hero's fault: it's gone through again if the run is resumed
+            self._hero(n, state="stopped", message=st.get("message") or "Stopped.", slots=slots)
+            err = Stop("Stopped from the page." if self._stop.is_set() else st.get("message") or "Stopped.")
+            err.by = "user" if self._stop.is_set() else st.get("stoppedBy")
+            raise err
         self._hero(n, state="failed", message=st.get("message") or st.get("error"), slots=slots)
-        if self._stop.is_set():
-            raise Stop("Stopped from the page.")
-        if st.get("stoppedBy") in ("user", "game"):
-            raise Stop(st.get("message") or "Stopped.")
         return False
 
     def _go(self, n: int, ctx, twins: dict) -> None:

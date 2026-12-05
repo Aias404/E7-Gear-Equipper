@@ -256,6 +256,13 @@ class Input:
         self._expected, self.stopped, self._paused = None, None, True
         self._note("hand_over")
 
+    def reset(self) -> None:
+        """Forget a stop, to resume a stopped run: like before the first begin() (the watcher is off,
+        check() can wait for the game to come to the front again)."""
+        self.end()
+        self._expected, self.stopped, self._paused = None, None, False
+        self._note("reset")
+
     def end(self) -> None:
         self._running = False
         if self._thread is not None:
