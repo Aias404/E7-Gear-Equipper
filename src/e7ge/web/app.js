@@ -8,6 +8,15 @@ const ELEMENT_LABEL = Object.fromEntries(ELEMENTS);
 const SORT_LABEL = { spd: "Spd", atk: "Atk", hp: "HP", def: "Def", cd: "CD", stars: "★" };
 const rankClass = (rank) => rank === "Epic" ? "rank-epic" : rank === "Heroic" ? "rank-heroic" : "rank-low";
 const TODO = new Set(["on_other_hero", "in_inventory", "in_storage", "not_scanned", "missing"]);
+const BADGE_TIP = {
+  equipped: "The hero already wears this item in game. Nothing to do.",
+  on_other_hero: "Another hero wears this item now. Equipping it takes it off them.",
+  in_inventory: "Nobody wears this item; it's in your inventory.",
+  in_storage: "This item is in storage. Move it to your inventory in game first, then load your gear again.",
+  not_scanned: "This item has no in-game ID (entered by hand or from screenshots), so the app can't find it. Re-import your gear into Fribbels.",
+  missing: "Fribbels has this item, but your latest gear load doesn't: sold, extracted, or in storage?",
+  empty: "Fribbels' build has no item for this slot.",
+};
 const BADGE = {
   equipped: "Already equipped", on_other_hero: "On another hero", in_inventory: "In inventory",
   in_storage: "In storage", not_scanned: "Not scanned", missing: "Not in scan", empty: "Nothing planned",
@@ -92,7 +101,7 @@ function setOverview(data) {
     : `<span class="warn">none yet — start Epic Seven, or Menu → Load gear from the game</span>`;
   $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath || "none");
   $("savePath").title = data.savePath || data.saveError || "";
-  $("exportItem").textContent = data.moveCount ? `Export to Fribbels (${data.moveCount} moved)` : "Export to Fribbels";
+  $("exportItem").textContent = data.moveCount ? `Export moved builds to Fribbels (${data.moveCount})` : "Export moved builds to Fribbels";
   $("menuBadge").hidden = !data.moveCount;
   $("menuBadge").textContent = data.moveCount || "";
   $("menuBadge").title = data.moveCount ? `${data.moveCount} moved build(s) not exported yet` : "";
@@ -136,12 +145,15 @@ function visibleHeroes() {
 
 function renderFilters() {
   const btn = (kind, [key, label], set) =>
-    `<button type="button" data-kind="${kind}" data-key="${key}" class="${set.has(key) ? "on" : ""}" title="${label}">
+    `<button type="button" data-kind="${kind}" data-key="${key}" class="${set.has(key) ? "on" : ""}" title="${set.has(key) ? `Showing ${label} heroes. Click to stop filtering by ${label}.` : `Show only ${label} heroes (click more icons to add them)`}">
       <img src="/icons/${kind}/${key}.png" alt="${label}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fallback',textContent:'${label}'}))"></button>`;
   $("elementFilter").innerHTML = ELEMENTS.map((e) => btn("element", e, state.elements)).join("");
   $("roleFilter").innerHTML = ROLES.map((r) => btn("class", r, state.roles)).join("");
   $("sortSelect").value = state.sort;
   $("sortDir").textContent = state.sortDesc ? "↓" : "↑";
+  $("sortDir").title = state.sort === "name"
+    ? (state.sortDesc ? "A to Z. Click for Z to A." : "Z to A. Click for A to Z.")
+    : (state.sortDesc ? "Highest first. Click for lowest first." : "Lowest first. Click for highest first.");
   $("onlyTodo").checked = state.onlyTodo;
 }
 
@@ -154,12 +166,12 @@ function renderList() {
   $("summary").textContent = `${heroes.length} of ${ov.heroes.length} heroes shown · ${todoHeroes} with gear to move · ${todoItems} items left`;
   $("heroList").innerHTML = heroes.map((h) => {
     const left = leftToDo(h);
-    const pill = left > 0 ? `<span class="pill todo">${left} to equip</span>`
-      : remaining(h) > 0 ? `<span class="pill none" title="The build in Fribbels has fewer than 6 pieces">incomplete</span>`
-      : h.assigned > 0 ? `<span class="pill done">done</span>`
-      : h.hasBuild ? `<span class="pill none">no gear</span>` : "";
+    const pill = left > 0 ? `<span class="pill todo" title="${left} planned item${left === 1 ? "" : "s"} still to put on this hero in game">${left} to equip</span>`
+      : remaining(h) > 0 ? `<span class="pill none" title="The build in Fribbels has fewer than 6 pieces, so it's left out of the counts and of Equip several heroes. Equip for me on the hero's page still works.">incomplete</span>`
+      : h.assigned > 0 ? `<span class="pill done" title="This hero already wears everything the optimizer planned">done</span>`
+      : h.hasBuild ? `<span class="pill none" title="The Fribbels build has no gear assigned">no gear</span>` : "";
     const sub = [icon("element", h.element, ELEMENT_LABEL[h.element]), icon("class", h.role, ROLE_LABEL[h.role]),
-      h.stars ? `${h.stars}★` : "", h.nickname ? esc(h.name) : "", h.notScanned ? "not in scan" : ""].filter(Boolean).join(" ");
+      h.stars ? `${h.stars}★` : "", h.nickname ? esc(h.name) : "", h.notScanned ? `<span title="This optimizer hero wasn't found in your latest gear load">not in scan</span>` : ""].filter(Boolean).join(" ");
     let stat = "";
     if (SORT_LABEL[state.sort]) {
       const v = sortValue(h);
@@ -196,21 +208,21 @@ function findBox(hero, slot) {
   if (slot.status === "not_scanned" || !loc) return box(`This item has no in-game ID, so its position is unknown. Scan your gear, then re-import it into the optimizer.`);
   const row = Math.floor(loc.index / state.width) + 1;
   const col = (loc.index % state.width) + 1;
-  const owner = slot.status === "on_other_hero" ? `<div class="note">Currently worn by <b>${esc(slot.currentOwner)}</b>. Equipping it takes it off them.</div>` : "";
+  const owner = slot.status === "on_other_hero" ? `<div class="note">Worn now by <b>${esc(slot.currentOwner)}</b>. Equipping it takes it off them.</div>` : "";
   return box(`<div>Open <b>${esc(hero.displayName)}</b> → <b>${esc(slot.slot)}</b>, then sort the list by</div>
     <div class="big"><b>${esc(loc.sortByLabel)}</b> → row <b>${row}</b>, column <b>${col}</b></div>
-    ${miniGrid(loc.index, state.width)}${owner}
+    <span title="Where the item is in the sorted list: the yellow square">${miniGrid(loc.index, state.width)}</span>${owner}
     <div class="note">Position ${loc.index + 1} of ${loc.total} ${esc(slot.slot.toLowerCase())}s, as of your last scan.</div>`);
 }
 
 function itemBlock(item, sortBy) {
-  const subs = item.substats.map((s) => `<li class="${s.type === sortBy ? "sort-stat" : ""}">${esc(s.text)}</li>`).join("");
+  const subs = item.substats.map((s) => `<li class="${s.type === sortBy ? "sort-stat" : ""}" ${s.type === sortBy ? `title="Sort the in-game list by this stat to find the item quickest"` : ""}>${esc(s.text)}</li>`).join("");
   return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · <span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}</div>
-    <div class="item-main">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
+    <div class="item-main" title="Main stat">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
 }
 
 function slotCard(hero, slot) {
-  const head = (badge, cls) => `<div class="slot-head"><span class="slot-name">${icon("gear", slot.slot.toLowerCase(), slot.slot)}${esc(slot.slot)}</span><span class="badge ${cls}">${badge}</span></div>`;
+  const head = (badge, cls) => `<div class="slot-head"><span class="slot-name">${icon("gear", slot.slot.toLowerCase(), slot.slot)}${esc(slot.slot)}</span><span class="badge ${cls}" title="${esc(BADGE_TIP[slot.status] || "")}">${badge}</span></div>`;
   const item = slot.item, current = slot.current;
   if (!item) {
     if (!current) return `<section class="slot">${head(hero.hasBuild ? BADGE.empty : "Empty", "empty")}</section>`;
@@ -223,21 +235,21 @@ function slotCard(hero, slot) {
     ? `<div class="now">Wearing now: ${icon("set", current.setKey, current.set)} ${esc(current.set)} · <span class="rank ${rankClass(current.rank)}">${esc(current.rank || "")}</span> +${esc(current.enhance)} · ${esc(current.main)}</div>` : "";
   return `<section class="slot ${rankClass(item.rank)} ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
     ${itemBlock(item, sortBy)}${findBox(hero, slot)}${now}
-    ${todo ? `<label class="done-toggle"><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done in game</label>` : ""}</section>`;
+    ${todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done in game</label>` : ""}</section>`;
 }
 
 function heroTools(hero) {
   const parts = [];
   if (hero.unitId && state.overview.scan) {
-    parts.push(`<label>Nickname <input id="nicknameInput" type="text" maxlength="40" placeholder="${esc(hero.name)}" value="${esc(hero.nickname || "")}"></label>`);
+    parts.push(`<label title="A name of your own for this hero, handy for telling two copies apart (Aki #1 / Aki #2). Press Enter to save.">Nickname <input id="nicknameInput" type="text" maxlength="40" placeholder="${esc(hero.name)}" value="${esc(hero.nickname || "")}"></label>`);
   }
   if (hero.unitId && state.overview.scan && (state.overview.savePath || hero.linkOptions.length)) {
     const opts = [`<option value="">— no optimizer build —</option>`]
       .concat(hero.linkOptions.map((o) => `<option value="${esc(o.heroId)}" ${o.heroId === hero.heroId ? "selected" : ""}>${esc(o.name)} (optimizer)</option>`));
-    parts.push(`<label>Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
+    parts.push(`<label title="Which Fribbels hero's build belongs to this hero in game. The app picks it by name; change it if it picked the wrong copy.">Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
   }
   if (hero.heroId && hero.assigned > 0 && !hero.movedTo) {
-    parts.push(`<a class="button" href="#/move/${encodeURIComponent(hero.key)}">Move build to another hero…</a>`);
+    parts.push(`<a class="button" href="#/move/${encodeURIComponent(hero.key)}" title="Give this hero's optimizer build to another hero (or one you don't have in Fribbels yet). Export to Fribbels afterwards to keep it there.">Move build to another hero…</a>`);
   }
   return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
 }
@@ -248,18 +260,19 @@ function gameCheck(hero) {
   const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
   const q = state.equip && state.equip.key === hero.key ? state.equip : null;
   const buttons = q && q.running
-    ? `<button type="button" id="equipStop" class="watching">■ Stop (F12)</button>`
+    ? `<button type="button" id="equipStop" class="watching" title="Stop the app now. Pressing F12 or moving the mouse does the same.">■ Stop (F12)</button>`
     : w
-    ? `<button type="button" id="watchStop" class="watching">■ Stop watching</button>`
-    : `${q && q.st && q.st.canResume ? `<button type="button" id="equipResume" class="primary" title="Go on from where it stopped: the slots already done are left alone">▶ Resume</button>` : ""}
-       <button type="button" id="equipGuide" title="Shows each step in the game, one at a time; you do them, the app checks">Guide me</button>
-       <button type="button" id="equipLive" title="The app clicks in the game and equips the planned gear">Equip for me</button>
-       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back the gear ${esc(hero.name)} wore before the first Equip for me">↩ Undo equip</button>` : ""}
-       <button type="button" id="watchStart" title="Read the game 5 times a second and keep these instructions up to date">Watch</button>
-       <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""}>Read gear list</button>`;
+    ? `<button type="button" id="watchStop" class="watching" title="Stop reading the game screen">■ Stop watching</button>`
+    : `${q && q.st && q.st.canResume ? `<button type="button" id="equipResume" class="primary" title="Go on from where it stopped. Slots already done are left alone. Click the game window after pressing this.">▶ Resume</button>` : ""}
+       <button type="button" id="equipLive" class="${q && q.st && q.st.canResume ? "" : "primary"}" title="The app clicks in the game and puts the planned gear on ${esc(hero.displayName)}, slot by slot, checking each item's stats before pressing Change. Open the hero's Manage Equipment screen first. Press F12 or move the mouse to stop.">Equip for me</button>
+       <button type="button" id="equipGuide" title="Shows one step at a time (which tab, how to sort, where to scroll, which item to click). You do it in the game; the app sees it and shows the next step. It never clicks.">Guide me</button>
+       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back the gear ${esc(hero.displayName)} wore before the first Equip for me. Pieces taken from other heroes go to the inventory.">↩ Undo equip</button>` : ""}
+       <span class="button-sep" aria-hidden="true"></span>
+       <button type="button" id="watchStart" title="Reads the game 5 times a second while you sort, scroll and click yourself, and says where the planned item is and whether you picked the right one. It never clicks.">Watch the game</button>
+       <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""} title="Reads the game window once: where the planned item of the open slot tab is, and whether the selected item is the planned one. It never clicks.">Read screen once</button>`;
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
     : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
-  return `<section class="game-check"><div class="game-check-head"><span class="find-title">Check in game</span>
+  return `<section class="game-check"><div class="game-check-head"><span class="find-title">In the game</span>
     <span class="game-check-buttons">${buttons}</span></div><div class="read-body">${gameCheckBody(hero)}</div>
     ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the next click marked">` : ""}</section>`;
 }
@@ -308,9 +321,10 @@ function gameCheckBody(hero) {
     return `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>${resultBlock(res, hero)}
       <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
   }
-  return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game and pick a slot tab.
-    <b>Read gear list</b> reads the game window once; <b>Watch</b> keeps reading it 5 times a second while you scroll and click.
-    The app finds the planned item for that slot and checks the item you selected.</div>`;
+  return `<div class="note">Open <b>${esc(hero.name)}</b>'s <b>Manage Equipment</b> screen in the game, then:
+    <b>Equip for me</b> does all six slots by itself; <b>Guide me</b> shows you each step and you click.
+    <b>Watch the game</b> and <b>Read screen once</b> only read: they tell you where the planned item is and check the one you selected.
+    Hover a button for more.</div>`;
 }
 
 // Watch mode saves the frames around each change (a dialog, Change turning grey, an equip) for checking later.
@@ -500,8 +514,8 @@ function renderDetail() {
     icon("class", hero.role, ROLE_LABEL[hero.role]), ROLE_LABEL[hero.role] || "", hero.stars ? `${hero.stars}★` : "",
     hero.nickname || hero.duplicate ? `<span>${esc(hero.name)}${hero.unitId ? ` · in-game ID ${esc(hero.unitId)}` : ""}</span>` : ""].filter(Boolean).join(" ");
   let note = "";
-  if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>. It goes into Fribbels when you export.<button type="button" data-undo="${esc(hero.heroId)}">Undo</button></div>`;
-  if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}">Undo</button></div>`;
+  if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>. It goes into Fribbels when you export.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
+  if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
   if (hero.notScanned) note += `<div class="note-box">This optimizer hero wasn't found in your scan, so what it wears now is unknown. If you own it, pick it from the scanned heroes' <b>Optimizer build</b> list.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">No optimizer build linked${ov.savePath ? "" : " (no optimizer save loaded)"}: showing what this hero wears now.</div>`;
   const progress = !hero.hasBuild ? "" : todo.length === 0 ? "Everything the optimizer planned is already on this hero." : `${todo.length - left} of ${todo.length} items equipped`;
@@ -579,18 +593,20 @@ function renderFleet() {
       ${running ? `<img class="capture" id="fleetFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
   }
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back>← Back</button><h1>Equip several heroes</h1></div>
-    <p>Open Epic Seven in the lobby, on the hero screen or on any hero's <b>Manage Equipment</b> screen, press <b>Start</b>, then click the game
-      window. The app goes to each ticked hero (back, Search, the hero's card, Manage Equipment), equips it and goes on.
-      Press <b>F12</b> or move the mouse to stop. Every equip is saved in the scan as it happens, and a stopped run
-      (a mouse move, daily reset, lost connection) can be resumed with <b>▶ Resume</b>.</p>
+    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Equip several heroes</h1></div>
+    <ol class="steps">
+      <li>Untick the heroes to leave alone.</li>
+      <li>In Epic Seven, go to the lobby, the hero screen or any hero's <b>Manage Equipment</b> screen.</li>
+      <li>Press <b>Start</b> and let go of the mouse (if the game doesn't come to the front, click it once). The app finds each ticked hero with the game's Search, equips it and goes on to the next.</li>
+      <li>Press <b>F12</b> or move the mouse to stop. Each equip is saved as it happens; <b>▶ Resume</b> goes on after a stop (a mouse move, daily reset, lost connection).</li>
+    </ol>
     <div class="page-tools">
-      ${running ? `<button type="button" id="fleetStop" class="primary">Stop (F12)</button>`
+      ${running ? `<button type="button" id="fleetStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop (F12)</button>`
         : st && st.canResume ? `<button type="button" id="fleetResume" class="primary" title="Go on with the heroes not done yet, starting with the one it stopped on">▶ Resume: ${st.heroes.filter((h) => h.state === "queued" || h.state === "stopped").length} left</button>
-          <button type="button" id="fleetStart" ${picked.length ? "" : "disabled"}>Start again: ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`
-        : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"}>Start: ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`}
-      <button type="button" id="fleetAll" ${running ? "disabled" : ""}>Tick all</button>
-      <button type="button" id="fleetNone" ${running ? "disabled" : ""}>Untick all</button>
+          <button type="button" id="fleetStart" ${picked.length ? "" : "disabled"} title="Forget the stopped run and start a new one with the ticked heroes">Start again: ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`
+        : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"} title="${picked.length ? "The app clicks in the game: it goes to each ticked hero and equips the planned gear. F12 or moving the mouse stops it." : "Tick at least one hero first"}">Start: equip ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`}
+      <button type="button" id="fleetAll" ${running ? "disabled" : ""} title="Equip every hero in the list">Tick all</button>
+      <button type="button" id="fleetNone" ${running ? "disabled" : ""} title="Untick everyone, then tick only the heroes you want">Untick all</button>
     </div>
     ${run}${list}${skippedNote}`;
   if (running) updateFleetFrame();
@@ -676,7 +692,7 @@ function renderMove() {
     else if (h.createdHere) tags.push(`<span class="tag new">added here</span>`);
     if (h.assigned > 0) tags.push(`<span class="tag build">has a build (replaced)</span>`);
     if (h.notScanned) tags.push(`<span class="tag">not in scan</span>`);
-    return `<button type="button" class="pick" data-target="${esc(h.key)}">${portrait(h)}
+    return `<button type="button" class="pick" data-target="${esc(h.key)}" title="Give ${esc(source.displayName)}'s build to ${esc(h.displayName)}${h.assigned > 0 ? ` (replaces ${esc(h.displayName)}'s own build)` : ""}">${portrait(h)}
       <span class="who"><span class="name">${esc(h.displayName)}</span>
       <span class="sub">${icon("element", h.element, ELEMENT_LABEL[h.element])}${icon("class", h.role, ROLE_LABEL[h.role])}${h.stars ? h.stars + "★" : ""} ${tags.join(" ")}</span></span></button>`;
   };
@@ -685,13 +701,13 @@ function renderMove() {
   if (state.gameHeroes === null) newList = `<p class="muted">Loading heroes…</p>`;
   else if (nq) {
     const matches = state.gameHeroes.filter((h) => pickMatches(h, nq)).slice(0, 40);
-    newList = matches.length ? `<div class="pick-grid">${matches.map((h) => `<button type="button" class="pick" data-new="${esc(h.name)}">
+    newList = matches.length ? `<div class="pick-grid">${matches.map((h) => `<button type="button" class="pick" data-new="${esc(h.name)}" title="Add ${esc(h.name)} as a new hero and give it ${esc(source.displayName)}'s build. The export adds the hero to Fribbels.">
         ${h.hasIcon ? icon("hero", h.code, h.name, "portrait") : `<span class="portrait"></span>`}
         <span class="who"><span class="name">${esc(h.name)}</span><span class="sub">${icon("element", h.element, ELEMENT_LABEL[h.element])}${icon("class", h.role, ROLE_LABEL[h.role])}${h.rarity ? h.rarity + "★ hero" : ""}</span></span></button>`).join("")}</div>`
       : `<p class="muted">No hero called that.</p>`;
   }
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back>← Back</button>${portrait(source)}<h1>Move ${esc(source.displayName)}'s build to…</h1></div>
+    <div class="page-head"><button type="button" data-back title="Back to ${esc(source.displayName)} without moving anything">← Back</button>${portrait(source)}<h1>Move ${esc(source.displayName)}'s build to…</h1></div>
     <p class="muted">Pick the hero who should get this build. Their current build is taken off the plan. Heroes Fribbels doesn't have yet are added to Fribbels when you export.</p>
     <div class="page-tools"><input id="pickSearch" type="search" placeholder="Search your heroes" value="${esc(state.pick.search)}" autocomplete="off"></div>
     <div class="page-tools">${pickFilters()}</div>
@@ -729,22 +745,22 @@ async function moveTo(body) {
 function renderSettings() {
   const ov = state.overview;
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back>← Back</button><h1>Settings</h1></div>
+    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Settings</h1></div>
     <div class="settings">
       <div class="setting"><h3>Items per row</h3>
         <p>How many items fit in one row of the in-game gear list. Used for the row and column in "How to find it".</p>
-        <input id="widthInput" type="number" min="1" max="20" value="${esc(state.width)}"></div>
+        <input id="widthInput" type="number" min="1" max="20" value="${esc(state.width)}" title="Saved as you type"></div>
       <div class="setting"><h3>Fribbels' optimizer</h3>
         <p>${ov.fribbelsExe ? `Using <code>${esc(ov.fribbelsExe)}</code>.` : "Not set: the default install folder is used."} Paste the path to <code>FribbelsE7Optimizer.exe</code> (Shift + right-click → Copy as path).</p>
-        <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\\Program Files\\FribbelsE7Optimizer\\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit">Save</button></form></div>
+        <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\\Program Files\\FribbelsE7Optimizer\\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit" title="Remember this path for Menu → Open Fribbels' optimizer">Save</button></form></div>
       <div class="setting"><h3>Optimizer save</h3>
         <p>The Fribbels save this app reads${ov.saveError ? ` <span class="warn">(${esc(ov.saveError)})</span>` : ""}.</p>
-        <form id="settingsSaveForm" class="path-form"><input name="path" type="text" value="${esc(ov.savePathSetting || ov.savePath || "")}"><button type="submit">Use this file</button></form></div>
+        <form id="settingsSaveForm" class="path-form"><input name="path" type="text" value="${esc(ov.savePathSetting || ov.savePath || "")}"><button type="submit" title="Read builds from this file from now on">Use this file</button></form></div>
       <div class="setting"><h3>Game screen size</h3>
         <p>The size of the game's picture in pixels, without the window border. Screen reading needs it, because where things are on the screen depends on it. Full screen on a 1920 × 1080 monitor is 1920 × 1080.</p>
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
-          <button type="submit">Save</button><button type="button" id="detectGameSize">Use the game's current size</button></form></div>
+          <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
       <div class="setting"><h3>App data</h3><p>Scan, nicknames, moved builds and icons are kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
 }
@@ -1025,6 +1041,67 @@ $("gearTxtInput").addEventListener("change", async (e) => {
     renderScan({ state: "done", message: "Imported " + file.name + "." });
   } catch (err) { renderScan({ state: "error", message: err.message }); }
 });
+
+// ---- hover descriptions: every title="" becomes a quick, readable tooltip ----
+const tip = { el: null, anchor: null, timer: null, x: 0, y: 0 };
+function tipText(target) {
+  if (target.hasAttribute("title")) {
+    const t = target.getAttribute("title");
+    target.removeAttribute("title"); // no second, native tooltip
+    if (t) { target.dataset.tip = t; if (!target.hasAttribute("aria-description")) target.setAttribute("aria-description", t); }
+  }
+  return target.dataset.tip || "";
+}
+function tipAnchor(node) { return node && node.closest ? node.closest("[title], [data-tip]") : null; }
+function placeTip() {
+  const r = tip.anchor.getBoundingClientRect(), t = tip.el.getBoundingClientRect();
+  const menu = tip.anchor.closest(".menu");
+  if (menu) { // beside the menu, so it doesn't cover the next items
+    const m = menu.getBoundingClientRect();
+    tip.el.style.left = `${Math.max(4, m.left - t.width - 8)}px`;
+    tip.el.style.top = `${Math.max(4, Math.min(r.top, innerHeight - t.height - 4))}px`;
+    return;
+  }
+  let top = r.bottom + 6;
+  if (top + t.height > innerHeight - 4) top = r.top - t.height - 6;
+  const left = Math.max(4, Math.min(r.left + r.width / 2 - t.width / 2, innerWidth - t.width - 4));
+  tip.el.style.top = `${Math.max(4, top)}px`; tip.el.style.left = `${left}px`;
+}
+function showTip(anchor) {
+  const text = tipText(anchor);
+  if (!text) return hideTip();
+  if (!tip.el) {
+    tip.el = document.createElement("div"); tip.el.className = "tip"; tip.el.setAttribute("role", "tooltip");
+    if ("popover" in tip.el) tip.el.popover = "manual"; // the top layer: above open dialogs too
+    document.body.appendChild(tip.el);
+  }
+  tip.anchor = anchor;
+  tip.el.textContent = text;
+  if (tip.el.popover) { if (tip.el.matches(":popover-open")) tip.el.hidePopover(); tip.el.showPopover(); }
+  placeTip();
+  tip.el.classList.add("show");
+}
+function hideTip() { clearTimeout(tip.timer); tip.anchor = null; if (tip.el) tip.el.classList.remove("show"); }
+document.addEventListener("mouseover", (e) => {
+  tip.x = e.clientX; tip.y = e.clientY;
+  const a = tipAnchor(e.target);
+  if (a === tip.anchor) return;
+  clearTimeout(tip.timer);
+  if (!a) return hideTip();
+  tipText(a);
+  const showing = tip.el && tip.el.classList.contains("show");
+  tip.timer = setTimeout(() => showTip(a), showing ? 0 : 350);
+});
+document.addEventListener("mousemove", (e) => { tip.x = e.clientX; tip.y = e.clientY; }, { passive: true });
+document.addEventListener("focusin", (e) => { const a = tipAnchor(e.target); if (a && e.target.matches(":focus-visible")) showTip(a); });
+document.addEventListener("focusout", hideTip);
+for (const ev of ["mousedown", "scroll", "keydown"]) document.addEventListener(ev, hideTip, true);
+// The page redraws itself every few seconds: keep the tooltip on the button that took the old one's place.
+setInterval(() => {
+  if (!tip.anchor || tip.anchor.isConnected) return;
+  const a = tipAnchor(document.elementFromPoint(tip.x, tip.y));
+  if (a) showTip(a); else hideTip();
+}, 200);
 
 state.route = parseRoute();
 if (state.route.key) state.selected = state.route.key;

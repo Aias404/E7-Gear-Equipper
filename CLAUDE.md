@@ -59,7 +59,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - Finds the window titled "Epic Seven" and takes its client area with `PrintWindow`, which works when the window is covered. It falls back to copying the screen and refuses a black picture. It never sends input.
   - Writes PNGs with zlib (no Pillow) to `screens/` in the data folder; `/screens/<name>.png` serves them.
   - `gameScreen` setting `{width, height}`, default 1493×840. A capture reports whether the game's size matches it.
-- `reader/`: reads the Manage Equipment screen from a capture (only reads, never clicks). `POST /api/reader/gear-list {heroKey}` → hero page **Check in game → Read gear list**.
+- `reader/`: reads the Manage Equipment screen from a capture (only reads, never clicks). `POST /api/reader/gear-list {heroKey}` → hero page **In the game → Read screen once** (the button was called Read gear list before 2026-12-05).
   - OCR choice (tested on real captures, no Python downgrade needed): Windows' built-in OCR (`ocr.py`, via winrt) for labels, names and layout; RapidOCR's PP-OCRv6 small recognition model run by OpenCV DNN (`rec.py`) for the small numbers, because Windows' OCR misreads values with % signs. onnxruntime has no 3.15 build; OpenCV runs the ONNX file itself. The model is downloaded once to `cache/models/` and checked by SHA-256.
   - OpenCV's DNN crashes the process (exit 127, no traceback) when an input is wider than an earlier one, so `rec.read_line` always feeds a fixed 48×320 input, zero-padded.
   - `gearlist.py`: positions measured at 1493×840 and scaled by width. Reads title, hero name, open tab, whether Substat 1 is "All", each grid square (rank colour, portrait = worn, set glyph matched against Fribbels' set icons, main value) and the selected item's details panel.
@@ -92,7 +92,9 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 - `server.py`: stdlib `ThreadingHTTPServer` on 127.0.0.1. It serves `web/` and a JSON API under `/api/...` and `/icons/<kind>/<key>.png`. POSTs with a foreign `Origin` are refused.
 - `web/`: one-page app in plain JS, with no build step.
   - Hash routes: `#/hero/<key>`, `#/move/<key>`, `#/settings`, so browser and mouse back/forward work.
-  - One **☰ Menu** holds: scan, capture game screen, export, open Fribbels, open save, reload, settings.
+  - One **☰ Menu**, in sections with a one-line description per item: Equip several heroes; Load gear from the game, Reload gear (restarts the game), Save a screenshot of the game; Export moved builds to Fribbels, Open Fribbels' optimizer, Open another optimizer save; Refresh the page, Settings.
+  - **Every button, badge and setting has a `title`** describing it (the user asked 2026-12-05: buttons self-explanatory, more detail on hover). `app.js` turns any `title` into a quick tooltip (`.tip`, a popover so it shows above open dialogs; follows the page's redraws). Give new buttons a title too.
+  - Hero page buttons: **Equip for me** (primary), **Guide me**, **↩ Undo equip**, then the read-only **Watch the game** and **Read screen once**.
   - Hero list: search, element/class filters, and sorting; the sorted stat is shown in each row.
   - Gear is laid out like the game: 2 columns × 3 rows, with Weapon/Helmet/Armor on the left and Necklace/Ring/Boots on the right.
   - Rank colours: Epic red, Heroic purple, lower ranks blue.

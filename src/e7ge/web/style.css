@@ -32,7 +32,7 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .brand { font-weight: 700; color: var(--accent); font-size: 16px; white-space: nowrap; }
 .sources { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.source .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; display: inline-block; width: 70px; }
+.source .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; display: inline-block; width: 82px; }
 .source .warn { color: var(--warn); }
 .controls { display: flex; gap: 10px; align-items: center; }
 .width-control { color: var(--muted); display: flex; gap: 6px; align-items: center; white-space: nowrap; }
@@ -41,10 +41,19 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .menu-wrap { position: relative; }
 .menu-badge { background: #1b1408; color: var(--accent); border-radius: 999px; padding: 0 6px; margin-left: 4px; font-size: 12px; }
 .menu { position: absolute; right: 0; top: calc(100% + 6px); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-  min-width: 230px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.5); z-index: 5; display: flex; flex-direction: column; }
+  min-width: 290px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.5); z-index: 5; display: flex; flex-direction: column; }
 .menu button { background: none; border: none; text-align: left; padding: 8px 10px; border-radius: 6px; }
 .menu button:hover, .menu button:focus-visible { background: var(--panel-2); outline: none; }
 .menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+.menu button { display: flex; flex-direction: column; gap: 1px; }
+.menu .mi-desc { color: var(--muted); font-size: 12px; }
+.menu-head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 8px 10px 2px; }
+.menu-head:not(:first-child) { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 10px; }
+/* Hover descriptions (app.js turns every title into one of these) */
+.tip { position: fixed; z-index: 50; inset: auto; margin: 0; overflow: visible; max-width: 340px; background: #0b0d12; color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 7px 10px; font-size: 13px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0,0,0,.55);
+  pointer-events: none; opacity: 0; transition: opacity .12s; }
+.tip.show { opacity: 1; }
 .page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .page-head h1 { margin: 0; font-size: 22px; }
 .page-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
@@ -117,6 +126,7 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .detail { padding: 20px 24px; }
 .empty-state { max-width: 640px; color: var(--muted); line-height: 1.5; }
 .empty-state h2 { color: var(--text); }
+.empty-state b { color: var(--text); }
 .hero-head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
 .hero-head h1 { margin: 0; font-size: 24px; display: flex; align-items: center; gap: 8px; }
 .hero-meta { color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
@@ -206,7 +216,8 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .stat-compare td { padding: 1px 10px; text-align: right; }
 .stat-compare td:first-child { text-align: left; color: var(--muted); }
 .stat-compare tr.off td:not(:first-child) { color: var(--warn); }
-.game-check-buttons { display: flex; gap: 8px; }
+.game-check-buttons { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.button-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
 .game-check button.watching { border-color: var(--ok); color: var(--ok); }
 .equip-now { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); }
 .equip-now.ok { color: var(--ok); } .equip-now.turn { border: 1px solid var(--ok); }
