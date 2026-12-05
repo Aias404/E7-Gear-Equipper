@@ -86,6 +86,15 @@ While watching, the app also records what happens in the game, so problems can b
 
 The position hints come from your last scan, so they can be off if your gear changed since. The ✓ check reads the item itself, so trust it over the position. The app also warns when the game shows another hero than the page.
 
+#### Guide me and Equip for me
+
+Both work on the hero's whole plan, slot by slot: open the slot's tab, sort Substat 1 by the stat the app suggests (highest first), scroll to the planned item, select it, check it, press **Change**. Slots that already wear the planned item, or have nothing planned, are skipped. The page shows the current step, the list of steps done, and the game picture with the next click marked.
+
+- **Guide me** never clicks. It shows one step at a time; you do it in the game, the app sees it and shows the next one. Use it to check that the app's steps are right.
+- **Equip for me** does the clicking and scrolling itself. After pressing it, click on the game window: the app only clicks while the game is the window in front. Press **F12** or move the mouse to stop it at once (or **■ Stop** on the page). It stops by itself when something unexpected shows up: another screen, a popup, an item that isn't the planned one, or a click that doesn't do what it should. It never tries blindly again. For now it stops **before Change**: when the right item is selected, it waits for you to press Change (and confirm), then goes on with the next slot. The app presses Change itself only after we've tested that together.
+- The first scrolls measure how far one turn of the mouse wheel moves the list; the page shows the result.
+- **Equip for me** needs the input layer (the part that sends clicks). Until it's installed, the button says so; **Guide me** works without it.
+
 Window size: everything is read correctly down to 1024 × 576. Below that the item details start to be misread, so the app warns below 1152 × 648. The default 1493 × 840 works well.
 
 ### Where your data is kept
@@ -152,6 +161,6 @@ py -3.15 -m pytest
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
 5. Screen reading of the Steam client (English): recognise screens, read item stats. No clicking. Done so far: **Capture game screen**, and **Read gear list** (finds the planned item in the gear list and checks the selected item).
 6. Watch mode: the app keeps reading the game and updates the instructions as you click. Done: **Watch** (5 reads a second, equips seen in the game are saved in the scan).
-7. Automatic equipping, one hero at a time first: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
+7. Automatic equipping, one hero at a time first. Done so far: **Guide me**, and **Equip for me** up to Change. Still to do: pressing Change and its confirmation dialog, after a supervised test. The plan: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
 
 Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads.
