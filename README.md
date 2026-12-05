@@ -68,7 +68,7 @@ The app reads the game's network traffic the same way Fribbels' importer does, a
 
 ![The menu](docs/images/menu.png)
 
-- **Move a build to another hero:** on a hero's page, **Move build…**. This also works for a hero Fribbels doesn't have yet. Then **☰ Menu → Export to Fribbels** writes a save that Fribbels can load (**Importer → Save / Load optimizer data → Load data**).
+- **Move a build to another hero:** on a hero's page, **Move build…**. This also works for a hero Fribbels doesn't have yet. Then **☰ Menu → Export to Fribbels** writes a save that Fribbels can load (**Importer → Save / Load optimizer data → Load data**). The export also carries each item's current stats from your latest gear load, so reforges and substat changes made in the game reach Fribbels too.
 - **Duplicate heroes** show as *Aki #1* and *Aki #2*, and you can give each one a nickname. If the app links the wrong copy to a Fribbels build, change it in the hero's **Optimizer build** list.
 - **Find it** on each slot says which stat to sort the in-game list by (**Substat 1**), and the row and column where the item will be.
 - **☰ Menu → Settings:** items per row, where Fribbels is installed, which save file to read, and the game's screen size. The default 1493 × 840 window works well. Anything down to 1024 × 576 is read correctly.

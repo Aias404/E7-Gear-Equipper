@@ -88,3 +88,30 @@ def test_created_hero_adopts_only_a_copy_added_after_it(save_dict):
     assert created == [] and mv[0]["targetHeroId"] == "aki-new" and mv[0]["targetName"] == "Aki"
     assert links == {"aki-new": "2002", "aki-old": "2001"}
     assert m[0]["targetHeroId"] == c["id"]  # inputs untouched
+
+
+def test_export_takes_current_stats_from_the_scan(save_dict):
+    """A reforge or substat change made in game after Fribbels' last import goes into the export."""
+    save = parse_save(save_dict)
+    helmet = next(i for i in save_dict["items"] if i.get("ingameId") == "500")
+    old_main = dict(helmet["main"])
+    scanned = json.loads(json.dumps(helmet))
+    scanned["main"]["value"] = 3000  # reforged
+    scanned["substats"] = [{"type": "Speed", "value": 22, "rolls": 1},
+                           {"type": "AttackPercent", "value": 9, "rolls": 0, "modified": True}]  # substat changed
+    scanned["level"] = 90
+    scanned["ingameEquippedId"] = "1003"  # the wearer in game is not a stat: the plan stays
+    scanned.pop("equippedById", None)
+    out = moves.export_fribbels_save(save, [], {"items": [scanned], "heroes": []})
+    got = next(i for i in out["items"] if i["id"] == helmet["id"])
+    assert got["main"]["value"] == 3000 and got["level"] == 90
+    assert got["substats"][1] == {"type": "AttackPercent", "value": 9, "rolls": 0, "modified": True}
+    assert got["equippedById"] == helmet["equippedById"] and got["ingameEquippedId"] == helmet["ingameEquippedId"]
+    # Heroes wearing it in the plan point at the same, updated item.
+    ruele = next(h for h in out["heroes"] if h["id"] == "hero-ruele")
+    if "Helmet" in (ruele.get("equipment") or {}):
+        assert ruele["equipment"]["Helmet"]["main"]["value"] == 3000
+    # Without a scan nothing changes, and the save itself is never touched.
+    plain = moves.export_fribbels_save(save, [])
+    assert next(i for i in plain["items"] if i["id"] == helmet["id"])["main"] == old_main
+    assert save_dict["items"][[i["id"] for i in save_dict["items"]].index(helmet["id"])]["main"] == old_main

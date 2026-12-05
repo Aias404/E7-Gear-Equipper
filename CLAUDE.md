@@ -50,6 +50,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 - `moves.py`: moving a build from one optimizer hero to another, and heroes created in this app.
   - A move stores the exact item IDs it moves and the items it pushes off the target. It is applied on top of the save everywhere.
   - `export_fribbels_save` writes a Fribbels-loadable save (Importer → Save / Load optimizer data → Load data).
+    With a scan, each item (by `ingameId`) takes its current `SCANNED_FIELDS` (main, substats, rank, set, level, enhance, …) so reforges and substat changes reach Fribbels (the user 2026-12-05); assignments and `ingameEquippedId` stay the save's. Fribbels recomputes augmentedStats/reforge/WSS on Load and reads hero equipment back from items by ID.
   - Moves and created heroes drop out by themselves once Fribbels' autosave contains them (`valid_moves`, `valid_created`). They are never applied twice.
   - Fribbels only needs `{id, name, rarity, attribute, role, stars, equipment, builds}` for a new hero. The name must be in Fribbels' herodata.
 - `gamedata.py`: hero data (element, class, rarity, portrait) and icons (sets, gear, element, class), downloaded on demand from Fribbels' GitHub repo and cached.

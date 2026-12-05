@@ -188,13 +188,36 @@ def apply_moves(save: Save, moves: list) -> Save:
     return Save(path=save.path, heroes=heroes, items=items)
 
 
-def export_fribbels_save(save: Save, moves: list) -> dict:
-    """The optimizer save as Fribbels writes it, with the moves applied, ready to Load in Fribbels."""
+# What the game can change on an existing item: reforging raises every value, a substat change
+# swaps one stat for another (marked "modified"), enhancing adds rolls. Fribbels recomputes the
+# rest on Load (augmentedStats, reforgedStats, allowedMods, reforgeable, upgradeable, WSS), and
+# reads each hero's equipment back from the items by ID.
+SCANNED_FIELDS = ("main", "substats", "rank", "set", "gear", "level", "enhance", "name", "op")
+
+
+def _fresh_stats(raw: dict, fresh: dict | None) -> dict:
+    """The item with the stats it has in game now (from the latest scan), where the scan has it."""
+    if not fresh:
+        return raw
+    for key in SCANNED_FIELDS:
+        if key in fresh and fresh[key] not in (None, ""):
+            raw[key] = copy.deepcopy(fresh[key])
+    return raw
+
+
+def export_fribbels_save(save: Save, moves: list, scan: dict | None = None) -> dict:
+    """The optimizer save as Fribbels writes it, with the moves applied, ready to Load in Fribbels.
+    With a scan, every item it has (by in-game ID) gets its current stats, so reforges and
+    substat changes made in game since Fribbels' last import go into Fribbels too."""
     changes = _assignments(save, moves)
+    scanned = {str(d["ingameId"]): d for d in (scan or {}).get("items") or []
+               if isinstance(d, dict) and d.get("ingameId")}
     items = []
     by_id = {}
     for item in save.items:
         raw = copy.deepcopy(item.raw) if item.raw else {}
+        if item.ingame_id:
+            _fresh_stats(raw, scanned.get(str(item.ingame_id)))
         if item.id in changes:
             hid, name = changes[item.id]
             raw["equippedById"], raw["equippedByName"] = hid, name
@@ -210,6 +233,9 @@ def export_fribbels_save(save: Save, moves: list) -> dict:
                 if item.get("equippedById") == hero.id and item.get("gear") in GEAR_SLOTS:
                     equipment[item["gear"]] = item
             raw["equipment"] = equipment
+        elif isinstance(raw.get("equipment"), dict):
+            raw["equipment"] = {slot: by_id.get(str((it or {}).get("id")), it) if isinstance(it, dict) else it
+                                for slot, it in raw["equipment"].items()}
         heroes.append(raw)
     return {"heroes": heroes, "items": items}
 

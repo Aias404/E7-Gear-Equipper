@@ -668,7 +668,7 @@ def _make_handler(state: AppState):
             settings = state.settings()
             save = state.full_save(settings)
             active = moves.valid_moves(save, settings.get("moves") or [])
-            data = moves.export_fribbels_save(save, active)
+            data = moves.export_fribbels_save(save, active, scanner.load_scan())
             out = state.export_dir() / time.strftime("%Y-%m-%d-%H%M%S-e7ge-export.json")
             out.write_text(json.dumps(data), encoding="utf-8")
             self._json({"path": str(out), "moves": len(active), "heroes": len(data["heroes"]), "items": len(data["items"])})
