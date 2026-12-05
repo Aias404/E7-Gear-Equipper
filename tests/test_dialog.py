@@ -122,7 +122,7 @@ def test_run_finishes_a_slot_after_the_dialog(setup):
     turns = []
     real_look = e._look
 
-    def look(slot, clicked):  # the user presses Change, then Change in the dialog
+    def look(slot, clicked, *rest):  # the user presses Change, then Change in the dialog
         st = e.status()
         if st["state"] == "your turn":
             turns.append(st["step"]["kind"])
@@ -130,7 +130,7 @@ def test_run_finishes_a_slot_after_the_dialog(setup):
                 game.press_change()
             if turns.count("confirm") == 2:
                 game.confirm()
-        return real_look(slot, clicked)
+        return real_look(slot, clicked, *rest)
 
     e._look = look
     e.run()

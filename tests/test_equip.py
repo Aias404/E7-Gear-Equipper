@@ -174,14 +174,15 @@ class FakeInput:
         self.game.scroll(notches)
 
 
-def _equipper(game, ctx, mode="live", allow_change=False):
+def _equipper(game, ctx, mode="live", allow_change=False, one_change=False):
+    """one_change=False: the slot-by-slot loop (the fallback when one Change does nothing)."""
     np = pytest.importorskip("numpy")
     pytest.importorskip("cv2")
     pixels = np.full((840, 1493, 4), 80, np.uint8).tobytes()
     inp = FakeInput(game) if mode == "live" else None
     return equip.Equipper(lambda: ctx, mode=mode, inp=inp, grab=lambda: (1493, 840, pixels),
                           read=game.screen, sleep=lambda t: None, allow_change=allow_change,
-                          label=lambda img: getattr(game, "button", "Change")), inp
+                          label=lambda img: getattr(game, "button", "Change"), one_change=one_change), inp
 
 
 def test_live_run_does_every_step_and_stops_before_change(setup, monkeypatch):
@@ -206,12 +207,12 @@ def test_live_run_finishes_when_the_user_presses_change(setup):
     looks = []
     real_look = e._look
 
-    def look(slot, clicked):  # the user presses Change while the app waits
+    def look(slot, clicked, *rest):  # the user presses Change while the app waits
         if e.status()["state"] == "your turn":
             looks.append(1)
             if len(looks) == 2:
                 game.equipped = True
-        return real_look(slot, clicked)
+        return real_look(slot, clicked, *rest)
 
     e._look = look
     e.run()

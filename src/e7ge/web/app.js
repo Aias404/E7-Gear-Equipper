@@ -286,11 +286,12 @@ function equipBody(q) {
   const slots = `<div class="worn-check">${SLOTS.map((s) => {
     const v = st.slots[s];
     const m = v === "done" ? `<span class="ok">✓</span>` : v === "skipped" ? `<span class="muted">–</span>`
+      : v === "picked" ? `<span title="Picked; one Change at the end equips every picked piece">◌</span>`
       : st.slot === s && st.running ? `<span>…</span>` : `<span class="muted">·</span>`;
     return `<span>${s} ${m}</span>`;
   }).join("")}</div>`;
   const log = (st.log || []).slice(-8).reverse().map((l) =>
-    `<li>${esc(l.slot)}: ${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
+    `<li>${l.slot === "all" ? "" : esc(l.slot) + ": "}${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
   const learned = st.notchesPerRow ? "" : "";
   return head + now + err + resume + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
 }

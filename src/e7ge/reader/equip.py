@@ -4,6 +4,11 @@
 step for a slot (open its tab, sort by the locator's stat, scroll, click the item, press Change),
 or that the slot is finished, or that it must stop. `Equipper` runs the loop in a thread.
 
+One Change for all six (the user, 2026-12-05): picks made on different tabs add up, the preview in
+the middle shows them, and one Change (and its confirm dialog) equips them all. So the loop first
+picks the planned item slot by slot (`next_step` up to its "change" step), then `change_step`
+presses Change once. If that Change does nothing, the slots go one at a time as before.
+
 Two modes:
 - "guide": nothing is clicked. Each step is shown (marked on the picture) and the loop waits
   until the user has done it in the game. This checks the decisions without any risk.
@@ -47,12 +52,14 @@ SETTLE_TIMEOUT = 3.0
 HANDS_OFF = 1.5  # seconds between the game coming to the front and the first step
 START_TIMEOUT = 30.0  # waiting this long for the user to bring the game to the front stops the run
 USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
+AFTER_CHANGE_LOOKS = 10  # readings after Change without the dialog or a result: Change did nothing
 RESUMABLE = ("user", "game")  # who stopped a run that may go on from where it stopped
 
 
 @dataclass
 class Step:
     kind: str  # click / scroll / change / confirm (the dialog after Change) / wait / next_slot / stop
+    # (change_step also: repick, a pick the preview doesn't show; all_done, the one Change went through)
     why: str
     what: str = ""  # what is clicked, e.g. "tab:Weapon" (for the log and to spot repeats)
     x: int | None = None  # capture pixels
@@ -177,6 +184,45 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
                 sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), notches=notches, start=start)
 
 
+def change_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, picked: list,
+                pressed: bool = False) -> Step:
+    """The next step once the planned items of `picked` slots are picked: press Change once,
+    confirm the dialog, and see that it went through (nothing selected any more)."""
+    hero = ctx.hero
+    names = _names(picked)
+    if not shown.is_gear_list:
+        return Step("stop", "This isn't the Manage Equipment screen.")
+    if shown.covered:
+        if shown.dialog:
+            d = shown.dialog
+            cp = f" (CP {d['cpBefore']:,} → {d['cpAfter']:,})" if d.get("cpBefore") and d.get("cpAfter") else ""
+            return Step("confirm", f"Press Change in the game's confirm dialog{cp}.", "confirm",
+                        d["change"][0], d["change"][1])
+        return Step("wait", "Something lies over the game screen.", "covered")
+    if shown.details is None and not assist.same_hero(shown.hero, hero["name"]):
+        return Step("stop", f"The game shows another hero's equipment, not {hero['displayName']}'s.")
+    if pressed:
+        if shown.details is None:  # confirmed: the game went back to the Weapon tab, nothing selected
+            return Step("all_done", f"✓ {hero['displayName']} now wears the planned {names}.", done=True,
+                        equipped_now=True)
+        return Step("wait", "Waiting for the game after Change.", "after-change")
+    picks = shown.picks or {}
+    if any(picks.values()):
+        lost = [s for s in picked if not picks.get(s)]
+        if lost:
+            return Step("repick", f"The preview doesn't show the {lost[0].lower()} as picked: pick it again.", lost[0])
+    elif shown.details is None:  # no pick to be seen anywhere: make sure the last one is there
+        return Step("repick", f"No pick shows on the screen: pick the {picked[-1].lower()} again.", picked[-1])
+    sc = gearlist._Scale(shown.width, shown.height)
+    return Step("change", f"✓ Picked the planned {names}. Press Change once for all of them.", "change",
+                sc(CHANGE_AT[0]), sc(CHANGE_AT[1]))
+
+
+def _names(slots) -> str:
+    slots = [s.lower() for s in slots]
+    return slots[0] if len(slots) == 1 else ", ".join(slots[:-1]) + " and " + slots[-1]
+
+
 def worn_now(ctx: assist.HeroContext) -> dict:
     """{slot: in-game ID of what the hero wears now (by the scan), or None}: kept before a run, for Undo."""
     unit = ctx.hero.get("unitId")
@@ -229,7 +275,8 @@ class Equipper:
     """
 
     def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
-                 allow_change: bool = True, label=None, save_dir=None, on_finished=None, clock=time.monotonic, sleep=time.sleep):
+                 allow_change: bool = True, label=None, save_dir=None, on_finished=None, clock=time.monotonic, sleep=time.sleep,
+                 one_change: bool = True):
         from e7ge import screen
         if mode not in ("guide", "live"):
             raise ValueError("mode must be guide or live")
@@ -238,6 +285,7 @@ class Equipper:
         self._context, self.mode, self._inp = context, mode, inp
         self._grab, self._read = grab or screen.capture, read or gearlist.read_screen
         self._on_equipped, self._allow_change = on_equipped, allow_change
+        self._one_change = one_change  # pick all slots first, then one Change (see the module docstring)
         self._label = label or read_button_label  # what the Change button says, read before pressing it
         self._img = None
         self._on_finished = on_finished  # called with the status when every slot was gone through
@@ -328,6 +376,13 @@ class Equipper:
             if self._inp is not None:
                 self._wait_for_game()
                 self._inp.begin()
+            if self._one_change:
+                for slot in gearlist.SLOTS:
+                    if self._state["slots"].get(slot) not in ("done", "skipped", "picked"):
+                        self._slot(slot, pick=True)
+                picked = [s for s in gearlist.SLOTS if self._state["slots"].get(s) == "picked"]
+                if picked:
+                    self._change_all(picked)
             for slot in gearlist.SLOTS:
                 if self._state["slots"].get(slot) in ("done", "skipped"):  # a resumed run: decided before
                     continue
@@ -388,8 +443,9 @@ class Equipper:
                 return
             self._sleep(min(0.05, left))
 
-    def _look(self, slot: str, clicked_item: bool):
-        """Capture once the picture holds still, read it, and decide. Returns (reading, step)."""
+    def _look(self, slot: str | None, clicked_item: bool, decide=None):
+        """Capture once the picture holds still, read it, and decide (`next_step` for `slot`, or
+        `decide(reading)`). Returns (reading, step)."""
         from e7ge.reader import watch
         last, img, started = None, None, self._clock()
         while True:
@@ -403,6 +459,11 @@ class Equipper:
             self._wait(0.1)
         self._img = img
         shown = self._read(img)
+        if decide is not None:
+            step = decide(shown)
+            self._show(img, step)
+            self._keep(img, shown, step, slot or "all")
+            return shown, step
         step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
         done = self._tracker.feed(shown, self._context_now)
         if done is not None and done["slot"] == slot:
@@ -436,7 +497,8 @@ class Equipper:
                     "read": {"tab": shown.slot, "sortedByStat": shown.sorted_by_stat, "covered": shown.covered,
                              "dialog": bool(getattr(shown, "dialog", None)), "popup": shown.sort_popup,
                              "details": bool(shown.details), "heroPanel": bool(shown.hero_panel),
-                             "cells": len(shown.cells), "hero": shown.hero}}
+                             "cells": len(shown.cells), "hero": shown.hero,
+                             "picks": getattr(shown, "picks", None)}}
             with open(self._save_dir / "log.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(line) + "\n")
         except Exception:  # noqa: BLE001  saving must never stop a run
@@ -457,7 +519,9 @@ class Equipper:
         with self._lock:
             self._frame = frame
 
-    def _slot(self, slot: str) -> None:
+    def _slot(self, slot: str, pick: bool = False) -> None:
+        """Equip one slot; with `pick`, only pick its planned item (it's "picked" then) and leave
+        Change for `_change_all`."""
         self._context_now = self._context()
         self._equipped_slot = self._changed = None
         self._update(slot=slot)
@@ -478,6 +542,13 @@ class Equipper:
                     self._state["slots"][slot] = "done" if step.done else "skipped"
                 self._log(slot, step, "app")
                 return
+            if pick and step.kind == "change":  # the planned item is selected and checked: keep it picked
+                with self._lock:
+                    self._state["slots"][slot] = "picked"
+                self._log(slot, Step("picked", f"Picked the planned {slot.lower()}.", f"pick:{slot}"), "app")
+                return
+            if pick and step.kind == "confirm":
+                step = Step("stop", "The Change dialog came up before all the pieces were picked.")
             if step.kind == "stop":
                 if self.mode == "live":
                     raise Stop(step.why)
@@ -543,6 +614,92 @@ class Equipper:
                 clicked_item = True
             self._wait(SETTLE)
 
+    def _change_all(self, picked: list) -> None:
+        """Press Change once for every picked slot and confirm the dialog. If Change does nothing,
+        the picked slots are left undecided, so the run does them one at a time."""
+        self._context_now = self._context()
+        self._update(slot=None)
+        pressed = dialog_seen = False
+        waits, repicked, tries = 0, set(), Counter()
+
+        def decide(shown):
+            return change_step(shown, self._context_now, picked, pressed)
+
+        while True:
+            shown, step = self._look(None, False, decide)
+            self._update(step=step.as_dict(), message=step.why)
+            if step.kind == "all_done":
+                with self._lock:
+                    for slot in picked:
+                        self._state["slots"][slot] = "done"
+                for slot in picked:
+                    if self._on_equipped is not None:
+                        self._record(slot)
+                self._log("all", step, "app")
+                return
+            if step.kind == "stop":
+                if self.mode == "live":
+                    raise Stop(step.why)
+                self._await_user(None, step, False, decide)
+                continue
+            if step.kind == "repick":
+                if step.what in repicked:
+                    raise Stop(f"The {step.what.lower()} wouldn't stay picked.")
+                repicked.add(step.what)
+                self._log(step.what, step, "app")
+                with self._lock:
+                    self._state["slots"].pop(step.what, None)
+                self._slot(step.what, pick=True)
+                self._context_now = self._context()
+                self._update(slot=None)
+                continue
+            if step.kind == "wait":
+                waits += 1
+                if pressed and waits > AFTER_CHANGE_LOOKS:
+                    if dialog_seen:
+                        raise Stop("The pieces are still picked after the Change dialog: was it cancelled?")
+                    # Change did nothing (the game ignores it on an item the hero wears already):
+                    # go through the slots one at a time, which tells those cases apart.
+                    with self._lock:
+                        for slot in picked:
+                            self._state["slots"].pop(slot, None)
+                    self._log("all", Step("wait", "Change did nothing: going on one slot at a time."), "app")
+                    return
+                if not pressed and waits > MAX_SAME:
+                    raise Stop(step.why)
+                self._wait(0.3)
+                continue
+            if step.kind == "confirm":
+                dialog_seen = pressed = True
+            tries[step.key] += 1
+            if tries[step.key] > MAX_SAME:
+                raise Stop(f"Tried this {MAX_SAME} times without the expected result: {step.why}")
+            if self.mode == "guide" or not self._allow_change:
+                self._update(state="your turn")
+                self._log("all", step, "you")
+                if self._inp is not None and not self._paused:
+                    self._inp.hand_over()
+                    self._paused = True
+                self._await_user(None, step, False, decide)
+                pressed, waits = True, 0
+                self._update(state="running")
+                continue
+            if step.kind == "change":  # never press a button that isn't Change
+                label = (self._label(self._img) or "").strip()
+                if "change" not in label.lower():
+                    raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\", so it wasn't pressed.")
+            if self._paused:  # take the mouse back from the user before the next click
+                self._paused = False
+                self._update(message="Hands off the mouse: the app goes on…")
+                self._wait(HANDS_OFF)
+                self._inp.begin()
+                self._wait_for_game()
+                continue
+            self._act(step)
+            self._log("all", step, "app")
+            pressed, waits = True, 0
+            self._wait(SETTLE)
+
     def _record(self, slot: str) -> None:
         """Save the equip in the scan. A failure there is noted, not a reason to stop equipping."""
         try:
@@ -557,13 +714,13 @@ class Equipper:
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
 
-    def _await_user(self, slot: str, step: Step, clicked_item: bool) -> None:
+    def _await_user(self, slot: str | None, step: Step, clicked_item: bool, decide=None) -> None:
         """Wait until the screen calls for a different step (the user did it, or did something else).
         While something lies over the screen (the dialog after Change, say), keep waiting."""
         started = self._clock()
         while self._clock() - started < USER_TIMEOUT:
             self._wait(0.2)
-            shown, new = self._look(slot, clicked_item or step.what.startswith("item:"))
+            shown, new = self._look(slot, clicked_item or step.what.startswith("item:"), decide)
             if new.kind == "stop":
                 if new.why != step.why:
                     self._update(message=f"{step.why} (Now: {new.why} Waiting…)")

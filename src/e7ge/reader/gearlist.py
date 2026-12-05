@@ -70,6 +70,7 @@ class GearListScreen:
     hero_panel: dict | None = None  # the hero's gear and stats, when no item is selected
     dialog: dict | None = None  # the confirm dialog after Change, when it's the thing on top (read_change_dialog)
     pending: bool = False  # the left side is still moving, so it wasn't read yet (watch mode)
+    picks: dict | None = None  # {slot: picked} from the preview squares in the middle (read_picks)
 
     def as_dict(self) -> dict:
         return {"width": self.width, "height": self.height, "isGearList": self.is_gear_list, "slot": self.slot,
@@ -115,6 +116,7 @@ def read_screen(img) -> GearListScreen:
     screen.sort_popup = read_sort_popup(img, sc)
     if screen.sort_popup is None:  # the open list covers the top rows of the grid
         screen.cells = read_cells(img, sc)
+    screen.picks = read_picks(img, sc)
     screen.details = read_details(img, sc)
     if screen.details is None:  # the details panel takes the place of the hero's gear and stats
         screen.hero_panel = read_hero_panel(img, sc)
@@ -265,6 +267,24 @@ def read_sort_popup(img, sc) -> dict | None:
         y = SORT_ROW_Y + SORT_ROW_PITCH * (k % 6)
         descending = bright((right - 43, y - 15, right - 8, y + 15)) > bright((right - 78, y - 15, right - 43, y + 15))
     return {"stat": stat, "picked": True, "descending": descending}
+
+
+# The preview in the middle: the hero's six squares as they will be after Change. Picks made on
+# different tabs add up (seen on Bunny Girl Maid Cecilia, 2026-12-05); a picked slot's square is in
+# full colour (white "+15" text and highlights), the others are darkened (brightest pixel about 150).
+PICK_X0, PICK_W, PICK_Y = (458, 571, 684), 92, ((168, 255), (278, 365))
+PICK_WHITE = 225  # a pixel this bright (brightest channel) only shows on a picked square
+PICK_MIN = 0.001  # share of such pixels a picked square has at least
+
+
+def read_picks(img, sc) -> dict:
+    """{slot: True if that slot has a pick waiting for Change}."""
+    out = {}
+    for n, slot in enumerate(SLOTS):
+        x0, (y0, y1) = PICK_X0[n % 3], PICK_Y[n // 3]
+        part = _crop(img, sc.box((x0 + 4, y0 + 4, x0 + PICK_W - 4, y1 - 4)))
+        out[slot] = bool(part.size) and float((part.max(axis=2) >= PICK_WHITE).mean()) >= PICK_MIN
+    return out
 
 
 # The hero's gear (top left, Weapon/Helmet/Armor over Necklace/Ring/Boots) and stats column.

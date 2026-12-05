@@ -37,7 +37,7 @@ On a hero's page, the **Equip in game** box has these buttons:
 
 | Button | Clicks in the game? | What it does |
 |---|---|---|
-| **Equip** | Yes | Puts the hero's whole plan on, slot by slot. |
+| **Equip** | Yes | Puts the hero's whole plan on: picks the planned piece on each tab, then presses **Change** once for all of them. |
 | **Guide me** | No | Shows one step at a time. You do it, the app checks it and shows the next step. |
 | **Read screen** | No | Reads the game once: where the planned item of the open tab is, and whether the selected item is the right one. |
 | **↩ Undo** | Yes | Shows up after a run. Puts back what the hero wore before. Pieces taken from other heroes go to the inventory. |
