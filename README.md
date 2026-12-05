@@ -105,7 +105,7 @@ For each ticked hero the app goes back to the hero screen, opens **Search**, typ
 
 - Two heroes with the same name both show up in the search. The app tells them apart by the gear they wear (rank and set of each square, against your scan). If it can't, it skips that hero.
 - A hero that can't be finished (an item that isn't the planned one, say) is marked ✗ and the run goes on with the next. Three in a row stop the run.
-- A screen the app doesn't know (daily reset, lost connection) stops the run. So do **F12**, moving the mouse, and **Stop**. Every equip is saved in the scan as it happens, so you can simply press **Start** again later: heroes that are done no longer show up.
+- A screen the app doesn't know for more than about 5 seconds (daily reset, lost connection) stops the run. So do **F12**, moving the mouse, and **Stop**. Every equip is saved in the scan as it happens, so you can simply press **Start** again later: heroes that are done no longer show up.
 - **↩ Undo equip** on a hero's page works for heroes done this way too.
 - Pictures of the run are kept in `%LOCALAPPDATA%\E7GearEquipper\screens\fleet-<date and time>\` (the last 5 runs).
 

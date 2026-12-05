@@ -44,6 +44,7 @@ PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
 
 TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
 MAX_SAME = 3
+UNKNOWN_LOOKS, UNKNOWN_PAUSE = 10, 0.5  # an unknown screen for ~5 s (a transition is shorter) stops the run
 MAX_SCROLLS = 6
 MAX_STEPS = 60  # navigating to one hero never takes this many steps
 MAX_FAILED = 3  # this many heroes in a row not finished: stop the run
@@ -427,8 +428,17 @@ class Fleet:
                 else:
                     self._log(step, "app")
                     return
+            if step.kind == "stop" and step.what == "unknown":
+                # Between two screens the game can show a mix (seen 2026-12-05: the hero's name already in
+                # the title over Manage Equipment's layout), so look again for a while before giving up.
+                tries["unknown"] += 1
+                if tries["unknown"] > UNKNOWN_LOOKS:
+                    raise Lost(step.why)
+                self._wait(UNKNOWN_PAUSE)
+                continue
+            tries["unknown"] = 0
             if step.kind == "stop":
-                raise (Lost if step.what == "unknown" else Stop)(step.why)
+                raise Stop(step.why)
             key = step.key if step.kind != "scroll" else ("scroll",)
             tries[key] += 1
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME

@@ -293,6 +293,19 @@ def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
     fleet.run()
     st = fleet.status()
     assert [h["state"] for h in st["heroes"]] == ["failed", "done"]
+    # a moment between two screens (unknown for a read or two) is waited out
+    game = NavGame(heroes)
+    reads = [0]
+    plain = game.read
+
+    def flaky(img=None):
+        reads[0] += 1
+        return NavScreen(1493, 840, "unknown", "< Aki") if reads[0] in (2, 3) else plain(img)
+
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet._read = flaky
+    fleet.run()
+    assert fleet.status()["heroes"][0]["state"] == "done"
     game = NavGame(heroes)
     game.lost = True
     fleet, inp = _fleet(game, ["u:r1", "u:z1"])
