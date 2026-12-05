@@ -274,3 +274,33 @@ def test_server_runs_the_guide_and_explains_a_missing_input_layer(save_file, mon
     monkeypatch.setitem(sys.modules, "e7ge.inputs", None)  # not installed
     with pytest.raises(RuntimeError, match="input layer"):
         state.equip_start(hero["key"], "live", grab=lambda: (1493, 840, pixels), read=lambda img: shown)
+
+
+def test_live_run_waits_for_the_game_to_come_to_the_front(setup, monkeypatch):
+    items, ordered, target, ctx = setup
+
+    class Stopped(Exception):
+        def __init__(self, reason):
+            super().__init__(reason)
+            self.reason = reason
+
+    e, inp = _equipper(FakeGame(items, target), ctx)
+    calls = []
+
+    def check():
+        calls.append(1)
+        if len(calls) < 3:
+            raise Stopped("not_in_front")
+
+    inp.check = check
+    monkeypatch.setattr(equip, "USER_TIMEOUT", 0.0)
+    e.run()
+    assert inp.began and inp.log  # started once the game was in front
+
+    e, inp = _equipper(FakeGame(items, target), ctx)
+    inp.check = lambda: (_ for _ in ()).throw(Stopped("not_in_front"))
+    now = [0.0]
+    e._clock = lambda: now[0]
+    e._sleep = lambda t: now.__setitem__(0, now[0] + 5)
+    e.run()
+    assert "front" in e.status()["message"] and not inp.began
