@@ -379,6 +379,7 @@ class Equipper:
         tries: Counter = Counter()
         clicked_item = False
         prev_scroll = None
+        last_kind = None  # the app's last action in this slot
         while True:
             shown, step = self._look(slot, clicked_item)
             if prev_scroll is not None:
@@ -424,9 +425,13 @@ class Equipper:
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
             if step.kind == "change":  # never press a button that isn't Change (e.g. Unequip on a worn item)
                 label = (self._label(self._img) or "").strip()
-                if "unequip" in label.lower() or "remove" in label.lower():
+                # The game ignores Change on an item the hero already wears (seen 2026-12-05): no dialog,
+                # the item stays selected. So Change pressed and still asked for means it's worn already.
+                worn = last_kind == "change"
+                if worn or "unequip" in label.lower() or "remove" in label.lower():
+                    why = "Change did nothing, so it's on this hero already" if worn else f"the button says {label}"
                     step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} already wears the planned "
-                                             f"{slot.lower()} (the button says {label}).", done=True, equipped_now=True)
+                                             f"{slot.lower()} ({why}).", done=True, equipped_now=True)
                     if self._on_equipped is not None:
                         self._on_equipped(self._context_now.target(slot))
                     with self._lock:
@@ -443,6 +448,7 @@ class Equipper:
                 self._wait_for_game()
                 continue  # read again: the screen may have changed meanwhile
             self._act(step)
+            last_kind = step.kind
             self._log(slot, step, "app")
             if step.kind in ("change", "confirm"):
                 self._changed = slot

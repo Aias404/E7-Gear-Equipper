@@ -203,3 +203,17 @@ def test_another_button_text_stops_before_pressing(setup):
     e.run()
     st = e.status()
     assert st["state"] == "stopped" and "Enhance" in st["message"] and ("click", *equip.CHANGE_AT) not in inp.log
+
+
+def test_change_doing_nothing_means_the_hero_wears_it(setup):
+    """The game ignores Change on an item the hero already wears: no dialog, still selected."""
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    game.press_change = lambda: None
+    e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
+    e.run()
+    st = e.status()
+    assert st["slots"]["Weapon"] == "done" and recorded == [target] and st["state"] == "finished"
+    assert inp.log.count(("click", *equip.CHANGE_AT)) == 1
