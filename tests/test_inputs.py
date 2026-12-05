@@ -166,6 +166,19 @@ def test_calls_outside_a_run_are_refused():
     assert fake.events == []
 
 
+def test_waiting_for_the_game_before_begin():
+    inp, fake, _ = _input()
+    fake.front = False
+    with pytest.raises(Stopped) as e:
+        inp.check()  # usable before begin() to wait for the user to click the game
+    assert e.value.reason == "not_in_front"
+    fake.front = True
+    with inp:  # begin() clears the earlier stop
+        inp.check()
+        inp.click(1, 1)
+    assert ("down",) in fake.events
+
+
 def test_stop_button_from_outside():
     inp, fake, _ = _input()
     with inp:
