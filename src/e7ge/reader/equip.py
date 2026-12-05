@@ -48,7 +48,7 @@ USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the ru
 
 @dataclass
 class Step:
-    kind: str  # click / scroll / change / wait / next_slot / stop
+    kind: str  # click / scroll / change / confirm (the dialog after Change) / wait / next_slot / stop
     why: str
     what: str = ""  # what is clicked, e.g. "tab:Weapon" (for the log and to spot repeats)
     x: int | None = None  # capture pixels
@@ -81,6 +81,11 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
     if not shown.is_gear_list:
         return Step("stop", "This isn't the Manage Equipment screen.")
     if shown.covered:
+        if shown.dialog:
+            d = shown.dialog
+            cp = f" (CP {d['cpBefore']:,} → {d['cpAfter']:,})" if d.get("cpBefore") and d.get("cpAfter") else ""
+            return Step("confirm", f"Press Change in the game's confirm dialog{cp}.", "confirm",
+                        d["change"][0], d["change"][1])
         return Step("stop", "Something lies over the game screen (a dialog or a popup?).")
     if not assist.same_hero(shown.hero, hero["name"]):
         return Step("stop", f"The game shows another hero's equipment, not {hero['displayName']}'s.")
@@ -186,6 +191,8 @@ class Equipper:
         self._grab, self._read = grab or screen.capture, read or gearlist.read_screen
         self._on_equipped, self._allow_change = on_equipped, allow_change
         self._clock, self._sleep = clock, sleep
+        self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
+        self._equipped_slot = None  # the slot it was seen for, until the loop takes it
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -305,6 +312,17 @@ class Equipper:
             self._wait(0.1)
         shown = self._read(img)
         step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
+        done = self._tracker.feed(shown, self._context_now)
+        if done is not None and done["slot"] == slot:
+            if done["ok"]:
+                self._equipped_slot = slot
+            else:
+                sq = done["square"]
+                step = Step("stop", f"✗ The Change dialog closed, but the hero's {slot.lower()} square doesn't look "
+                                    f"like the planned item (read: {sq.get('rank') or '?'} {sq.get('set') or ''}).")
+        if self._equipped_slot == slot:  # the game went back to the Weapon tab: don't reopen this slot's tab
+            step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} now wears the planned "
+                                     f"{slot.lower()} (seen after the Change dialog).", done=True, equipped_now=True)
         self._show(img, step)
         return shown, step
 
@@ -315,7 +333,7 @@ class Equipper:
             out = img.copy()
             if step.x is not None:
                 r = max(8, round(img.shape[1] / 60))
-                colour = (0, 160, 255) if step.kind == "change" else (60, 200, 60)
+                colour = (0, 160, 255) if step.kind in ("change", "confirm") else (60, 200, 60)
                 cv2.circle(out, (step.x, step.y), r, colour, max(2, r // 4))
             frame = watch._jpeg(out)
         except ImportError:  # tests without OpenCV
@@ -325,6 +343,7 @@ class Equipper:
 
     def _slot(self, slot: str) -> None:
         self._context_now = self._context()
+        self._equipped_slot = None
         self._update(slot=slot)
         tries: Counter = Counter()
         clicked_item = False
@@ -353,8 +372,8 @@ class Equipper:
                     raise Stop(step.why)
                 self._wait(0.3)
                 continue
-            if self.mode == "guide" or (step.kind == "change" and not self._allow_change):
-                if step.kind == "change":
+            if self.mode == "guide" or (step.kind in ("change", "confirm") and not self._allow_change):
+                if step.kind in ("change", "confirm"):
                     self._update(state="your turn", message=step.why + " You do this click yourself (and confirm if the "
                                  "game asks) until we've tested it together.")
                 self._log(slot, step, "you")
@@ -376,7 +395,7 @@ class Equipper:
             self._wait(SETTLE)
 
     def _act(self, step: Step) -> None:
-        if step.kind in ("click", "change"):
+        if step.kind in ("click", "change", "confirm"):
             self._inp.click(step.x, step.y)
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
