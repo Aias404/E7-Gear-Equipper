@@ -81,6 +81,48 @@ def cmd_list(args) -> int:
     return 0
 
 
+def cmd_input_test(args) -> int:
+    """Hover over the slot tabs and the Change button, then click the six tabs (never Change)."""
+    import time
+    from e7ge import inputs, screen
+
+    try:
+        inp = inputs.Input(dry_run=not args.live)
+        w, h = screen.window_size()
+    except (screen.ScreenError, inputs.InputError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    mode = "LIVE: the mouse will move" + (" and click the six slot tabs" if not args.no_clicks else "")
+    print(f"Game picture {w} x {h}. {mode if args.live else 'Dry run: nothing is sent.'}")
+    print("Open a hero's Manage Equipment screen. F12 or moving the mouse stops the test.")
+    if args.live:
+        print(f"Click the game window to bring it to the front (waiting up to {args.wait} s)...")
+        end = time.monotonic() + args.wait
+        while not inp.backend.in_front():
+            if time.monotonic() > end:
+                print("The game never came to the front. Nothing was sent.", file=sys.stderr)
+                return 1
+            time.sleep(0.1)
+        print("Game in front. Hands off the mouse: starting in 2 s.")
+        time.sleep(2)
+    try:
+        log = inputs.run_test(inp, w, h, click_tabs=not args.no_clicks)
+    except inputs.Stopped as e:
+        print(e)
+        log, code = inp.log, 2
+    except inputs.InputError as e:
+        print(e, file=sys.stderr)
+        log, code = inp.log, 1
+    else:
+        code = 0
+    for step in log:
+        if step["action"] in ("move", "click"):
+            print(f"  {step['action']:<5} {step.get('label', ''):<9} game ({step['x']}, {step['y']})"
+                  f" -> screen ({step['screenX']}, {step['screenY']})")
+    print("Done." if code == 0 else "Not finished.")
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="e7ge", description="Show the gear plan from Fribbels' Epic 7 Optimizer.")
     parser.add_argument("--version", action="version", version=__version__)
@@ -99,6 +141,12 @@ def main(argv: list[str] | None = None) -> int:
     lst.add_argument("--no-scan", action="store_true", help="ignore the app's own scan, use only the save")
     lst.add_argument("--width", type=int, default=5, help="items per row in the in-game gear list (default 5)")
     lst.set_defaults(func=cmd_list)
+
+    test = sub.add_parser("input-test", help="check clicks land right: hover the slot tabs, click them (never Change)")
+    test.add_argument("--live", action="store_true", help="really move and click (default: dry run, sends nothing)")
+    test.add_argument("--no-clicks", action="store_true", help="only hover, don't click the tabs")
+    test.add_argument("--wait", type=int, default=20, help="seconds to wait for the game to come to the front")
+    test.set_defaults(func=cmd_input_test)
 
     args = parser.parse_args(argv)
     if not args.command:

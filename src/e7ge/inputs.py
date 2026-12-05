@@ -1,0 +1,422 @@
+"""Clicks, wheel scrolls, drags and a few keys for the Epic Seven window (roadmap step 7).
+
+Positions are game-picture pixels: the game window's client area, the same space as a capture
+(`screen.capture`). They are turned into screen pixels with ClientToScreen when each action
+runs, so a moved window, a second monitor to the left (negative screen x) and Windows' display
+scaling all work.
+
+Safety, checked before every step and every few milliseconds in between (a watcher thread):
+- F12 (the stop key) stops everything.
+- Live: the user moving the mouse more than `MOUSE_SLACK` px from where this layer last put
+  it stops everything.
+- Live: the game must be the window in front. This layer never brings it forward.
+- A position outside the game picture is refused.
+Once stopped, every further call raises `Stopped` until `begin()` is called again.
+
+Dry run (the default) sends nothing: every step is only written to `log`.
+
+Windows only for real input (ctypes, standard library). Tests use `FakeBackend`.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+
+MOUSE_SLACK = 4  # px the cursor may drift from where we put it before we count it as the user's
+WATCH_PERIOD = 0.015  # s between the watcher thread's looks at F12 and the mouse
+STEP = 0.01  # s: waits are cut into steps this long, with a check after each
+PAUSE = 0.06  # s between the parts of a click (move, press, release)
+WHEEL_DELTA = 120
+
+VK = {"esc": 0x1B, "enter": 0x0D, "f12": 0x7B}
+KEYS = ("esc", "enter")  # the only keys `key()` may send
+
+
+class InputError(RuntimeError):
+    """An action was refused; the message says why, for the user."""
+
+
+class Stopped(InputError):
+    """The run was stopped: by the stop key, the user's mouse, or the game window."""
+
+    MESSAGES = {
+        "stop_key": "Stopped: you pressed F12.",
+        "mouse_moved": "Stopped: you moved the mouse.",
+        "not_in_front": "Stopped: Epic Seven isn't the window in front.",
+        "window_gone": "Stopped: the Epic Seven window is gone or minimised.",
+    }
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(self.MESSAGES.get(reason, f"Stopped: {reason}."))
+
+
+# --- backends: where the input actually goes ---
+
+class FakeBackend:
+    """A pretend game window and mouse, for tests. Records what would have been sent."""
+
+    def __init__(self, client=(1493, 840), origin=(100, 50), cursor=(0, 0)):
+        self.client, self.origin = tuple(client), tuple(origin)
+        self.cursor_pos = tuple(cursor)
+        self.front, self.gone, self.stop_down = True, False, False
+        self.events = []  # ("move", x, y) / ("down",) / ("up",) / ("wheel", delta) / ("key", vk)
+
+    def client_rect(self):
+        if self.gone:
+            raise Stopped("window_gone")
+        return (*self.origin, *self.client)
+
+    def in_front(self) -> bool:
+        return self.front and not self.gone
+
+    def cursor(self):
+        return self.cursor_pos
+
+    def key_down(self, vk: int) -> bool:
+        return self.stop_down
+
+    def move(self, x, y):
+        self.cursor_pos = (x, y)
+        self.events.append(("move", x, y))
+
+    def button(self, down: bool):
+        self.events.append(("down",) if down else ("up",))
+
+    def wheel(self, delta: int):
+        self.events.append(("wheel", delta))
+
+    def key(self, vk: int):
+        self.events.append(("key", vk))
+
+
+class Win32Backend:
+    """SendInput into the window titled "Epic Seven". All positions are physical screen pixels."""
+
+    def __init__(self):
+        from e7ge import screen
+        self._screen = screen
+        ctypes, wintypes, user32, _ = screen._win32()
+        self.ctypes, self.wintypes, self.user32 = ctypes, wintypes, user32
+        for name, args, res in (
+            ("GetForegroundWindow", [], wintypes.HWND),
+            ("GetCursorPos", [ctypes.POINTER(wintypes.POINT)], wintypes.BOOL),
+            ("SetCursorPos", [ctypes.c_int, ctypes.c_int], wintypes.BOOL),
+            ("GetAsyncKeyState", [ctypes.c_int], ctypes.c_short),
+            ("GetSystemMetrics", [ctypes.c_int], ctypes.c_int),
+            ("MapVirtualKeyW", [wintypes.UINT, wintypes.UINT], wintypes.UINT),
+            ("GetAncestor", [wintypes.HWND, wintypes.UINT], wintypes.HWND),
+        ):
+            getattr(user32, name).argtypes, getattr(user32, name).restype = args, res
+        self._types()
+
+    def _types(self):
+        ctypes, w = self.ctypes, self.wintypes
+        ULONG_PTR = ctypes.c_size_t
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("mouseData", w.DWORD), ("dwFlags", w.DWORD),
+                        ("time", w.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", w.WORD), ("wScan", w.WORD), ("dwFlags", w.DWORD), ("time", w.DWORD),
+                        ("dwExtraInfo", ULONG_PTR)]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [("uMsg", w.DWORD), ("wParamL", w.WORD), ("wParamH", w.WORD)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", w.DWORD), ("u", _U)]
+
+        self.INPUT, self.MOUSEINPUT, self.KEYBDINPUT = INPUT, MOUSEINPUT, KEYBDINPUT
+        self.user32.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+        self.user32.SendInput.restype = w.UINT
+
+    def _dpi(self):
+        return self._screen._DpiAware(self.ctypes, self.user32)
+
+    def _hwnd(self):
+        try:
+            return self._screen._find(self.user32)
+        except self._screen.ScreenError:
+            raise Stopped("window_gone") from None
+
+    def client_rect(self):
+        with self._dpi():
+            hwnd = self._hwnd()
+            rect, origin = self.wintypes.RECT(), self.wintypes.POINT(0, 0)
+            self.user32.GetClientRect(hwnd, self.ctypes.byref(rect))
+            self.user32.ClientToScreen(hwnd, self.ctypes.byref(origin))
+            return origin.x, origin.y, rect.right, rect.bottom
+
+    def in_front(self) -> bool:
+        hwnd = self._hwnd()
+        fg = self.user32.GetForegroundWindow()
+        return bool(fg) and (fg == hwnd or self.user32.GetAncestor(fg, 2) == hwnd)  # GA_ROOT
+
+    def cursor(self):
+        with self._dpi():
+            p = self.wintypes.POINT()
+            self.user32.GetCursorPos(self.ctypes.byref(p))
+            return p.x, p.y
+
+    def key_down(self, vk: int) -> bool:
+        return bool(self.user32.GetAsyncKeyState(vk) & 0x8000)
+
+    def _send(self, *inputs):
+        arr = (self.INPUT * len(inputs))(*inputs)
+        if self.user32.SendInput(len(inputs), arr, self.ctypes.sizeof(self.INPUT)) != len(inputs):
+            raise InputError("Windows refused the input (is the game running as administrator?).")
+
+    def _mouse(self, flags, dx=0, dy=0, data=0):
+        return self.INPUT(0, self.INPUT._fields_[1][1](mi=self.MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)))
+
+    def move(self, x, y):
+        MOVE, ABSOLUTE, VIRTUALDESK = 0x0001, 0x8000, 0x4000
+        with self._dpi():
+            g = self.user32.GetSystemMetrics
+            vx, vy, vw, vh = g(76), g(77), g(78), g(79)  # the whole virtual desktop
+            nx = round((x - vx) * 65535 / max(1, vw - 1))
+            ny = round((y - vy) * 65535 / max(1, vh - 1))
+            self._send(self._mouse(MOVE | ABSOLUTE | VIRTUALDESK, nx, ny))
+            if self.cursor() != (x, y):  # rounding on odd desktop sizes: put it exactly
+                self.user32.SetCursorPos(x, y)
+
+    def button(self, down: bool):
+        self._send(self._mouse(0x0002 if down else 0x0004))  # LEFTDOWN / LEFTUP
+
+    def wheel(self, delta: int):
+        self._send(self._mouse(0x0800, data=delta))  # WHEEL
+
+    def key(self, vk: int):
+        SCANCODE, KEYUP = 0x0008, 0x0002
+        scan = self.user32.MapVirtualKeyW(vk, 0)
+        U = self.INPUT._fields_[1][1]
+        down = self.INPUT(1, U(ki=self.KEYBDINPUT(0, scan, SCANCODE, 0, 0)))
+        up = self.INPUT(1, U(ki=self.KEYBDINPUT(0, scan, SCANCODE | KEYUP, 0, 0)))
+        self._send(down, up)
+
+
+# --- the layer ---
+
+class Input:
+    """Safe input for the game. Use as `with Input(dry_run=False) as inp: inp.click(x, y)`.
+
+    dry_run (default True) sends nothing and only logs. `log` holds one dict per step."""
+
+    def __init__(self, backend=None, dry_run: bool = True, stop_key: str = "f12",
+                 sleep=time.sleep, clock=time.monotonic, pause: float = PAUSE, watch: bool = True):
+        self.backend = backend if backend is not None else Win32Backend()
+        self.dry_run, self.stop_vk = dry_run, VK[stop_key.lower()]
+        self.sleep, self.clock, self.pause, self.watch = sleep, clock, pause, watch
+        self.log: list = []
+        self.stopped: Stopped | None = None
+        self._expected = None  # where we last left the cursor (screen px)
+        self._lock = threading.RLock()
+        self._running = False
+        self._thread = None
+
+    # -- starting and stopping --
+
+    def begin(self) -> "Input":
+        self.stopped = None
+        self._expected = self.backend.cursor()
+        self._running = True
+        if self.watch:
+            self._thread = threading.Thread(target=self._watch, name="e7ge-input-watch", daemon=True)
+            self._thread.start()
+        self._note("begin")
+        return self
+
+    def end(self) -> None:
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+            self._thread = None
+        self._note("end", stopped=self.stopped.reason if self.stopped else None)
+
+    def __enter__(self):
+        return self.begin()
+
+    def __exit__(self, *exc):
+        self.end()
+
+    def stop(self, reason: str) -> None:
+        """Stop from outside (e.g. a Stop button on the page)."""
+        if self.stopped is None:
+            self.stopped = Stopped(reason)
+
+    def _watch(self):
+        while self._running and self.stopped is None:
+            try:
+                self._look()
+            except Stopped as e:
+                self.stop(e.reason)
+            except Exception:  # noqa: BLE001  a failed look must not kill the stop key
+                pass
+            time.sleep(WATCH_PERIOD)
+
+    def _look(self):
+        """F12 and the mouse; holds the lock so it never looks halfway through our own move."""
+        if self.backend.key_down(self.stop_vk):
+            raise Stopped("stop_key")
+        if self.dry_run:
+            return
+        with self._lock:
+            if self._expected is not None:
+                cx, cy = self.backend.cursor()
+                ex, ey = self._expected
+                if abs(cx - ex) > MOUSE_SLACK or abs(cy - ey) > MOUSE_SLACK:
+                    raise Stopped("mouse_moved")
+
+    def check(self) -> None:
+        """Raise Stopped if anything says stop. Call it between reads; every action calls it too."""
+        if not self._running:
+            raise InputError("Input isn't started: use `with Input(...)` or call begin().")
+        if self.stopped is None:
+            try:
+                self._look()
+                if not self.dry_run and not self.backend.in_front():
+                    raise Stopped("not_in_front")
+            except Stopped as e:
+                self.stop(e.reason)
+        if self.stopped is not None:
+            raise self.stopped
+
+    def wait(self, seconds: float) -> None:
+        """Sleep, checking every few milliseconds so F12 works while waiting."""
+        end = self.clock() + seconds
+        self.check()
+        while (left := end - self.clock()) > 0:
+            self.sleep(min(STEP, left))
+            self.check()
+
+    # -- positions --
+
+    def to_screen(self, x, y) -> tuple:
+        """Game-picture pixels → screen pixels. Refuses a point outside the game."""
+        ox, oy, w, h = self.backend.client_rect()
+        if not (0 <= x < w and 0 <= y < h):
+            raise InputError(f"({x}, {y}) is outside the game picture ({w} × {h}).")
+        return ox + int(round(x)), oy + int(round(y))
+
+    # -- actions --
+
+    def _note(self, action, **info):
+        self.log.append({"action": action, "dryRun": self.dry_run, "t": round(self.clock(), 3), **info})
+
+    def _move_to(self, sx, sy):
+        self.check()
+        if self.dry_run:
+            return
+        with self._lock:
+            self.backend.move(sx, sy)
+            self._expected = (sx, sy)
+            got = self.backend.cursor()
+            if abs(got[0] - sx) > 1 or abs(got[1] - sy) > 1:
+                self.stop("cursor_misplaced")
+                raise InputError(f"The cursor went to {got}, not {(sx, sy)}: display scaling may be off.")
+
+    def _release(self):
+        if not self.dry_run:
+            with self._lock:
+                self.backend.button(False)
+
+    def move(self, x, y) -> None:
+        sx, sy = self.to_screen(x, y)
+        self._note("move", x=x, y=y, screenX=sx, screenY=sy)
+        self._move_to(sx, sy)
+
+    def click(self, x, y) -> None:
+        sx, sy = self.to_screen(x, y)
+        self._note("click", x=x, y=y, screenX=sx, screenY=sy)
+        self._move_to(sx, sy)
+        self.wait(self.pause)
+        if self.dry_run:
+            return
+        with self._lock:
+            self.backend.button(True)
+        try:
+            self.wait(self.pause)
+        finally:
+            self._release()  # never leave the button held down, even when stopped
+
+    def scroll(self, x, y, notches: int) -> None:
+        """Mouse wheel over a point. Positive notches scroll the list down (wheel towards you)."""
+        sx, sy = self.to_screen(x, y)
+        self._note("scroll", x=x, y=y, screenX=sx, screenY=sy, notches=notches)
+        self._move_to(sx, sy)
+        step = -WHEEL_DELTA if notches > 0 else WHEEL_DELTA
+        for _ in range(abs(int(notches))):
+            self.wait(self.pause)
+            if not self.dry_run:
+                with self._lock:
+                    self.backend.wheel(step)
+
+    def drag(self, x0, y0, x1, y1, duration: float = 0.4) -> None:
+        """Press at one point, move in small steps to another, release."""
+        a, b = self.to_screen(x0, y0), self.to_screen(x1, y1)
+        self._note("drag", x=x0, y=y0, toX=x1, toY=y1, screenX=a[0], screenY=a[1], duration=duration)
+        self._move_to(*a)
+        self.wait(self.pause)
+        if self.dry_run:
+            return
+        with self._lock:
+            self.backend.button(True)
+        try:
+            steps = max(2, int(duration / 0.02))
+            for i in range(1, steps + 1):
+                self.wait(duration / steps)
+                self._move_to(round(a[0] + (b[0] - a[0]) * i / steps), round(a[1] + (b[1] - a[1]) * i / steps))
+            self.wait(self.pause)
+        finally:
+            self._release()
+
+    def key(self, name: str) -> None:
+        name = name.lower()
+        if name not in KEYS:
+            raise InputError(f"The key {name!r} isn't allowed.")
+        self._note("key", key=name)
+        self.check()
+        if not self.dry_run:
+            with self._lock:
+                self.backend.key(VK[name])
+        self.wait(self.pause)
+
+
+# --- the first live test: hover over the slot tabs and the Change button, click the tabs ---
+
+def test_points(width: int, height: int) -> list:
+    """(label, x, y) in game-picture pixels for the Manage Equipment screen at this size."""
+    from e7ge.reader import gearlist
+    s = width / gearlist.REF_W
+    ty = (gearlist.TAB_Y[0] + gearlist.TAB_Y[1]) / 2
+    pts = [(slot, x * s, ty * s) for slot, x in zip(gearlist.SLOTS, gearlist.TAB_X)]
+    x0, y0, x1, y1 = gearlist.CHANGE_BUTTON
+    pts.append(("Change", (x0 + x1) / 2 * s, (y0 + y1) / 2 * s))
+    return [(label, round(x), round(y)) for label, x, y in pts]
+
+
+def run_test(inp: Input, width: int, height: int, click_tabs: bool = True, dwell: float = 0.6) -> list:
+    """Hover over each tab and the Change button, then click each slot tab (never Change).
+    Leaves the Weapon tab open. Returns the log."""
+    points = test_points(width, height)
+    with inp:
+        for label, x, y in points:
+            inp.move(x, y)
+            inp.log[-1]["label"] = label
+            inp.wait(dwell)
+        if click_tabs:
+            for label, x, y in points:
+                if label == "Change":
+                    continue  # never
+                inp.click(x, y)
+                inp.log[-1]["label"] = label
+                inp.wait(dwell)
+            inp.click(*points[0][1:])
+            inp.log[-1]["label"] = points[0][0]
+    return inp.log
