@@ -79,3 +79,19 @@ def test_old_saves_without_ingame_data_still_load():
     hero = build_overview(save)["heroes"][0]
     boots = next(s for s in hero["slots"] if s["slot"] == "Boots")
     assert boots["status"] == "not_scanned"
+
+
+def test_write_json_retries_a_file_that_is_briefly_locked(monkeypatch):
+    from e7ge import appdata
+    real, calls = appdata.os.replace, []
+
+    def flaky(src, dst):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(5, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(appdata.os, "replace", flaky)
+    monkeypatch.setattr(appdata.time, "sleep", lambda t: None)
+    appdata.write_json("x.json", {"a": 1})
+    assert appdata.read_json("x.json") == {"a": 1} and len(calls) == 3
