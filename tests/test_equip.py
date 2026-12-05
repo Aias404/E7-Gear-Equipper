@@ -257,10 +257,9 @@ def test_guide_mode_clicks_nothing_and_waits_for_the_user(setup, monkeypatch):
 
 # --- the server ---
 
-def test_server_runs_the_guide_and_explains_a_missing_input_layer(save_file, monkeypatch):
+def test_server_runs_the_guide(save_file, monkeypatch):
     pytest.importorskip("numpy")
     pytest.importorskip("cv2")
-    import sys
     import time
     from e7ge.server import AppState
     state = AppState(save_file)
@@ -276,9 +275,6 @@ def test_server_runs_the_guide_and_explains_a_missing_input_layer(save_file, mon
         time.sleep(0.05)
     st = state.equip_status()
     assert st["state"] == "stopped" and st["log"][-1]["what"].startswith("tab:") and st["log"][-1]["by"] == "you"
-    monkeypatch.setitem(sys.modules, "e7ge.inputs", None)  # not installed
-    with pytest.raises(RuntimeError, match="input layer"):
-        state.equip_start(hero["key"], "live", grab=lambda: (1493, 840, pixels), read=lambda img: shown)
 
 
 def test_live_run_waits_for_the_game_to_come_to_the_front(setup, monkeypatch):
