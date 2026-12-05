@@ -274,9 +274,8 @@ class Input:
                     raise Stopped("mouse_moved")
 
     def check(self) -> None:
-        """Raise Stopped if anything says stop. Call it between reads; every action calls it too."""
-        if not self._running:
-            raise InputError("Input isn't started: use `with Input(...)` or call begin().")
+        """Raise Stopped if anything says stop. Call it between reads; every action calls it too.
+        Before begin() it can be used to wait for the game to come to the front (begin() clears it)."""
         if self.stopped is None:
             try:
                 self._look()
@@ -309,7 +308,12 @@ class Input:
     def _note(self, action, **info):
         self.log.append({"action": action, "dryRun": self.dry_run, "t": round(self.clock(), 3), **info})
 
+    def _started(self):
+        if not self._running:
+            raise InputError("Input isn't started: use `with Input(...)` or call begin().")
+
     def _move_to(self, sx, sy):
+        self._started()
         self.check()
         if self.dry_run:
             return
@@ -380,6 +384,7 @@ class Input:
         name = name.lower()
         if name not in KEYS:
             raise InputError(f"The key {name!r} isn't allowed.")
+        self._started()
         self._note("key", key=name)
         self.check()
         if not self.dry_run:
