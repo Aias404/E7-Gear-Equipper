@@ -123,14 +123,7 @@ The app uses only Python's standard library, plus the optional packages above. T
 
 ## Thanks to Fribbels
 
-This app wouldn't exist without **[Fribbels](https://github.com/fribbels)** and his [Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer). It uses his work in several ways:
-
-- the builds come from his optimizer's save file;
-- loading gear works like his auto importer and uses his decoding server;
-- the "Find it" positions are a port of his item locator;
-- hero data and icons are downloaded from his repository. They aren't copied into this one, and the screenshots above leave them out.
-
-All credit for the optimizer, the importer and the decoding server goes to him. If this is useful to you, give [his repository](https://github.com/fribbels/Fribbels-Epic-7-Optimizer) a star. This app is for personal use: it relies on his server, so ask Fribbels before sharing it.
+This app wouldn't exist without **[Fribbels](https://github.com/fribbels)** and his [Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer).
 
 ### PS 
 Also much thanks for mister Claude, without it I couldn't have done this project
