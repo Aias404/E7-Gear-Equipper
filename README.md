@@ -127,6 +127,7 @@ Both work on the hero's whole plan, slot by slot: open the slot's tab, sort Subs
 For each ticked hero the app goes back to the hero screen, opens **Search**, types the hero's name, clicks the hero's card, makes sure the gearing page (2nd icon on the left) is open, presses **Manage Equipment** and then does what **Equip for me** does. Pieces planned for this hero are taken from other heroes when needed.
 
 - Two heroes with the same name both show up in the search. The app tells them apart by the gear they wear (mainly the rank of each piece, against your scan). If it can't, it skips that hero.
+- If a filter (element or class) is still on in the game's hero list, the search finds nobody: the run stops and says so. Set the filter back to **All** and start again.
 - A hero that can't be finished (an item that isn't the planned one, say) is marked ✗ and the run goes on with the next. Three in a row stop the run.
 - A screen the app doesn't know for more than about 5 seconds (daily reset, lost connection) stops the run. So do **F12**, moving the mouse, and **Stop**. Every equip is saved in the scan as it happens, so you can simply press **Start** again later: heroes that are done no longer show up.
 - **↩ Undo equip** on a hero's page works for heroes done this way too.

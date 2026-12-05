@@ -39,6 +39,8 @@ CLEAR_AT = (1074, 176)  # the ✖ at the end of the text field
 GO = (1120, 150, 1265, 200)  # the green Search button next to it
 GO_AT = (1192, 176)
 CARDS = (1150, 270, 1475, 735)  # the hero list (cards with names)
+FILTER_ICON = (1200, 95, 1232, 122)  # the filter icon left of "Level": white while a filter is on (0.65 vs 0.00)
+FILTER_AT = (1245, 108)  # GUESS: the filter button
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
 
@@ -61,11 +63,14 @@ class NavScreen:
     popup: bool = False  # the search box is open
     text: str | None = None  # what the search box holds ("" when empty)
     cards: list = field(default_factory=list)  # [(name as read, x, y)] in the hero list, top to bottom
+    filter_on: bool = False  # an element/class filter is on (its icon is white)
+    no_heroes: bool = False  # the list says "There are no Heroes to display."
     gear: gearlist.GearListScreen | None = None  # the reading of Manage Equipment
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "title": self.title, "page": self.page, "filtered": self.filtered,
                 "popup": self.popup, "text": self.text, "cards": [c[0] for c in self.cards],
+                "filterOn": self.filter_on, "noHeroes": self.no_heroes,
                 "hero": self.gear.hero if self.gear else None}
 
 
@@ -113,10 +118,12 @@ def read_nav(img, read_gear=None) -> NavScreen:
         shown.text = "" if match._norm(text) in ("", PLACEHOLDER) else text
         return shown
     shown.filtered = _frac(img, sc, SEARCH_BUTTON, _white) >= 0.5
+    shown.filter_on = _frac(img, sc, FILTER_ICON, _white) >= 0.3
     x0, y0 = sc.box(CARDS)[:2]
     for line in ocr.read(gearlist._crop(img, sc.box(CARDS)), scale=scale):
         shown.cards.append((line.text, round(x0 + (line.x + line.right) / 2), round(y0 + line.cy)))
     shown.cards.sort(key=lambda c: c[2])
+    shown.no_heroes = "noheroes" in match._norm(" ".join(c[0] for c in shown.cards))
     return shown
 
 
@@ -212,6 +219,12 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
         _, x, y = cards[goal.pick]
         nth = f" (number {goal.pick + 1} of the heroes with that name)" if goal.pick or len(cards) > 1 else ""
         return Step("click", f"Click {goal.name}'s card in the hero list{nth}.", f"card:{goal.pick}", x, y)
+    if shown.no_heroes and (goal.searched or not shown.filtered):
+        if shown.filter_on:
+            return Step("stop", f"No hero shows up for {goal.name}: a filter (element or class) is on in the hero "
+                                "list. Turn it off in the game and start again.", "filter")
+        if goal.searched:
+            return Step("stop", f"The game found no hero called {goal.name}.")
     if shown.filtered:
         if goal.searched:
             if cards:
@@ -469,7 +482,7 @@ class Fleet:
                 continue
             tries["unknown"] = 0
             if step.kind == "stop":
-                raise Stop(step.why)
+                raise (Lost if step.what == "filter" else Stop)(step.why)  # a filter hides every hero
             key = step.key if step.kind != "scroll" else ("scroll",)
             tries[key] += 1
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME

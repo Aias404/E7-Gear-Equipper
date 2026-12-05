@@ -376,3 +376,40 @@ def test_long_names_cut_on_cards_and_the_title_after_a_search():
 
 def test_hero_panel_set_badges_need_a_near_certain_match():
     assert gearlist.HERO_SET_MIN >= 0.4
+
+
+def test_a_filter_that_hides_the_hero_stops_the_run(monkeypatch):
+    shown = _hero("Straze", filtered=True, cards=["There are no Heroes", "to display."])
+    shown.no_heroes, shown.filter_on = True, True
+    step = nav_step(shown, Goal("Last Rider Krau", searched=True))
+    assert step.kind == "stop" and step.what == "filter" and "filter" in step.why
+    shown.filter_on = False
+    step = nav_step(shown, Goal("Last Rider Krau", searched=True))
+    assert step.kind == "stop" and "no hero called" in step.why
+    # read from the picture: the white filter icon and the list's message
+    from e7ge.reader import ocr
+    img = _image(1)
+    x0, y0, x1, y1 = navigate.FILTER_ICON
+    img[y0:y1, x0:x1] = 235
+    cx0, cy0, cx1, cy1 = navigate.CARDS
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [ocr.Line(t, (ocr.Word(t, 10, 10 + 30 * k, 50, 20),))
+                                                            for k, t in enumerate(["There are no Heroes", "to display."])]
+                        if im.shape[:2] == (cy1 - cy0, cx1 - cx0) else [])
+    shown = navigate.read_nav(img)
+    assert shown.filter_on and shown.no_heroes
+    # the run stops (it would hide every hero)
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
+    game = NavGame(heroes)
+    plain = game.read
+
+    def hidden(img=None):
+        s = plain(img)
+        if s.kind == "hero" and not s.popup:
+            s.cards, s.no_heroes, s.filter_on, s.title = [], True, True, "< Aki"  # nothing found: the old hero stays
+        return s
+    fleet, inp = _fleet(game, ["u:r1", "u:z1"])
+    fleet._read = hidden
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "stopped" and "filter" in st["message"]
+    assert [h["state"] for h in st["heroes"]] == ["stopped", "queued"]
