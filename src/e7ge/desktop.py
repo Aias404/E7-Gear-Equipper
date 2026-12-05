@@ -309,6 +309,8 @@ def icon_file(folder: Path) -> Path:
 def launcher() -> tuple:
     """(program, arguments, working folder) that start the app with no console window."""
     exe = Path(sys.executable)
+    if getattr(sys, "frozen", False):  # the release exe starts the app by itself
+        return str(exe), "", str(exe.parent)
     pythonw = exe.with_name("pythonw.exe")
     src = Path(__file__).resolve().parent.parent
     return str(pythonw if pythonw.is_file() else exe), "-m e7ge", str(src)

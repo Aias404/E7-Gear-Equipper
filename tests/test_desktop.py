@@ -187,3 +187,19 @@ def test_strip_is_shown_and_hidden_through_pywebview():
     clock.t = desktop.LINGER + 1
     guard.tick()
     assert calls == ["show", "hide"]
+
+
+def test_launcher_of_the_release_exe_is_the_exe_itself(monkeypatch, tmp_path):
+    exe = tmp_path / "E7GearEquipper.exe"
+    monkeypatch.setattr(desktop.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(desktop.sys, "executable", str(exe))
+    assert desktop.launcher() == (str(exe), "", str(tmp_path))
+
+
+def test_selftest_reports_missing_packages(capsys):
+    from e7ge.cli import main
+
+    code = main(["selftest"])
+    out = capsys.readouterr().out
+    assert "ok      web/index.html" in out
+    assert code == (1 if "FAILED" in out else 0)

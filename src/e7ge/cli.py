@@ -88,6 +88,32 @@ def cmd_shortcut(args) -> int:
     return 0
 
 
+def cmd_selftest(args) -> int:
+    """Imports everything the app loads later on, so a release exe that misses a package fails its build."""
+    import importlib
+    from importlib import resources
+
+    from e7ge.reader import REQUIREMENTS
+
+    modules = ["webview", "scapy.all", *REQUIREMENTS.values()]
+    failed = []
+    for name in modules + (["webview.platforms.winforms"] if sys.platform == "win32" else []):
+        try:
+            importlib.import_module(name)
+            print(f"ok      {name}")
+        except Exception as e:  # noqa: BLE001 - any failure counts
+            print(f"FAILED  {name}: {type(e).__name__}: {e}")
+            failed.append(name)
+    page = resources.files("e7ge") / "web" / "index.html"
+    if page.is_file():
+        print("ok      web/index.html")
+    else:
+        print("FAILED  web/index.html is missing")
+        failed.append("web")
+    print(f"E7 Gear Equipper {__version__}: {'all good' if not failed else f'{len(failed)} failed'}")
+    return 1 if failed else 0
+
+
 def cmd_list(args) -> int:
     path = _save_path(args.save)
     try:
@@ -184,6 +210,9 @@ def main(argv: list[str] | None = None) -> int:
     lst.add_argument("--no-scan", action="store_true", help="ignore the app's own scan, use only the save")
     lst.add_argument("--width", type=int, default=5, help="items per row in the in-game gear list (default 5)")
     lst.set_defaults(func=cmd_list)
+
+    st = sub.add_parser("selftest", help="check every package the app needs can be loaded (used by the release build)")
+    st.set_defaults(func=cmd_selftest)
 
     sc = sub.add_parser("shortcut", help="put an E7 Gear Equipper shortcut on the desktop and in the Start menu")
     sc.set_defaults(func=cmd_shortcut)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "e7-gear-equipper"
-version = "0.1.0"
+version = "1.0.0"
 description = "Scans your Epic Seven gear, shows the plan from Fribbels' Epic 7 Optimizer and where to find each item in game."
 readme = "README.md"
 requires-python = ">=3.15"
@@ -17,6 +17,7 @@ reader = ["numpy", "opencv-python-headless", "winrt-runtime", "winrt-Windows.Med
           "winrt-Windows.Foundation.Collections"]
 desktop = ["pywebview>=6"]
 dev = ["pytest>=8"]
+build = ["pyinstaller>=6.20"]
 
 [project.scripts]
 e7ge = "e7ge.cli:main"
