@@ -9,3 +9,4 @@ dist/
 autosave.json
 *-export.json
 *.png
+!docs/images/*.png
