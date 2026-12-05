@@ -1,0 +1,555 @@
+"""Going from one hero's Manage Equipment screen to the next hero's, and equipping several heroes in a row.
+
+The way through the game (the user, 2026-12-05, and captures of the screens):
+Manage Equipment → "<" (top left) → the hero screen. Its left column of icons picks the page; the
+gearing page is the 2nd icon. On it: the hero list on the right, a Search button above it, and the
+Manage Equipment button at the bottom. Search opens a box: type the name, press the green Search,
+and the list shows only heroes whose name contains the text (the button above the list then reads
+"Cancel"). Clicking a card shows that hero.
+
+`read_nav` reads a capture into a `NavScreen`; `nav_step` is pure and gives the one next step towards
+the goal hero, like `equip.next_step` does for a slot. Two heroes of the same name (duplicates) both
+show in the list; which card is which is found out on their Manage Equipment screen, from the gear
+they wear (`which_twin`). `Fleet` runs it all in a thread: for each hero, go there and run `Equipper`.
+
+Positions are measured at 1493×840 on captures of 2026-12-05. Positions marked GUESS aren't measured.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+
+from e7ge.reader import assist, gearlist, match
+from e7ge.reader.equip import Step
+
+BACK_AT = (43, 40)  # "<" at the top left, on every screen here
+PAGE_ICON_Y = (113, 200, 292, 377)  # the hero screen's left column of page icons
+PAGE_ICON_X = (10, 95)
+GEAR_PAGE = 1  # the gearing page (2nd icon from the top)
+MANAGE_AT = (670, 745)  # the Manage Equipment button (gearing page)
+SEARCH_AT = (1112, 108)  # the button above the hero list: "Search", or "Cancel" while the list is filtered
+SEARCH_BUTTON = (1050, 92, 1180, 124)  # it's white while it reads "Cancel"
+INPUT = (745, 150, 1050, 200)  # the search box's text field (white)
+INPUT_AT = (900, 176)
+CLEAR_AT = (1074, 176)  # the ✖ at the end of the text field
+GO = (1120, 150, 1265, 200)  # the green Search button next to it
+GO_AT = (1192, 176)
+CARDS = (1150, 270, 1475, 735)  # the hero list (cards with names)
+CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
+PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
+
+TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
+MAX_SAME = 3
+MAX_SCROLLS = 6
+MAX_STEPS = 60  # navigating to one hero never takes this many steps
+MAX_FAILED = 3  # this many heroes in a row not finished: stop the run
+
+
+@dataclass
+class NavScreen:
+    width: int
+    height: int
+    kind: str  # gear_list / hero / unknown
+    title: str = ""  # the text top left: "Manage Equipment", or the hero's name on the hero screen
+    page: int | None = None  # the hero screen's open page (index of the lit left icon)
+    filtered: bool = False  # the hero list shows a search result ("Cancel" above it)
+    popup: bool = False  # the search box is open
+    text: str | None = None  # what the search box holds ("" when empty)
+    cards: list = field(default_factory=list)  # [(name as read, x, y)] in the hero list, top to bottom
+    gear: gearlist.GearListScreen | None = None  # the reading of Manage Equipment
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "title": self.title, "page": self.page, "filtered": self.filtered,
+                "popup": self.popup, "text": self.text, "cards": [c[0] for c in self.cards],
+                "hero": self.gear.hero if self.gear else None}
+
+
+def _frac(img, sc, box, test) -> float:
+    import numpy as np
+    part = gearlist._crop(img, sc.box(box)).astype(int)
+    if part.size == 0:
+        return 0.0
+    b, g, r = part[:, :, 0], part[:, :, 1], part[:, :, 2]
+    return float(np.mean(test(b, g, r)))
+
+
+def lit_page(img, sc) -> int | None:
+    """The hero screen's open page: exactly one icon of the left column has the bright blue background
+    (measured about 0.36 of the area against 0.00 for the others). None: not the hero screen."""
+    lit = [_frac(img, sc, (PAGE_ICON_X[0], y - 30, PAGE_ICON_X[1], y + 30), lambda b, g, r: (b > 150) & (b > r + 60))
+           for y in PAGE_ICON_Y]
+    on = [k for k, v in enumerate(lit) if v >= 0.2]
+    if len(on) != 1 or any(v > 0.05 for k, v in enumerate(lit) if k != on[0]):
+        return None
+    return on[0]
+
+
+def _white(b, g, r):
+    return (b > 190) & (g > 190) & (r > 190)
+
+
+def read_nav(img, read_gear=None) -> NavScreen:
+    """Read a BGR capture: which screen it is, and what navigating needs from it."""
+    from e7ge.reader import ocr
+    h, w = img.shape[:2]
+    sc = gearlist._Scale(w, h)
+    scale = max(1.0, 1.5 / sc.s)
+    title = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(TITLE)), scale=scale))
+    if "manage equipment" in title.lower():
+        return NavScreen(w, h, "gear_list", title, gear=(read_gear or gearlist.read_screen)(img))
+    page = lit_page(img, sc)
+    if page is None:
+        return NavScreen(w, h, "unknown", title)
+    shown = NavScreen(w, h, "hero", title, page=page)
+    shown.popup = _frac(img, sc, INPUT, _white) >= 0.5 and \
+        _frac(img, sc, GO, lambda b, g, r: (g > r + 40) & (g > b + 40)) >= 0.1
+    if shown.popup:  # it covers the button and part of the list
+        text = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(INPUT)), scale=scale))
+        shown.text = "" if match._norm(text) in ("", PLACEHOLDER) else text
+        return shown
+    shown.filtered = _frac(img, sc, SEARCH_BUTTON, _white) >= 0.5
+    x0, y0 = sc.box(CARDS)[:2]
+    for line in ocr.read(gearlist._crop(img, sc.box(CARDS)), scale=scale):
+        shown.cards.append((line.text, round(x0 + (line.x + line.right) / 2), round(y0 + line.cy)))
+    shown.cards.sort(key=lambda c: c[2])
+    return shown
+
+
+def _words(text: str) -> list:
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def name_is(read: str, name: str, more_after: bool = False) -> bool:
+    """Whether text read off the screen is exactly this hero's name. A stray character or two from an
+    icon before it is fine; a longer name that contains it ("Taranor Guard" for "Ran") is not. The last
+    word may be cut short where a card's portrait covers it, if two whole words came before.
+    `more_after`: words after the name are fine (the stars after the name on Manage Equipment)."""
+    got, want = _words(read), _words(name)
+    if not got or not want:
+        return False
+    for start in range(len(got)):
+        if any(len(w) > 1 for w in got[:start]):
+            break
+        rest = got[start:]
+        if rest[:len(want)] == want and (more_after or all(len(w) <= 1 for w in rest[len(want):])):
+            return True
+        n = len(rest)
+        if 3 <= n <= len(want) and rest[:n - 1] == want[:n - 1] and len(rest[-1]) >= 2 and \
+                want[n - 1].startswith(rest[-1]):
+            return True
+    return False
+
+
+@dataclass
+class Goal:
+    """The hero to reach and what was done on the way (kept by the runner, read by `nav_step`)."""
+    name: str
+    pick: int = 0  # which of the cards with this name to take (duplicates)
+    searched: bool = False  # the green Search was pressed for this name
+    card_clicked: bool = False  # the card `pick` was clicked
+
+
+def nav_step(shown: NavScreen, goal: Goal) -> Step:
+    """The one next step towards the goal hero's Manage Equipment screen. kind "arrived" once there."""
+    sc = gearlist._Scale(shown.width, shown.height)
+
+    def click(at, what, why):
+        return Step("click", why, what, sc(at[0]), sc(at[1]))
+
+    if shown.kind == "unknown":
+        return Step("stop", "The game shows a screen the app doesn't know (daily reset? connection lost?).",
+                    "unknown")
+    if shown.kind == "gear_list":
+        gear = shown.gear
+        if gear.covered:
+            return Step("stop", "Something lies over the Manage Equipment screen (a dialog or a popup?).")
+        if not gear.hero.strip():
+            return Step("wait", "Couldn't read the hero's name yet.", "read-name")
+        if name_is(gear.hero, goal.name, more_after=True):
+            if goal.card_clicked or goal.pick == 0:
+                return Step("arrived", f"On {goal.name}'s Manage Equipment screen.")
+        return click(BACK_AT, "back", "Go back to the hero screen.")
+
+    if shown.popup:
+        if not shown.text:
+            st = click(INPUT_AT, "search:type", f"Type {goal.name} into the search box.")
+            st.kind = "type"
+            return st
+        if match._norm(shown.text) == match._norm(goal.name):
+            return click(GO_AT, "search:go", "Press Search.")
+        return click(CLEAR_AT, "search:clear", f"Clear the search box (it says {shown.text}).")
+
+    if name_is(shown.title, goal.name) and goal.card_clicked:
+        if shown.page != GEAR_PAGE:
+            return click((sum(PAGE_ICON_X) // 2, PAGE_ICON_Y[GEAR_PAGE]), "page:gear",
+                         "Open the gearing page (2nd icon on the left).")
+        return click(MANAGE_AT, "manage", "Press Manage Equipment.")
+    cards = [c for c in shown.cards if name_is(c[0], goal.name)]
+    if len(cards) > goal.pick:
+        _, x, y = cards[goal.pick]
+        nth = f" (number {goal.pick + 1} of the heroes with that name)" if goal.pick or len(cards) > 1 else ""
+        return Step("click", f"Click {goal.name}'s card in the hero list{nth}.", f"card:{goal.pick}", x, y)
+    if shown.filtered:
+        if goal.searched:
+            if cards:
+                return Step("stop", f"The hero list has only {len(cards)} {goal.name}, the app was looking for "
+                                    f"number {goal.pick + 1}.")
+            return Step("scroll", f"Look further down the hero list for {goal.name}.", "cards:scroll",
+                        sc(CARDS_SCROLL_AT[0]), sc(CARDS_SCROLL_AT[1]), notches=2)
+        return click(SEARCH_AT, "search:cancel", "Clear the earlier search (Cancel).")
+    return click(SEARCH_AT, "search:open", "Open Search.")
+
+
+def unit_signature(items: list, unit_id: str) -> dict:
+    """{slot: (rank, setKey)} of what a unit wears by the scan (None for an empty slot)."""
+    worn = {slot: None for slot in gearlist.SLOTS}
+    for item in items:
+        if item.ingame_equipped_id == unit_id and item.gear in worn:
+            worn[item.gear] = (item.rank, (item.set or "")[:-3].lower())
+    return worn
+
+
+def gear_score(panel: dict, worn: dict) -> int:
+    """How well the hero's six squares (as read) fit a unit's gear by the scan: +1 for a fit, -1 for a
+    contradiction, 0 when a square couldn't be read."""
+    score = 0
+    for slot in gearlist.SLOTS:
+        square = (panel.get("worn") or {}).get(slot) or {}
+        item = worn.get(slot)
+        if item is None:
+            score += 1 if square.get("rank") is None else -1
+            continue
+        fits = match.square_matches(square, {"rank": item[0], "setKey": item[1]})
+        score += 0 if fits is None else (1 if fits else -1)
+    return score
+
+
+def which_twin(panel: dict, twins: dict) -> str | None:
+    """Which of the units with the same name the Manage Equipment screen shows, from the gear the hero
+    wears: {unitId: signature}. None when the gear doesn't tell them apart."""
+    scores = {u: gear_score(panel, sig) for u, sig in twins.items()}
+    best = max(scores.values())
+    top = [u for u, s in scores.items() if s == best]
+    return top[0] if len(top) == 1 else None
+
+
+def heroes_to_change(heroes: list) -> list:
+    """Overview heroes with planned gear that can be put on in the game now (in the inventory or on
+    another hero), and who are in the scan."""
+    return [h for h in heroes if h.get("unitId") and any(s.get("status") in ("on_other_hero", "in_inventory")
+                                                          for s in h.get("slots") or [])]
+
+
+class Lost(Exception):
+    """The game shows a screen the app doesn't know: the whole run stops."""
+
+
+class Fleet:
+    """Equips several heroes in a row (live only): for each, go to its Manage Equipment screen, then
+    run an `Equipper` there.
+
+    `context(key)` gives a fresh HeroContext; `make_equipper(key, save_dir)` an Equipper in live mode
+    with the same input layer. A run stops on an unknown screen (daily reset, connection lost), on F12,
+    a mouse move, the game leaving the front, or the page's Stop; what was equipped so far is saved in
+    the scan as it happens. A hero that can't be finished is noted and the run goes on with the next.
+    """
+
+    def __init__(self, keys: list, context, make_equipper, inp, grab=None, read=None, save_dir=None,
+                 clock=time.monotonic, sleep=time.sleep):
+        from e7ge import screen
+        self._keys, self._context, self._make, self._inp = list(keys), context, make_equipper, inp
+        self._grab, self._read = grab or screen.capture, read or read_nav
+        self._save_dir, self._saved = save_dir, 0
+        self._clock, self._sleep = clock, sleep
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._equipper = None
+        self._picks = {}  # unitId -> which card of its name it was (duplicates), a first guess next time
+        self._img = None
+        self._frame = None
+        heroes = []
+        for key in self._keys:
+            ctx = context(key)
+            heroes.append({"key": key, "name": ctx.hero["displayName"], "state": "queued", "message": None,
+                           "slots": {}})
+        self._state = {"running": False, "state": "starting", "message": None, "current": None, "heroes": heroes,
+                       "step": None, "log": [], "seq": 0, "error": None}
+
+    # --- thread and status ---
+    def start(self) -> None:
+        self._stop.clear()
+        self._thread = threading.Thread(target=self.run, name="e7ge-fleet", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        eq = self._equipper
+        if eq is not None:
+            eq.stop()
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def status(self) -> dict:
+        with self._lock:
+            out = dict(self._state)
+            out["heroes"] = [dict(h) for h in out["heroes"]]
+            out["log"] = list(out["log"][-40:])
+        eq = self._equipper
+        out["equip"] = eq.status() if eq is not None else None
+        return out
+
+    def frame(self) -> bytes | None:
+        eq = self._equipper
+        if eq is not None and eq.running:
+            return eq.frame()
+        with self._lock:
+            return self._frame
+
+    def _update(self, **kw) -> None:
+        with self._lock:
+            self._state.update(kw)
+            self._state["seq"] += 1
+
+    def _hero(self, n: int, **kw) -> None:
+        with self._lock:
+            self._state["heroes"][n].update(kw)
+            self._state["seq"] += 1
+
+    # --- the run ---
+    def run(self) -> None:
+        from e7ge.reader.equip import Stop
+        self._update(running=True, state="running")
+        failed_in_row = 0
+        try:
+            self._wait_for_game()
+            self._inp.begin()
+            for n, key in enumerate(self._keys):
+                self._update(current=key)
+                ok = self._one(n, key)
+                failed_in_row = 0 if ok else failed_in_row + 1
+                if failed_in_row >= MAX_FAILED:
+                    raise Stop(f"{MAX_FAILED} heroes in a row couldn't be finished, so the run stops here.")
+            done = sum(h["state"] == "done" for h in self._state["heroes"])
+            self._update(state="finished", current=None, step=None,
+                         message=f"Finished: {done} of {len(self._keys)} heroes wear their planned gear.")
+        except (Stop, Lost) as e:
+            self._update(state="stopped", message=str(e) + " What was equipped so far is saved.")
+        except Exception as e:  # noqa: BLE001  the input layer's Stopped lands here too
+            name = type(e).__name__
+            if name == "Stopped":
+                self._update(state="stopped", message=str(e) + " What was equipped so far is saved.")
+            else:
+                self._update(state="stopped", error=f"{name}: {e}")
+        finally:
+            for h in self._state["heroes"]:
+                if h["state"] in ("going", "equipping"):
+                    self._hero(self._state["heroes"].index(h), state="stopped")
+            self._update(running=False)
+
+    def _one(self, n: int, key: str) -> bool:
+        """Go to one hero and equip it. False: the hero couldn't be finished (the run goes on)."""
+        from e7ge.reader.equip import Stop
+        ctx = self._context(key)
+        name = ctx.hero["name"]
+        twins = {u: unit_signature(ctx.items, u) for u, nm in ctx.unit_names.items()
+                 if nm and match._norm(nm) == match._norm(name)}
+        self._hero(n, state="going", message=f"Going to {ctx.hero['displayName']}.")
+        try:
+            self._go(n, ctx, twins)
+        except Stop as e:
+            self._hero(n, state="failed", message=str(e))
+            return False
+        self._hero(n, state="equipping", message=None)
+        sub = self._save_dir / f"hero-{n + 1:02d}" if self._save_dir is not None else None
+        eq = self._make(key, sub)
+        self._equipper = eq
+        eq.run()  # in this thread; it catches its own stops and says why in its status
+        st = eq.status()
+        slots = dict(st.get("slots") or {})
+        if st.get("state") == "finished":
+            ok = all(slots.get(s.get("slot")) == "done" for s in ctx.hero.get("slots") or []
+                     if s.get("status") in ("on_other_hero", "in_inventory"))
+            self._hero(n, state="done" if ok else "partly", message=st.get("message"), slots=slots)
+            return True
+        self._hero(n, state="failed", message=st.get("message") or st.get("error"), slots=slots)
+        if self._stop.is_set():
+            raise Stop("Stopped from the page.")
+        if st.get("stoppedBy") in ("user", "game"):
+            raise Stop(st.get("message") or "Stopped.")
+        return False
+
+    def _go(self, n: int, ctx, twins: dict) -> None:
+        """Reach the hero's Manage Equipment screen (the right one of duplicates)."""
+        from e7ge.reader.equip import Stop
+        goal = Goal(ctx.hero["name"])
+        if len(twins) > 1:  # start with the card this unit had last time, else one not known to be another's
+            known = {u: p for u, p in self._picks.items() if u in twins}
+            goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
+        tries: Counter = Counter()
+        tried = set()  # cards of this name found to be another unit
+        unit = ctx.hero.get("unitId")
+        for _ in range(MAX_STEPS):
+            shown, step = self._look(goal)
+            self._update(step=step.as_dict(), message=step.why)
+            if step.kind == "arrived":
+                if len(twins) > 1:
+                    gear = shown.gear
+                    if gear.details is not None or not gear.hero_panel:
+                        step = Step("wait", "An item is selected, so the hero's gear can't be compared.", "twin")
+                    else:
+                        seen = which_twin(gear.hero_panel, twins)
+                        if seen is None:
+                            raise Stop(f"Can't tell the {ctx.hero['name']}s apart by the gear they wear.")
+                        if seen != unit:
+                            if goal.card_clicked:  # (not when the run started on this screen)
+                                tried.add(goal.pick)
+                                self._picks[seen] = goal.pick
+                            others = {p for u, p in self._picks.items() if u in twins and u != unit}
+                            left = [p for p in range(len(twins)) if p not in tried and p not in others]
+                            if not left:
+                                raise Stop(f"None of the {ctx.hero['name']} cards was {ctx.hero['displayName']}.")
+                            goal.pick, goal.card_clicked = left[0], False
+                            self._log(step, "app", note=f"another {ctx.hero['name']}: try card {goal.pick + 1}")
+                            sc = gearlist._Scale(shown.width, shown.height)
+                            step = Step("click", "That's the other hero of the same name: go back.", "back",
+                                        sc(BACK_AT[0]), sc(BACK_AT[1]))
+                        else:
+                            self._picks[unit] = goal.pick
+                            self._log(step, "app")
+                            return
+                else:
+                    self._log(step, "app")
+                    return
+            if step.kind == "stop":
+                raise (Lost if step.what == "unknown" else Stop)(step.why)
+            key = step.key if step.kind != "scroll" else ("scroll",)
+            tries[key] += 1
+            limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
+            if tries[key] > limit:
+                raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
+            if step.kind == "wait":
+                self._wait(0.3)
+                continue
+            self._act(step, goal)
+            self._log(step, "app")
+            self._wait(0.3 if step.kind != "type" else 0.5)
+        raise Stop(f"Didn't reach {ctx.hero['displayName']} in {MAX_STEPS} steps.")
+
+    def _act(self, step: Step, goal: Goal) -> None:
+        if step.kind == "click":
+            self._inp.click(step.x, step.y)
+        elif step.kind == "scroll":
+            self._inp.scroll(step.x, step.y, step.notches)
+        elif step.kind == "type":
+            self._inp.click(step.x, step.y)
+            self._wait(0.3)
+            self._inp.type_text(goal.name)
+        if step.what == "search:go":
+            goal.searched = True
+            goal.card_clicked = False
+        elif step.what.startswith("card:"):
+            goal.card_clicked = True
+
+    def _look(self, goal: Goal):
+        from e7ge.reader import watch
+        last, img, started = None, None, self._clock()
+        while True:
+            self._check()
+            w, h, pixels = self._grab()
+            img = assist.to_bgr(w, h, pixels)
+            sig = watch.signature(img, (0, 0, gearlist.REF_W, gearlist.REF_H), gearlist._Scale(w, h))
+            if watch.same(sig, last) or self._clock() - started > 3.0:
+                break
+            last = sig
+            self._wait(0.1)
+        self._img = img
+        shown = self._read(img)
+        step = nav_step(shown, goal)
+        self._show(img, step)
+        self._keep(img, shown, step)
+        return shown, step
+
+    def _keep(self, img, shown: NavScreen, step: Step) -> None:
+        if self._save_dir is None or self._saved >= 400:
+            return
+        try:
+            import json
+
+            import cv2
+            self._save_dir.mkdir(parents=True, exist_ok=True)
+            self._saved += 1
+            name = f"nav-{self._saved:03d}.png"
+            cv2.imwrite(str(self._save_dir / name), img)
+            line = {"frame": name, "t": round(self._clock(), 2), "hero": self._state.get("current"),
+                    "step": step.as_dict(), "read": shown.as_dict()}
+            with open(self._save_dir / "log.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+        except Exception:  # noqa: BLE001  saving must never stop a run
+            pass
+
+    def _show(self, img, step: Step) -> None:
+        try:
+            import cv2
+            from e7ge.reader import watch
+            out = img.copy()
+            if step.x is not None:
+                r = max(8, round(img.shape[1] / 60))
+                cv2.circle(out, (step.x, step.y), r, (60, 200, 60), max(2, r // 4))
+            frame = watch._jpeg(out)
+        except ImportError:
+            frame = None
+        with self._lock:
+            self._frame = frame
+
+    def _log(self, step: Step, by: str, note: str | None = None) -> None:
+        with self._lock:
+            entry = {**step.as_dict(), "hero": self._state.get("current"), "by": by, "t": round(self._clock(), 2)}
+            if note:
+                entry["note"] = note
+            self._state["log"].append(entry)
+            self._state["seq"] += 1
+
+    def _check(self) -> None:
+        from e7ge.reader.equip import Stop
+        if self._stop.is_set():
+            raise Stop("Stopped from the page.")
+        self._inp.check()
+
+    def _wait(self, seconds: float) -> None:
+        end = self._clock() + seconds
+        while True:
+            self._check()
+            left = end - self._clock()
+            if left <= 0:
+                return
+            self._sleep(min(0.05, left))
+
+    def _wait_for_game(self) -> None:
+        from e7ge.reader import equip
+        from e7ge.reader.equip import Stop
+        started = self._clock()
+        while True:
+            if self._stop.is_set():
+                raise Stop("Stopped from the page.")
+            try:
+                self._inp.check()
+                self._update(state="running", message="Hands off the mouse: starting…")
+                self._wait(equip.HANDS_OFF)
+                return
+            except Exception as e:
+                if type(e).__name__ != "Stopped" or getattr(e, "reason", str(e)) != "not_in_front":
+                    raise
+                if hasattr(self._inp, "stopped"):
+                    self._inp.stopped = None
+            if self._clock() - started > equip.START_TIMEOUT:
+                raise Stop(f"The game window wasn't brought to the front within {equip.START_TIMEOUT:.0f} seconds.")
+            self._update(state="your turn", message="Click on the game window to start. (The app only clicks "
+                                                     "while the game is the window in front.)")
+            self._sleep(0.2)

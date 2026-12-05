@@ -9,6 +9,7 @@ Optional, like the scanner: it needs numpy, OpenCV and Windows' own text recogni
   selected item's details.
 - `match.py`: matches what was read to the scan and the plan (pure Python, no image libraries).
 - `assist.py`: puts it together for one planned item, with plain-English messages.
+- `equip.py`: equips one hero, step by step; `navigate.py`: goes from hero to hero for several.
 """
 
 from __future__ import annotations
