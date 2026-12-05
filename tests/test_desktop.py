@@ -154,3 +154,21 @@ def test_second_server_on_the_same_port_fails(tmp_path):
             make_server(None, port=first.server_address[1])
     finally:
         first.server_close()
+
+
+def test_several_heroes_count_as_a_run():
+    class State:
+        stopped = []
+        def __init__(self, equip, fleet):
+            self.e, self.f = equip, fleet
+        def equip_status(self): return {"running": self.e}
+        def fleet_status(self): return {"running": self.f}
+        def equip_stop(self): self.stopped.append("equip")
+        def fleet_stop(self): self.stopped.append("fleet")
+
+    assert desktop.run_status(State(False, False)) == {"running": False}
+    assert desktop.run_status(State(False, True)) == {"running": True}
+    assert desktop.run_status(State(True, False)) == {"running": True}
+    s = State(False, True)
+    desktop.stop_runs(s)
+    assert s.stopped == ["equip", "fleet"]

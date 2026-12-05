@@ -23,10 +23,22 @@ const SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
 let seq = -1;
 async function poll() {
   try {
-    const st = await (await fetch("/api/equip/status", { cache: "no-store" })).json();
+    const get = async (u) => (await fetch(u, { cache: "no-store" })).json();
+    const fleet = await get("/api/fleet/status").catch(() => null);
+    let st, mode;
+    if (fleet && fleet.running) {  // several heroes: the current hero's run, or the hero-to-hero steps
+      const done = fleet.heroes.filter((h) => h.state === "done").length;
+      const cur = fleet.heroes.find((h) => h.key === fleet.current);
+      mode = `Several heroes ${done}/${fleet.heroes.length}${cur ? " · " + cur.name : ""}`;
+      st = fleet.equip && fleet.equip.running ? fleet.equip : { ...fleet, slots: {} };
+      st = { ...st, running: true, seq: `${fleet.seq}-${st.seq}` };
+    } else {
+      st = await get("/api/equip/status");
+      mode = st.undo ? "Undo" : st.mode === "live" ? "Equip for me" : "Guide me";
+    }
     if (st.seq !== seq) {
       seq = st.seq;
-      document.getElementById("mode").textContent = st.undo ? "Undo" : st.mode === "live" ? "Equip for me" : "Guide me";
+      document.getElementById("mode").textContent = mode;
       document.getElementById("msg").textContent = (st.slot && st.running ? st.slot + ": " : "") + (st.message || st.error || st.state || "");
       document.getElementById("slots").innerHTML = SLOTS.map((s) => {
         const v = (st.slots || {})[s];
