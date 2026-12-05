@@ -180,3 +180,26 @@ def test_a_wrong_square_after_change_stops_the_run(setup):
     e.run()
     st = e.status()
     assert st["state"] == "stopped" and "doesn't look like" in st["message"]
+
+
+def test_unequip_on_the_button_means_the_hero_wears_it(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    game.button = "Unequip"
+    e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
+    e.run()
+    st = e.status()
+    assert st["slots"]["Weapon"] == "done" and recorded == [target]
+    assert ("click", *equip.CHANGE_AT) not in inp.log
+
+
+def test_another_button_text_stops_before_pressing(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    game.button = "Enhance"
+    e, inp = _equipper(game, ctx, allow_change=True)
+    e.run()
+    st = e.status()
+    assert st["state"] == "stopped" and "Enhance" in st["message"] and ("click", *equip.CHANGE_AT) not in inp.log

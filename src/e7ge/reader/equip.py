@@ -31,6 +31,7 @@ SUBSTAT1_AT = ((gearlist.SUBSTAT1[0] + gearlist.SUBSTAT1[2]) // 2, (gearlist.SUB
 TAB_AT_Y = sum(gearlist.TAB_Y) // 2
 CHANGE_AT = ((gearlist.CHANGE_BUTTON[0] + gearlist.CHANGE_BUTTON[2]) // 2,
              (gearlist.CHANGE_BUTTON[1] + gearlist.CHANGE_BUTTON[3]) // 2)
+CHANGE_LABEL = (1150, 755, 1460, 812)  # the text on the Change button (reads "Unequip"? GUESS for a worn item)
 CLOSE_POPUP_AT = (700, 40)  # GUESS: an empty spot on the top bar; clicking outside the Substat 1 list closes it
 SCROLL_AT = (1150, 515)  # the middle of the gear list
 DOWN_ARROW_DX = 25  # GUESS: the ▼ half of an option's ▲▼ toggle, from the option's right edge
@@ -168,6 +169,15 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
                 sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), notches=notches, start=start)
 
 
+def read_button_label(img) -> str:
+    """The text on the Change button (Windows OCR)."""
+    from e7ge.reader import ocr
+    h, w = img.shape[:2]
+    sc = gearlist._Scale(w, h)
+    return " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(CHANGE_LABEL)),
+                                                    scale=max(1.0, 1.5 / sc.s)))
+
+
 class Stop(Exception):
     """The run ends here; the message says why."""
 
@@ -181,7 +191,7 @@ class Equipper:
     """
 
     def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
-                 allow_change: bool = True, clock=time.monotonic, sleep=time.sleep):
+                 allow_change: bool = True, label=None, clock=time.monotonic, sleep=time.sleep):
         from e7ge import screen
         if mode not in ("guide", "live"):
             raise ValueError("mode must be guide or live")
@@ -190,6 +200,8 @@ class Equipper:
         self._context, self.mode, self._inp = context, mode, inp
         self._grab, self._read = grab or screen.capture, read or gearlist.read_screen
         self._on_equipped, self._allow_change = on_equipped, allow_change
+        self._label = label or read_button_label  # what the Change button says, read before pressing it
+        self._img = None
         self._clock, self._sleep = clock, sleep
         self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
         self._equipped_slot = None  # the slot it was seen for, until the loop takes it
@@ -314,6 +326,7 @@ class Equipper:
                 break
             last = sig
             self._wait(0.1)
+        self._img = img
         shown = self._read(img)
         step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
         done = self._tracker.feed(shown, self._context_now)
@@ -409,6 +422,19 @@ class Equipper:
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
             if tries[step.key if step.kind != "scroll" else ("scroll",)] > limit:
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
+            if step.kind == "change":  # never press a button that isn't Change (e.g. Unequip on a worn item)
+                label = (self._label(self._img) or "").strip()
+                if "unequip" in label.lower() or "remove" in label.lower():
+                    step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} already wears the planned "
+                                             f"{slot.lower()} (the button says {label}).", done=True, equipped_now=True)
+                    if self._on_equipped is not None:
+                        self._on_equipped(self._context_now.target(slot))
+                    with self._lock:
+                        self._state["slots"][slot] = "done"
+                    self._log(slot, step, "app")
+                    return
+                if "change" not in label.lower():
+                    raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\", so it wasn't pressed.")
             if self._paused:  # take the mouse back from the user before the next click
                 self._paused = False
                 self._update(message="Hands off the mouse: the app goes on…")
