@@ -571,12 +571,15 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
     stats = []
     for t, x, y, r in sorted(lines, key=lambda v: v[2]):
         label = clean(t)
-        if label.startswith("v "):
-            label = label[2:]  # the main stat's icon reads as a "V"
         stat = _stat_label(label)
+        if stat is None and re.match(r"^[a-z]{1,2} ", label):
+            stat = _stat_label(label.split(" ", 1)[1])  # the main stat's icon reads as "V" or "O"
         if stat is None or x > 150 * s or y > score_y:
             continue
         number = _number(value_at(y)) if value_at else None
+        if number is None:  # the value on the same OCR line ("O Critical Hit Damage 70%")
+            m = re.search(r"(\d[\d,.]*\s*%?)\s*$", t)
+            number = _number(m.group(1)) if m else None
         if number is None:
             near = min(values, key=lambda v: abs(v[1] - y), default=None)
             number = _number(near[0]) if near and abs(near[1] - y) <= 12 * s else None
