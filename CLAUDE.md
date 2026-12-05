@@ -56,6 +56,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - Moves and created heroes drop out by themselves once Fribbels' autosave contains them (`valid_moves`, `valid_created`). They are never applied twice.
   - Fribbels only needs `{id, name, rarity, attribute, role, stars, equipment, builds}` for a new hero. The name must be in Fribbels' herodata.
 - `gamedata.py`: hero data (element, class, rarity, portrait) and icons (sets, gear, element, class), downloaded on demand from Fribbels' GitHub repo and cached.
+  - `herodata.json` is downloaded again weekly, and right away (at most hourly, `MISSING_RETRY`) when a hero isn't in it, so a new hero gets its portrait as soon as Fribbels' repo has it (the user asked 2026-12-05). Portraits are cached per hero code, forever.
   - Fribbels' repo has **no license**, so never copy his assets into this repo.
   - Icon URLs are built only from an allow-list.
 - `screen.py`: screenshots of the game window (roadmap step 5), Windows only, through ctypes.
