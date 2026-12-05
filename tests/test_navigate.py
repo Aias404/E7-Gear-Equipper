@@ -329,7 +329,7 @@ def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
 
 
 def test_a_stopped_run_resumes_with_the_heroes_left():
-    """the user (2026-12-05): resume after the mouse stopped the run. The finished and failed heroes
+    """The user (2026-12-05): resume after the mouse stopped the run. The finished and failed heroes
     are left alone; the stopped one is gone to again (from whatever screen the game shows)."""
     from e7ge.inputs import Stopped
     heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG), ("Kise", "k1", SIG)]

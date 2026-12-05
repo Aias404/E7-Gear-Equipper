@@ -293,7 +293,7 @@ class GameProcess:
         return bool(user32.SetForegroundWindow(hwnd))
 
     def kill(self) -> bool:
-        """Force quit (Task Manager's End task): no quit question. the user asked for it, 2026-12-05.
+        """Force quit (Task Manager's End task): no quit question. Asked for by the user, 2026-12-05.
         False if the game isn't running or Windows refused."""
         hwnd, _ = self._hwnd()
         if not hwnd:

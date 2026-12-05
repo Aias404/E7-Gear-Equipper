@@ -65,7 +65,7 @@ const doneKey = (hero, slot) => `done:${hero.key}:${slot.slot}:${slot.item ? slo
 const isDone = (hero, slot) => stored(doneKey(hero, slot), false);
 function setDone(hero, slot, v) { if (v) store(doneKey(hero, slot), true); else localStorage.removeItem("e7ge:" + doneKey(hero, slot)); }
 const remaining = (hero) => hero.slots.filter((s) => TODO.has(s.status) && !isDone(hero, s)).length;
-// builds with fewer than 6 planned pieces in Fribbels are left out of the "to equip" counts (the user, 2026-12-05)
+// builds with fewer than 6 planned pieces in Fribbels are left out of the "to equip" counts (user, 2026-12-05)
 const complete = (hero) => hero.slots.length === 6 && hero.slots.every((s) => s.status !== "empty");
 const leftToDo = (hero) => (complete(hero) ? remaining(hero) : 0);
 

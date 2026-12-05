@@ -4,7 +4,7 @@
 step for a slot (open its tab, sort by the locator's stat, scroll, click the item, press Change),
 or that the slot is finished, or that it must stop. `Equipper` runs the loop in a thread.
 
-One Change for all six (the user, 2026-12-05): picks made on different tabs add up, the preview in
+One Change for all six (user, 2026-12-05): picks made on different tabs add up, the preview in
 the middle shows them, and one Change (and its confirm dialog) equips them all. So the loop first
 picks the planned item slot by slot (`next_step` up to its "change" step), then `change_step`
 presses Change once. If that Change does nothing, the slots go one at a time as before.
@@ -472,7 +472,7 @@ class Equipper:
                 shown.details is None and shown.hero_panel:
             # The dialog can come and go between two reads, so the tracker may miss it. Change was
             # pressed on the stat-checked item and nothing is selected now: the game took it. The
-            # hero's square isn't checked: many items look alike (the user, 2026-12-05).
+            # hero's square isn't checked: many items look alike (user, 2026-12-05).
             self._equipped_slot = slot
         if self._equipped_slot == slot:  # the game went back to the Weapon tab: don't reopen this slot's tab
             step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} now wears the planned "

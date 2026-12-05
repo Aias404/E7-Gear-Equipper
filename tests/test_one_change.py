@@ -1,6 +1,6 @@
 """One Change for all slots: pick the planned item on each tab, then press Change once.
 
-What the game does (the user's screenshots, 2026-12-05, Bunny Girl Maid Cecilia): picks made on
+What the game does (user screenshots, 2026-12-05, Bunny Girl Maid Cecilia): picks made on
 different tabs add up; the preview in the middle shows picked slots in full colour, the others
 darkened; going back to a tab shows its pick in the grid but not in the details panel. One Change
 equips all of them, with the same confirm dialog as for one piece.

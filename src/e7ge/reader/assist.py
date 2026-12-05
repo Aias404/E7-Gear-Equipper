@@ -328,7 +328,7 @@ class ChangeTracker:
             if self._closed_at is None:
                 self._closed_at = now
             if shown.details is None and shown.hero_panel:
-                # the user (2026-12-05): many items look alike, so the square isn't a check. The item's
+                # The user (2026-12-05): many items look alike, so the square isn't a check. The item's
                 # stats were checked before Change; the dialog confirmed and nothing selected = done.
                 square = (shown.hero_panel.get("worn") or {}).get(slot) or {}
                 self.pending = self.armed = None

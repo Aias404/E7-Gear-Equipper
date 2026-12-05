@@ -687,7 +687,7 @@ def _make_handler(state: AppState):
             save = state.full_save(settings)
             active = moves.valid_moves(save, settings.get("moves") or [])
             data = moves.export_fribbels_save(save, active, scanner.load_scan())
-            # One file, replaced on every export (the user 2026-12-05: no new file each time).
+            # One file, replaced on every export (user 2026-12-05: no new file each time).
             out = state.export_dir() / EXPORT_NAME
             fd, tmp = tempfile.mkstemp(dir=str(out.parent), prefix=out.name, suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8") as f:

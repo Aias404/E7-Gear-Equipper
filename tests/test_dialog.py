@@ -174,7 +174,7 @@ def test_the_app_presses_change_and_confirms(setup, show_dialog):
 
 @pytest.mark.parametrize("rank", ["Rare", None])
 def test_the_square_after_change_is_not_a_check(setup, rank):
-    """the user (2026-12-05): many items look alike, so the item's stats (checked before Change) and
+    """The user (2026-12-05): many items look alike, so the item's stats (checked before Change) and
     a confirmed Change are what count. Elvira's Heroic helmet read as no rank and stopped the run."""
     items, ordered, target, ctx = setup
     game = ClickableDialogGame(items, target)
@@ -234,7 +234,7 @@ def test_change_doing_nothing_means_the_hero_wears_it(setup):
     assert inp.log.count(("click", *equip.CHANGE_AT)) == 1
 
 
-# --- resuming after a stop (the user 2026-12-05: "in case the equipping gets stopped cuz of moving the mouse") ---
+# --- resuming after a stop (user 2026-12-05: "in case the equipping gets stopped cuz of moving the mouse") ---
 
 def _stop_once(inp, when):
     """The input layer stops (the user moved the mouse) the first time `when(x, y)` is clicked."""

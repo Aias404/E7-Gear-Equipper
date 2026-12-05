@@ -10,3 +10,5 @@ autosave.json
 *-export.json
 *.png
 !docs/images/*.png
+# Personal notes for Claude Code
+CLAUDE.local.md

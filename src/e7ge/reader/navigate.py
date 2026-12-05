@@ -44,9 +44,9 @@ GO_AT = (1192, 176)
 CARDS = (1150, 270, 1475, 735)  # the hero list (cards with names)
 FILTER_ICON = (1200, 95, 1232, 122)  # the filter icon left of "Level": white while a filter is on (0.65 vs 0.00)
 FILTER_AT = (1245, 108)  # the filter/sort button ("Level"): opens the filter window
-# The filter window (captured 2026-12-05). the user: to show every hero, set the filters to "All".
+# The filter window (captured 2026-12-05). To show every hero, set the filters to "All".
 FILTER_LABEL = (505, 165, 700, 197)  # "Element", the window's first heading on the right
-FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button). the user: these three do it.
+FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button). The user: these three do it.
     ("Element", (520, 215, 580, 255), (550, 234)),
     ("Class", (520, 325, 580, 365), (550, 345)),
     ("Grade", (520, 435, 580, 477), (550, 456)),
@@ -57,7 +57,7 @@ MENU_ICON = (1395, 0, 1493, 80)  # where the button lies (the icon itself is ~39
 MENU_AT = (1440, 37)
 MENU_GRID = (1030, 110, 1475, 640)  # the open menu's icons with their names under them ("Hero" top right)
 MENU_ICON_ABOVE = 38  # an icon's middle lies this far above the middle of its name
-WAKE_AT = (746, 420)  # a lobby left alone hides its buttons until it's tapped once: the middle is fine (the user)
+WAKE_AT = (746, 420)  # a lobby left alone hides its buttons until it's tapped once: the middle is fine (user)
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
 
 TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
@@ -376,7 +376,7 @@ def which_twin(panel: dict, twins: dict) -> str | None:
 
 def build_complete(hero: dict) -> bool:
     """Whether the optimizer plans an item for all six slots. Builds with fewer pieces (Straze with 5,
-    the user 2026-12-05) are left out of a several-heroes run."""
+    user 2026-12-05) are left out of a several-heroes run."""
     slots = hero.get("slots") or []
     return len(slots) == 6 and all(s.get("status") != "empty" for s in slots)
 
