@@ -239,3 +239,23 @@ def test_run_test_hovers_then_clicks_tabs_but_never_change():
             pos = e[1:]
         elif e[0] == "down":
             assert pos != change[1:]
+
+
+def test_types_only_hero_names():
+    inp, fake, _ = _input()
+    with inp:
+        inp.type_text("Sea Phantom Politis")
+        for bad in ("", "x" * 41, "name\n", "a{b}", "😀"):
+            with pytest.raises(InputError):
+                inp.type_text(bad)
+    assert "".join(e[1] for e in fake.events if e[0] == "char") == "Sea Phantom Politis"
+    assert [e["action"] for e in inp.log].count("type") == 1
+
+
+def test_typing_stops_on_f12_between_characters():
+    inp, fake, clock = _input()
+    with inp:
+        clock.at.append((clock.now + 0.05, lambda: setattr(fake, "stop_down", True)))
+        with pytest.raises(Stopped):
+            inp.type_text("Ran Ran Ran")
+    assert 0 < sum(e[0] == "char" for e in fake.events) < 11

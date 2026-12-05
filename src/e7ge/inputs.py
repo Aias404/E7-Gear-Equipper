@@ -20,6 +20,7 @@ Windows only for real input (ctypes, standard library). Tests use `FakeBackend`.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 
@@ -29,8 +30,9 @@ STEP = 0.01  # s: waits are cut into steps this long, with a check after each
 PAUSE = 0.06  # s between the parts of a click (move, press, release)
 WHEEL_DELTA = 120
 
-VK = {"esc": 0x1B, "enter": 0x0D, "f12": 0x7B}
-KEYS = ("esc", "enter")  # the only keys `key()` may send
+VK = {"esc": 0x1B, "enter": 0x0D, "backspace": 0x08, "f12": 0x7B}
+KEYS = ("esc", "enter", "backspace")  # the only keys `key()` may send
+TEXT = re.compile(r"[A-Za-z0-9 .,'&()\-]{1,40}")  # what `type_text()` may type: hero names for the search box
 
 
 class InputError(RuntimeError):
@@ -89,6 +91,9 @@ class FakeBackend:
 
     def key(self, vk: int):
         self.events.append(("key", vk))
+
+    def char(self, ch: str):
+        self.events.append(("char", ch))
 
 
 class Win32Backend:
@@ -199,6 +204,14 @@ class Win32Backend:
         down = self.INPUT(1, U(ki=self.KEYBDINPUT(0, scan, SCANCODE, 0, 0)))
         up = self.INPUT(1, U(ki=self.KEYBDINPUT(0, scan, SCANCODE | KEYUP, 0, 0)))
         self._send(down, up)
+
+    def char(self, ch: str):
+        """One typed character (KEYEVENTF_UNICODE: the game gets it as text, whatever the keyboard layout)."""
+        UNICODE, KEYUP = 0x0004, 0x0002
+        U = self.INPUT._fields_[1][1]
+        code = ord(ch)
+        self._send(self.INPUT(1, U(ki=self.KEYBDINPUT(0, code, UNICODE, 0, 0))),
+                   self.INPUT(1, U(ki=self.KEYBDINPUT(0, code, UNICODE | KEYUP, 0, 0))))
 
 
 # --- the layer ---
@@ -390,6 +403,20 @@ class Input:
             self.wait(self.pause)
         finally:
             self._release()
+
+    def type_text(self, text: str) -> None:
+        """Type a hero name into the game's search box (letters, digits and a few marks only)."""
+        if not TEXT.fullmatch(text or ""):
+            raise InputError(f"Won't type {text!r}: only hero names can be typed.")
+        self._started()
+        self._note("type", text=text)
+        for ch in text:
+            self.check()
+            if not self.dry_run:
+                with self._lock:
+                    self.backend.char(ch)
+            self.wait(0.03)
+        self.wait(self.pause)
 
     def key(self, name: str) -> None:
         name = name.lower()
