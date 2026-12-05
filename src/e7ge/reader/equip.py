@@ -181,7 +181,7 @@ class Equipper:
     """
 
     def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
-                 allow_change: bool = False, clock=time.monotonic, sleep=time.sleep):
+                 allow_change: bool = True, clock=time.monotonic, sleep=time.sleep):
         from e7ge import screen
         if mode not in ("guide", "live"):
             raise ValueError("mode must be guide or live")
@@ -193,6 +193,7 @@ class Equipper:
         self._clock, self._sleep = clock, sleep
         self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
         self._equipped_slot = None  # the slot it was seen for, until the loop takes it
+        self._changed = None  # slot whose Change was just pressed (by the app or the user)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -323,6 +324,20 @@ class Equipper:
                 sq = done["square"]
                 step = Step("stop", f"✗ The Change dialog closed, but the hero's {slot.lower()} square doesn't look "
                                     f"like the planned item (read: {sq.get('rank') or '?'} {sq.get('set') or ''}).")
+        if self._changed == slot and self._equipped_slot != slot and not shown.covered and \
+                shown.details is None and shown.hero_panel:
+            # The dialog can come and go between two reads, so the tracker may miss it. Change was
+            # pressed on the checked item and nothing is selected now: the hero's square tells.
+            square = (shown.hero_panel.get("worn") or {}).get(slot) or {}
+            planned = dict((self._context_now.slot_entry(slot) or {}).get("item") or {})
+            target = self._context_now.target(slot)
+            if target is not None and not planned.get("rank"):
+                planned["rank"] = target.rank
+            if square.get("rank") and match.square_matches(square, planned) is True:
+                self._equipped_slot = slot
+            elif square.get("rank"):
+                step = Step("stop", f"✗ Change was pressed, but the hero's {slot.lower()} square doesn't look like "
+                                    f"the planned item (read: {square.get('rank')} {square.get('set') or ''}).")
         if self._equipped_slot == slot:  # the game went back to the Weapon tab: don't reopen this slot's tab
             step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} now wears the planned "
                                      f"{slot.lower()} (seen after the Change dialog).", done=True, equipped_now=True)
@@ -346,7 +361,7 @@ class Equipper:
 
     def _slot(self, slot: str) -> None:
         self._context_now = self._context()
-        self._equipped_slot = None
+        self._equipped_slot = self._changed = None
         self._update(slot=slot)
         tries: Counter = Counter()
         clicked_item = False
@@ -384,6 +399,8 @@ class Equipper:
                     self._inp.hand_over()  # the user's turn: their mouse mustn't stop the run
                     self._paused = True
                 self._await_user(slot, step, clicked_item)
+                if step.kind in ("change", "confirm"):
+                    self._changed = slot
                 self._update(state="running")
                 if step.what.startswith("item:"):
                     clicked_item = True
@@ -401,6 +418,8 @@ class Equipper:
                 continue  # read again: the screen may have changed meanwhile
             self._act(step)
             self._log(slot, step, "app")
+            if step.kind in ("change", "confirm"):
+                self._changed = slot
             if step.kind == "scroll":
                 prev_scroll = step
             if step.what.startswith("item:"):

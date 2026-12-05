@@ -171,13 +171,13 @@ class FakeInput:
         self.game.scroll(notches)
 
 
-def _equipper(game, ctx, mode="live"):
+def _equipper(game, ctx, mode="live", allow_change=False):
     np = pytest.importorskip("numpy")
     pytest.importorskip("cv2")
     pixels = np.full((840, 1493, 4), 80, np.uint8).tobytes()
     inp = FakeInput(game) if mode == "live" else None
     return equip.Equipper(lambda: ctx, mode=mode, inp=inp, grab=lambda: (1493, 840, pixels),
-                          read=game.screen, sleep=lambda t: None), inp
+                          read=game.screen, sleep=lambda t: None, allow_change=allow_change), inp
 
 
 def test_live_run_does_every_step_and_stops_before_change(setup, monkeypatch):
