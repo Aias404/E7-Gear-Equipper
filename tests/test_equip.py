@@ -346,3 +346,9 @@ def test_the_users_turn_hands_over_the_mouse():
     backend.cursor_pos = (510, 500)
     with pytest.raises(inputs.Stopped, match="moved the mouse"):
         inp.check()
+
+
+def test_an_unclear_tab_is_read_again_not_clicked(setup):
+    items, ordered, target, ctx = setup
+    step = equip.next_step(_screen(_cells(ordered[:10]), slot=None), ctx, "Weapon")
+    assert step.kind == "wait" and step.x is None

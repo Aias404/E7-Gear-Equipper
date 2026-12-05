@@ -38,6 +38,8 @@ DOWN_ARROW_DX = 25  # GUESS: the ▼ half of an option's ▲▼ toggle, from the
 CLICK_MARGIN = 30  # a square's centre must be this far inside the visible list to be clicked (reference px)
 NOTCHES_PER_ROW = 1.0  # GUESS: mouse wheel notches per row of the list; learned after the first scroll
 MAX_NOTCHES = 5  # per scroll step, so a wrong guess can't fly far past the item
+MAX_SAVED = 400  # pictures kept per run
+KEEP_RUNS = 5  # equip-* folders kept in the screens folder
 MAX_SAME = 3  # the same click this many times for one slot means it isn't working: stop
 MAX_SCROLLS = 40
 SETTLE = 0.15  # seconds to let the game react before looking
@@ -101,6 +103,8 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
     if target is None:
         return Step("next_slot", f"The planned {noun} isn't in the latest scan, so it can't be found. Scan again.")
 
+    if shown.slot is None:  # no tab clearly highlighted: a click on a tab resets the list, so look again first
+        return Step("wait", "Couldn't tell which tab is open.", "read-tab")
     if shown.slot != slot:
         x = gearlist.TAB_X[gearlist.SLOTS.index(slot)]
         return _click(sc, (x, TAB_AT_Y), f"tab:{slot}", f"Open the {slot} tab.")
@@ -191,7 +195,7 @@ class Equipper:
     """
 
     def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
-                 allow_change: bool = True, label=None, clock=time.monotonic, sleep=time.sleep):
+                 allow_change: bool = True, label=None, save_dir=None, clock=time.monotonic, sleep=time.sleep):
         from e7ge import screen
         if mode not in ("guide", "live"):
             raise ValueError("mode must be guide or live")
@@ -202,6 +206,7 @@ class Equipper:
         self._on_equipped, self._allow_change = on_equipped, allow_change
         self._label = label or read_button_label  # what the Change button says, read before pressing it
         self._img = None
+        self._save_dir, self._saved = save_dir, 0  # every reading's picture and decision, to see what went wrong
         self._clock, self._sleep = clock, sleep
         self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
         self._equipped_slot = None  # the slot it was seen for, until the loop takes it
@@ -355,7 +360,30 @@ class Equipper:
             step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} now wears the planned "
                                      f"{slot.lower()} (seen after the Change dialog).", done=True, equipped_now=True)
         self._show(img, step)
+        self._keep(img, shown, step, slot)
         return shown, step
+
+    def _keep(self, img, shown, step: Step, slot: str) -> None:
+        """Save the picture and what was decided (frame-NNN.png + log.jsonl), at most MAX_SAVED."""
+        if self._save_dir is None or self._saved >= MAX_SAVED:
+            return
+        try:
+            import json
+
+            import cv2
+            self._save_dir.mkdir(parents=True, exist_ok=True)
+            self._saved += 1
+            name = f"frame-{self._saved:03d}.png"
+            cv2.imwrite(str(self._save_dir / name), img)
+            line = {"frame": name, "t": round(self._clock(), 2), "slot": slot, "step": step.as_dict(),
+                    "read": {"tab": shown.slot, "sortedByStat": shown.sorted_by_stat, "covered": shown.covered,
+                             "dialog": bool(getattr(shown, "dialog", None)), "popup": shown.sort_popup,
+                             "details": bool(shown.details), "heroPanel": bool(shown.hero_panel),
+                             "cells": len(shown.cells), "hero": shown.hero}}
+            with open(self._save_dir / "log.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+        except Exception:  # noqa: BLE001  saving must never stop a run
+            pass
 
     def _show(self, img, step: Step) -> None:
         try:
