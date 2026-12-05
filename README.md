@@ -13,7 +13,8 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 
 ## Requirements
 
-- Windows with **Python 3.15** ([python.org](https://www.python.org/downloads/)). `run.bat` starts the app with it.
+- Windows 11 with **Python 3.15** ([python.org](https://www.python.org/downloads/)). `run.bat` starts the app with it. 3.15 is the only Python you need: see [One Python](#one-python) to let Fribbels' auto importer use it too.
+- For the app window: `py -3.15 -m pip install pywebview` (without it, the app opens in your browser instead).
 - For the gear scanner:
   - [Npcap](https://npcap.com/#download) (the same driver Fribbels' auto importer uses),
   - the Python package scapy: `py -3.15 -m pip install scapy`.
@@ -24,7 +25,7 @@ Nothing is ever sent to the game. The long-term goal is to equip the gear automa
 
 ## Use it
 
-1. Double-click **`run.bat`**. Your browser opens the app at `http://127.0.0.1:8765/`. Everything else (scan, export, open Fribbels, settings) is under the **☰ Menu** button.
+1. Double-click **`run.bat`** (or the **E7 Gear Equipper** shortcut, see [The app window](#the-app-window)). The app opens in its own window. Everything else (scan, export, open Fribbels, settings) is under the **☰ Menu** button.
 2. **Scan your gear:** **Menu → Scan gear…** and follow the steps:
    1. close Epic Seven,
    2. click **Start scan**,
@@ -49,7 +50,30 @@ To get the moves into Fribbels, use **Menu → Export to Fribbels**. It writes y
 
 ### Back and forward
 
-Every hero, the move page and the settings page have their own address, so the browser's back and forward buttons (and the side buttons on your mouse) move between them.
+Every hero, the move page and the settings page have their own address, so the side buttons on your mouse (or Alt + ← / →) move between them.
+
+### The app window
+
+The app runs in its own window (Windows' built-in Edge WebView2, through pywebview). Closing the window stops the app. Starting it a second time brings the open window to the front.
+
+- **A shortcut without the black console window:** run `py -3.15 -m e7ge shortcut` once (or `run.bat shortcut`). It puts **E7 Gear Equipper** on your desktop and in the Start menu. If the app won't start from the shortcut, the reason is in `%LOCALAPPDATA%\E7GearEquipper\app.log`.
+- **Still want the browser?** `run.bat --browser`.
+- "Done in game" ticks you made in the browser stay in the browser; the window keeps its own.
+
+**During Guide me and Equip for me**, the app window locks itself behind Epic Seven: it moves right under the game window, the game comes to the front, and clicks on the app do nothing, so a stray click can't take the focus away from the game. A thin strip under the game window (above it, if there's no room below) shows the current step and which slots are done. You can click through the strip. **F12 stops the run** in both modes. When the run ends, the app window works again and the strip disappears after a few seconds.
+
+### One Python
+
+The app needs only Python 3.15. Fribbels' auto importer starts Python with a plain `py`, which picks the default version on your PC. To make that 3.15 as well:
+
+1. Install scapy for 3.15 (already done if the gear scanner works): `py -3.15 -m pip install scapy`.
+2. Make 3.15 the default for `py`: create the file `%LOCALAPPDATA%\py.ini` containing
+   ```
+   [defaults]
+   python=3.15
+   ```
+   Check it with `py --version`.
+3. Try Fribbels' auto importer once. If it works, uninstall the older Python under **Settings → Apps → Installed apps**.
 
 ### How scanned heroes are matched to optimizer heroes
 
