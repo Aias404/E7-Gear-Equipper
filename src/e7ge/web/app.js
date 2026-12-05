@@ -908,7 +908,7 @@ async function pollAuto() {
   } catch { /* the next poll tries again */ }
 }
 async function gameReload() {
-  if (!confirm("Close Epic Seven and start it again to load your gear? Don't do this in the middle of a battle.")) return;
+  if (!confirm("Force quit Epic Seven and start it again to load your gear? Don't do this in the middle of a battle.")) return;
   try { renderAuto(await call("/api/auto/reload", {})); }
   catch (err) { showMessage(err.message); }
 }

@@ -287,3 +287,28 @@ def test_reload_confirms_the_quit_question(save_dict, monkeypatch):
     a._reload()  # the game never comes back here, so it ends saying so
     assert game.closed == 1 and confirmed
     assert a.reload_state == "error" and "didn't start" in a.reload_message
+
+
+def test_reload_force_quits_first(save_dict, monkeypatch):
+    monkeypatch.setattr(auto.time, "sleep", lambda s: None)
+    clock = Clock()
+
+    class Killable(Game):
+        killed = 0
+
+        def kill(self):
+            self.killed += 1
+            self.is_running = False
+            return True
+
+    game = Killable(running=True)
+    a = _scanner(Decoder([]), game, clock)
+    a.confirm = lambda g: (_ for _ in ()).throw(AssertionError("no quit question after a force quit"))
+
+    def starter(settings):
+        game.is_running = True
+        return "steam"
+
+    a.starter, a.state = starter, auto.WAITING
+    a._reload()
+    assert game.killed == 1 and game.closed == 0 and a.reload_state == "starting"

@@ -292,6 +292,29 @@ class GameProcess:
         user32.SetForegroundWindow.argtypes = [wintypes.HWND]
         return bool(user32.SetForegroundWindow(hwnd))
 
+    def kill(self) -> bool:
+        """Force quit (Task Manager's End task): no quit question. the user asked for it, 2026-12-05.
+        False if the game isn't running or Windows refused."""
+        hwnd, _ = self._hwnd()
+        if not hwnd:
+            return False
+        ctypes, wintypes, user32, _ = _win32()
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x0001, False, pid.value)  # PROCESS_TERMINATE
+        if not handle:
+            return False
+        try:
+            return bool(kernel32.TerminateProcess(handle, 0))
+        finally:
+            kernel32.CloseHandle(handle)
+
     def close(self) -> None:
         """Ask the game window to close, like its own close button (the game decides)."""
         hwnd, _ = self._hwnd()

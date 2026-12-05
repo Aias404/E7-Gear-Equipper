@@ -157,7 +157,7 @@ class AutoScanner:
             self.state, self.message = OFF, ""
 
     def reload(self) -> None:
-        """Close the game, start it again and load the gear when it has logged in (in a thread)."""
+        """Force quit the game (else close it and confirm its question), start it again and load the gear when it has logged in (in a thread)."""
         with self._lock:
             if self.reload_state in ("closing", "starting"):
                 raise RuntimeError("A reload is already running.")
@@ -273,6 +273,9 @@ class AutoScanner:
 
     def _reload(self) -> None:
         try:
+            kill = getattr(self.game, "kill", None)
+            if self.game.running() and kill is not None and kill():
+                self._wait_closed(5.0)  # force quit: no quit question
             if self.game.running():
                 self.game.close()
                 if not self._wait_closed(2.0) and self.confirm(self.game):
