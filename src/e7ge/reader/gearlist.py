@@ -127,15 +127,20 @@ CHANGE_BUTTON = (1180, 760, 1260, 805)  # a patch of the Change button
 BRIGHT_SPOTS = (((60, 15, 340, 65), 200), ((860, 95, 1290, 155), 200), ((960, 765, 1090, 800), 160))
 
 
+def bright_levels(img, sc) -> list:
+    """How bright each of BRIGHT_SPOTS is (99th percentile of the brightest channel; 0 if off-picture)."""
+    import numpy as np
+    out = []
+    for box, _ in BRIGHT_SPOTS:
+        part = _crop(img, sc.box(box))
+        out.append(0 if part.size == 0 else round(float(np.percentile(part.max(axis=2), 99)), 1))
+    return out
+
+
 def is_covered(img, sc) -> bool:
     """Something lies over the screen: a dialog dims everything around it.
     Measured on captures without a dialog; no real dialog has been captured yet."""
-    import numpy as np
-    for box, least in BRIGHT_SPOTS:
-        part = _crop(img, sc.box(box))
-        if part.size == 0 or float(np.percentile(part.max(axis=2), 99)) < least:
-            return True
-    return False
+    return any(level < least for level, (_, least) in zip(bright_levels(img, sc), BRIGHT_SPOTS))
 
 
 def change_enabled(img, sc) -> bool:

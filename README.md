@@ -82,6 +82,8 @@ It also helps along the way:
 
 **Watch** does the same without clicking anything in the app: it reads the game five times a second and keeps the instructions and the picture up to date while you sort, scroll and click in the game. While the list moves, the position updates right away; the numbers under the items and the details on the left fill in once it stops moving. When you press **Change** in the game and the details then show the planned item worn by this hero, the app writes that into your scan, so the slot shows as equipped without a new scan. Click **■ Stop watching** when you're done; it also stops by itself when you open another hero or close the page. It only reads the screen; it never clicks.
 
+While watching, the app also records what happens in the game, so problems can be checked afterwards. Whenever something changes (a pop-up appears, the **Change** button turns green or grey, the selected item changes, or an equip is saved), it saves the game pictures from the 3 seconds before and the 2 seconds after as PNG files. It also keeps a small log of every read. They go into a `watch-<date and time>` folder inside `screens` in the app's data folder (`%LOCALAPPDATA%\E7GearEquipper\screens`); the page shows the exact folder and how many pictures it saved. The last 5 recordings are kept, and at most 400 pictures each.
+
 The position hints come from your last scan, so they can be off if your gear changed since. The ✓ check reads the item itself, so trust it over the position. The app also warns when the game shows another hero than the page.
 
 Window size: everything is read correctly down to 1024 × 576. Below that the item details start to be misread, so the app warns below 1152 × 648. The default 1493 × 840 works well.

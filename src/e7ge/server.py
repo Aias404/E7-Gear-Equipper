@@ -145,7 +145,8 @@ class AppState:
         explain = _Explainer(self, hero_key)
         rec.ensure_model()
         self.watch_stop()
-        self.watcher = watch.Watcher(explain, grab=grab)
+        from e7ge.reader import record
+        self.watcher = watch.Watcher(explain, grab=grab, recorder=record.Recorder(screen.screens_dir()))
         self.watch_key = hero_key
         self.watcher.start()
         return self.watch_status()
@@ -183,9 +184,13 @@ class _Explainer:
         if target is not None and scanner.record_equip(target.ingame_id, self.ctx.hero["unitId"]):
             self.ctx = self.state.hero_context(self.key)
             result = self.ctx.explain(shown)
+            scan = scanner.load_scan() or {}
             result["messages"].insert(0, f"✓ Seen in the game: {self.ctx.hero['displayName']} now wears the planned "
-                                         f"{target.gear.lower()}. Saved in the scan.")
+                                         f"{target.gear.lower()}. Saved in the scan (item {target.ingame_id}, "
+                                         f"equips seen so far: {scan.get('equipsSeen', 0)}).")
             result["recorded"] = target.gear
+            result["recordedItem"] = {"gear": target.gear, "ingameId": str(target.ingame_id),
+                                      "unitId": str(self.ctx.hero["unitId"]), "equipsSeen": scan.get("equipsSeen", 0)}
         return result
 
 

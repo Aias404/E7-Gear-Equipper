@@ -108,9 +108,11 @@ class Watcher:
     """Runs the live reader in a thread. `explain(screen)` turns a reading into the page's result."""
 
     def __init__(self, explain, grab=None, period: float = PERIOD, idle_stop: float = IDLE_STOP,
-                 clock=time.monotonic, sleep=time.sleep):
+                 clock=time.monotonic, sleep=time.sleep, recorder=None):
         from e7ge import screen
         self._explain, self._grab = explain, grab or screen.capture
+        self._recorder = recorder  # record.Recorder: saves the frames around pressing Change
+        self._record_error = None
         self._period, self._idle_stop, self._clock, self._sleep = period, idle_stop, clock, sleep
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -138,8 +140,11 @@ class Watcher:
     def status(self) -> dict:
         with self._lock:
             self._last_poll = self._clock()
-            return {"running": self.running, "seq": self._seq, "result": self._result, "error": self._error,
-                    "readMs": self._read_ms}
+            out = {"running": self.running, "seq": self._seq, "result": self._result, "error": self._error,
+                   "readMs": self._read_ms}
+            if self._recorder is not None:
+                out["recording"] = {**self._recorder.status(), "error": self._record_error}
+            return out
 
     def frame(self) -> bytes | None:
         with self._lock:
@@ -162,6 +167,11 @@ class Watcher:
             return whole, False  # nothing moved and nothing left to read
         shown, waiting = live.read(img)
         result = self._explain(shown)
+        if self._recorder is not None and self._record_error is None:
+            try:
+                self._recorder.add(img, shown, result)
+            except Exception as e:  # recording is a helper: watching goes on without it
+                self._record_error = f"Recording stopped: {e}"
         frame = _jpeg(assist.mark(img, result))
         with self._lock:
             self._result, self._frame, self._error = result, frame, None
