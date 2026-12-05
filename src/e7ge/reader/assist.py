@@ -300,7 +300,8 @@ class ChangeTracker:
     on a real capture, 2026-12-05), so the details panel never shows the new wearer. So: the planned
     item is selected on slot S → the Change dialog → nothing selected, and the hero's square for S
     has the planned item's rank (and set, when recognised). The item still selected a while after the
-    dialog closed means Cancel. `feed` returns {"slot", "ok", "square"} once per confirmed dialog.
+    dialog closed means Cancel. `feed` returns {"slot", "ok", "square"} once per confirmed dialog;
+    "ok" is None when the square's rank can't be read (the item art can hide it).
     """
 
     CANCEL_AFTER = 2.0  # seconds after the dialog closed with the item still selected: cancelled
@@ -333,7 +334,8 @@ class ChangeTracker:
                 if target is not None and not planned.get("rank"):
                     planned["rank"] = target.rank
                 self.pending = self.armed = None
-                ok = bool(square.get("rank")) and match.square_matches(square, planned) is True
+                # ok None: the square's rank couldn't be read, so the dialog alone can't confirm it
+                ok = match.square_matches(square, planned) is True if square.get("rank") else None
                 return {"slot": slot, "ok": ok, "square": square, "dialog": self.dialog}
             waited = now - self._closed_at
             if (shown.details is not None and waited > self.CANCEL_AFTER) or waited > self.GIVE_UP_AFTER:

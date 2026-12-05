@@ -421,3 +421,15 @@ def test_parse_details_reads_a_main_stat_whose_icon_reads_as_o():
     assert [x["type"] for x in d["substats"]] == ["CriticalHitChancePercent", "Speed", "DefensePercent",
                                                     "AttackPercent"]
     assert d["gear"] == "Necklace" and d["set"] == "SpeedSet" and d["equipped"] is False
+
+
+def test_rank_votes_the_corner_twice():
+    """Elvira's Heroic helmet (2026-12-05): red art covered two of the three spots; the magenta
+    bottom-left corner, rarely covered by art, now decides."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    red = np.full((10, 6, 3), (30, 30, 200), np.uint8)
+    magenta = np.full((10, 6, 3), (200, 30, 200), np.uint8)
+    assert gearlist._rank([red, magenta, red]) == "Epic"
+    assert gearlist._rank([red, magenta, red, magenta], (1, 1, 1, 2)) == "Heroic"
+    assert gearlist._rank([red, magenta, red, magenta]) is None  # a tie

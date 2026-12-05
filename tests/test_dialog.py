@@ -217,3 +217,42 @@ def test_change_doing_nothing_means_the_hero_wears_it(setup):
     st = e.status()
     assert st["slots"]["Weapon"] == "done" and recorded == [target] and st["state"] == "finished"
     assert inp.log.count(("click", *equip.CHANGE_AT)) == 1
+
+
+def test_an_unreadable_square_after_change_checks_the_item_again(setup):
+    """Elvira's Heroic helmet, 2026-12-05: the art hid the square's rank after the dialog. Not a ✗:
+    the app selects the item again, and Change doing nothing shows the hero wears it."""
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    real_confirm, real_screen = game.confirm, game.screen
+    worn = []
+
+    def confirm():
+        real_confirm()
+        game.worn_rank = None
+        worn.append(True)
+        game.press_change = lambda: None  # the game ignores Change on an item the hero wears
+
+    def screen(img=None):
+        s = real_screen(img)
+        if worn and game.selected is None and not game.dialog:
+            s.hero_panel = _panel(None)
+        return s
+
+    game.confirm, game.screen = confirm, screen
+    e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
+    e.run()
+    st = e.status()
+    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target]
+    assert inp.log.count(("click", *DIALOG["change"])) == 1
+
+
+def test_tracker_leaves_an_unreadable_square_open(setup):
+    items, ordered, target, ctx = setup
+    t = assist.ChangeTracker(clock=lambda: 0.0)
+    t.feed(_screen([], details=_details_of(target, wornBy="Kise")), ctx)
+    t.feed(_screen([], covered=True, dialog=DIALOG), ctx)
+    done = t.feed(_screen([], hero_panel=_panel(None)), ctx)
+    assert done["slot"] == "Weapon" and done["ok"] is None

@@ -242,6 +242,7 @@ class Equipper:
         self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
         self._equipped_slot = None  # the slot it was seen for, until the loop takes it
         self._changed = None  # slot whose Change was just pressed (by the app or the user)
+        self._recheck = False  # Change confirmed but the hero's square unreadable: find the item again
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -375,6 +376,10 @@ class Equipper:
         if done is not None and done["slot"] == slot:
             if done["ok"]:
                 self._equipped_slot = slot
+            elif done["ok"] is None:
+                # The square can't be read (Elvira's Heroic helmet, 2026-12-05): select the item again,
+                # its details (worn by this hero) or a Change that does nothing will tell.
+                self._recheck = True
             else:
                 sq = done["square"]
                 step = Step("stop", f"✗ The Change dialog closed, but the hero's {slot.lower()} square doesn't look "
@@ -447,6 +452,12 @@ class Equipper:
         last_kind = None  # the app's last action in this slot
         while True:
             shown, step = self._look(slot, clicked_item)
+            if self._recheck:  # a fresh start on this slot: the tab, sort and scrolls come again
+                self._recheck = False
+                tries.clear()
+                clicked_item, last_kind = False, None
+                step = next_step(shown, self._context_now, slot, self.notches_per_row, False) \
+                    if step.kind != "next_slot" else step
             if prev_scroll is not None:
                 self._learn(prev_scroll, step)
                 prev_scroll = None

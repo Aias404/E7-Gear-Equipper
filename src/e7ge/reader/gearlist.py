@@ -285,8 +285,11 @@ def read_hero_panel(img, sc) -> dict:
         x1 = x0 + WORN_W
         patches = [_crop(img, sc.box((x0 + 4, ab - 70, x0 + 10, ab - 45))),
                    _crop(img, sc.box((x1 - 10, ab - 75, x1 - 4, ab - 50))),
-                   _crop(img, sc.box((x0 + 25, ab - 88, x1 - 35, ab - 82)))]
-        worn[slot] = {"rank": _rank(patches), "set": _set_of(_crop(img, sc.box((x1 - 31, ab - 32, x1 + 4, ab + 3))), sc,
+                   _crop(img, sc.box((x0 + 25, ab - 88, x1 - 35, ab - 82))),
+                   _crop(img, sc.box((x0 + 3, ab - 14, x0 + 12, ab - 4)))]
+        # The bottom-left corner is rarely covered by the art (red feathers on Elvira's Heroic helmet
+        # outvoted its magenta, 2026-12-05), so it counts twice.
+        worn[slot] = {"rank": _rank(patches, (1, 1, 1, 2)), "set": _set_of(_crop(img, sc.box((x1 - 31, ab - 32, x1 + 4, ab + 3))), sc,
                                                              HERO_SET_MIN),
                       "box": list(sc.box((x0, ab - 88, x1, ab)))}
     stats = {}
@@ -401,7 +404,7 @@ def _background(part):
     return (b >= 105) & (b <= 170) & (g >= 45) & (g <= 100) & (r >= 10) & (r <= 55)
 
 
-def _rank(patches) -> str | None:
+def _rank(patches, weights=None) -> str | None:
     """Rank from the background colour around the item art: red Epic, magenta Heroic.
 
     Item art can cover a sample spot, so each spot votes and spots that show something else
@@ -411,7 +414,7 @@ def _rank(patches) -> str | None:
     import cv2
     import numpy as np
     votes = []
-    for patch in patches:
+    for n, patch in enumerate(patches):
         if patch.size == 0:
             continue
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3)
@@ -419,10 +422,11 @@ def _rank(patches) -> str | None:
         if len(sat) < len(hsv) * 0.4:
             continue
         hue = float(np.median(sat[:, 0]))
+        weight = weights[n] if weights else 1
         if hue < 10 or hue >= 172:
-            votes.append("Epic")
+            votes += ["Epic"] * weight
         elif 135 <= hue < 172:
-            votes.append("Heroic")
+            votes += ["Heroic"] * weight
     if not votes:
         return None
     best = max(set(votes), key=votes.count)
