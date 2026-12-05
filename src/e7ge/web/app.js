@@ -56,6 +56,9 @@ const doneKey = (hero, slot) => `done:${hero.key}:${slot.slot}:${slot.item ? slo
 const isDone = (hero, slot) => stored(doneKey(hero, slot), false);
 function setDone(hero, slot, v) { if (v) store(doneKey(hero, slot), true); else localStorage.removeItem("e7ge:" + doneKey(hero, slot)); }
 const remaining = (hero) => hero.slots.filter((s) => TODO.has(s.status) && !isDone(hero, s)).length;
+// builds with fewer than 6 planned pieces in Fribbels are left out of the "to equip" counts (the user, 2026-12-05)
+const complete = (hero) => hero.slots.length === 6 && hero.slots.every((s) => s.status !== "empty");
+const leftToDo = (hero) => (complete(hero) ? remaining(hero) : 0);
 
 // ---- server calls ----
 async function call(url, body, headers) {
@@ -94,7 +97,7 @@ function setOverview(data) {
   $("menuBadge").textContent = data.moveCount || "";
   $("menuBadge").title = data.moveCount ? `${data.moveCount} moved build(s) not exported yet` : "";
   if (!data.heroes.some((h) => h.key === state.selected)) {
-    const first = data.heroes.find((h) => remaining(h) > 0) || data.heroes[0];
+    const first = data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
     state.selected = first ? first.key : null;
     if (state.route.page === "hero" && state.selected) history.replaceState(null, "", "#/hero/" + encodeURIComponent(state.selected));
   }
@@ -109,7 +112,7 @@ function setOverview(data) {
 function sortValue(hero) {
   switch (state.sort) {
     case "name": return hero.displayName.toLowerCase();
-    case "todo": return remaining(hero);
+    case "todo": return leftToDo(hero);
     case "stars": return hero.stars ?? null;
     default: return hero.stats ? hero.stats[state.sort] ?? null : null;
   }
@@ -120,7 +123,7 @@ function visibleHeroes() {
     (!q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q))
     && (!state.elements.size || state.elements.has(h.element))
     && (!state.roles.size || state.roles.has(h.role))
-    && (!state.onlyTodo || remaining(h) > 0 || h.key === state.selected));
+    && (!state.onlyTodo || leftToDo(h) > 0 || h.key === state.selected));
   const dir = state.sortDesc ? -1 : 1;
   return list.sort((a, b) => {
     const va = sortValue(a), vb = sortValue(b);
@@ -146,12 +149,13 @@ function renderList() {
   const ov = state.overview;
   if (!ov) return;
   const heroes = visibleHeroes();
-  const todoHeroes = ov.heroes.filter((h) => remaining(h) > 0).length;
-  const todoItems = ov.heroes.reduce((n, h) => n + remaining(h), 0);
+  const todoHeroes = ov.heroes.filter((h) => leftToDo(h) > 0).length;
+  const todoItems = ov.heroes.reduce((n, h) => n + leftToDo(h), 0);
   $("summary").textContent = `${heroes.length} of ${ov.heroes.length} heroes shown · ${todoHeroes} with gear to move · ${todoItems} items left`;
   $("heroList").innerHTML = heroes.map((h) => {
-    const left = remaining(h);
+    const left = leftToDo(h);
     const pill = left > 0 ? `<span class="pill todo">${left} to equip</span>`
+      : remaining(h) > 0 ? `<span class="pill none" title="The build in Fribbels has fewer than 6 pieces">incomplete</span>`
       : h.assigned > 0 ? `<span class="pill done">done</span>`
       : h.hasBuild ? `<span class="pill none">no gear</span>` : "";
     const sub = [icon("element", h.element, ELEMENT_LABEL[h.element]), icon("class", h.role, ROLE_LABEL[h.role]),
