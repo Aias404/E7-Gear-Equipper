@@ -131,15 +131,14 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 2. ✅ Own scanner, icons, filters/sorting, duplicate heroes, nicknames.
 3. ✅ Move builds, export to Fribbels, open Fribbels.
 4. ✅ One menu, settings page, move page with hero creation, back/forward.
-5. Screen reading of the Steam client (English): recognise screens and read item stats. No clicking.
-   - Done: **Capture game screen**; **Read gear list** (`reader/`).
+5. ✅ Screen reading of the Steam client (English): Save a screenshot, Read screen once, the Change confirm dialog (`reader/`). Used live by every Equip for me run.
    - Claude can look at the game itself with the computer-use tools (access name `epicseven_steam.exe`). Never use `open_application` on the game: it starts a second copy. Restore a minimised window with Win32 `ShowWindow`.
-   - Done: the confirm dialog after **Change** (see `read_change_dialog`). Still to do: a live end-to-end test of Read gear list on a hero with gear to equip.
-6. ✅ Watch mode (`reader/watch.py`): re-reads every 0.2 s (the user asked for this; scrolling is fast) and updates the instructions as the user scrolls and clicks; equips seen in the game are saved in the scan, so the slot shows as equipped. Checked live with a scroll. Not yet seen live: an actual equip being recorded (needs the user to press Change).
-7. Automatic equipping, **per hero first**, with `SendInput`, a dry run, per-hero confirmation, an F12 stop key, stop when the user moves the mouse, and re-reading the screen after every step. Per slot: tab → Substat 1 → scroll with feedback (re-read, refit the row) → click item → ✓ details check → Change → dialog → check the hero's square and finally the stats. Pressing **Change** by the app: allowed by the user 2026-12-05; first full run on Ran succeeded the same day. Not yet tried live: **↩ Undo equip**.
-   - Several heroes in one run: built (`reader/navigate.py`, page **Equip several heroes**), not yet tried live.
+6. ✅ Watch mode (`reader/watch.py`): re-reads every 0.2 s and updates the instructions as the user scrolls and clicks; equips seen in the game are saved in the scan.
+7. ✅ Automatic equipping with `SendInput`, F12 / mouse-move stops, re-reading after every step: **Equip for me** (6/6 on Ran, 2026-12-05) and **Equip several heroes** (`reader/navigate.py`; Aki → Straze live, 2026-12-05). Pressing Change by the app: allowed by the user 2026-12-05.
+   - Not yet tried live: **↩ Undo equip**, **▶ Resume**, starting a several-heroes run from the lobby, the force quit in Reload gear, storage via the late decode.
    - This breaks Epic Seven's terms and can get the account banned. The user knows this.
-   - Everything before this step only reads.
+
+All roadmap steps are done (the user, 2026-12-05). README is kept short for humans (the user: "humanread-able"); details live here. Screenshots in `docs/images/` are taken with sample data and with Fribbels' icons blocked (his assets stay out of the repo).
 
 ## Conventions
 
