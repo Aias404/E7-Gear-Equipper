@@ -19,6 +19,7 @@ from e7ge import appdata
 RAW_BASE = "https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/"
 HERODATA_URL = RAW_BASE + "data/cache/herodata.json"
 HERODATA_MAX_AGE = 7 * 24 * 3600
+MISSING_RETRY = 3600  # a hero not in the data: download it again at most this often
 ELEMENT_FILE = {"fire": "fire", "ice": "ice", "wind": "earth", "earth": "earth", "light": "light", "dark": "dark"}
 ROLES = {"warrior", "knight", "assassin", "ranger", "mage", "manauser"}
 GEARS = {"weapon", "helmet", "armor", "necklace", "ring", "boots"}
@@ -27,6 +28,7 @@ _SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _lock = threading.Lock()
 _heroes: dict | None = None
 _heroes_loaded_at = 0.0
+_last_forced = 0.0
 
 
 def _download(url: str, timeout: float = 20) -> bytes:
@@ -41,14 +43,17 @@ def _cache_dir() -> Path:
     return d
 
 
-def hero_data() -> dict:
-    """name -> {code, element, role, rarity, icon}. Empty when offline with no cache."""
+def hero_data(force: bool = False) -> dict:
+    """name -> {code, element, role, rarity, icon}. Empty when offline with no cache.
+
+    Downloaded again once a week, or right away (`force`) when a hero isn't in it: a newly
+    released hero shows up as soon as Fribbels' repository has it."""
     global _heroes, _heroes_loaded_at
     with _lock:
-        if _heroes is not None and time.time() - _heroes_loaded_at < 3600:
+        if not force and _heroes is not None and time.time() - _heroes_loaded_at < 3600:
             return _heroes
         path = _cache_dir() / "herodata.json"
-        fresh = path.is_file() and time.time() - path.stat().st_mtime < HERODATA_MAX_AGE
+        fresh = not force and path.is_file() and time.time() - path.stat().st_mtime < HERODATA_MAX_AGE
         if not fresh:
             try:
                 raw = _download(HERODATA_URL)
@@ -85,15 +90,34 @@ def _summary(v: dict) -> dict:
     }
 
 
-def lookup(name: str, code: str | None = None) -> dict:
-    data = hero_data()
+def _find(data: dict, name: str, code: str | None) -> dict | None:
     if name in data:
         return data[name]
     if code:
         for v in data.values():
             if v.get("code") == code:
                 return v
-    return {}
+    return None
+
+
+def _refresh_for_missing() -> dict | None:
+    """Download the hero data again for a hero it lacks, at most once per MISSING_RETRY."""
+    global _last_forced
+    with _lock:
+        if _heroes_loaded_at > time.time() + 10 ** 8:  # set_hero_data (tests)
+            return None
+        if time.time() - _last_forced < MISSING_RETRY:
+            return None
+        _last_forced = time.time()
+    return hero_data(force=True)
+
+
+def lookup(name: str, code: str | None = None) -> dict:
+    found = _find(hero_data(), name, code)
+    if found is None and name:
+        data = _refresh_for_missing()
+        found = _find(data, name, code) if data else None
+    return found or {}
 
 
 def icon_url(kind: str, key: str) -> str | None:

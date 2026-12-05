@@ -1,0 +1,38 @@
+import json
+
+from e7ge import gamedata
+
+URL = gamedata.RAW_BASE + "data/cachedimages/c9999_s.png"
+
+
+def _fake(monkeypatch, versions):
+    calls = []
+
+    def download(url, timeout=20):
+        calls.append(url)
+        return json.dumps(versions[min(len(calls), len(versions)) - 1]).encode()
+    monkeypatch.setattr(gamedata, "_download", download)
+    monkeypatch.setattr(gamedata, "_heroes", None)
+    monkeypatch.setattr(gamedata, "_heroes_loaded_at", 0.0)
+    monkeypatch.setattr(gamedata, "_last_forced", 0.0)
+    return calls
+
+
+def test_new_hero_downloads_hero_data_again(monkeypatch):
+    old = {"Aki": {"code": "c1", "attribute": "fire", "role": "warrior", "rarity": 5, "assets": {"icon": ""}}}
+    new = dict(old, **{"New Hero": {"code": "c9999", "attribute": "ice", "role": "mage", "rarity": 5,
+                                    "assets": {"icon": URL}}})
+    calls = _fake(monkeypatch, [old, new])
+    assert gamedata.lookup("Aki")["code"] == "c1"
+    assert len(calls) == 1
+    info = gamedata.lookup("New Hero")
+    assert info["code"] == "c9999" and info["icon"] == URL
+    assert len(calls) == 2
+    assert gamedata.icon_url("hero", "c9999") == URL
+
+
+def test_unknown_hero_retries_at_most_once_an_hour(monkeypatch):
+    calls = _fake(monkeypatch, [{}])
+    assert gamedata.lookup("Nobody") == {}
+    assert gamedata.lookup("Nobody") == {}
+    assert len(calls) == 2  # the first load, then one forced retry
