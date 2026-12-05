@@ -40,7 +40,23 @@ GO = (1120, 150, 1265, 200)  # the green Search button next to it
 GO_AT = (1192, 176)
 CARDS = (1150, 270, 1475, 735)  # the hero list (cards with names)
 FILTER_ICON = (1200, 95, 1232, 122)  # the filter icon left of "Level": white while a filter is on (0.65 vs 0.00)
-FILTER_AT = (1245, 108)  # GUESS: the filter button
+FILTER_AT = (1245, 108)  # the filter/sort button ("Level"): opens the filter window
+# The filter window (captured 2026-12-05). the user: to show every hero, set the filters to "All".
+FILTER_LABEL = (505, 165, 700, 197)  # "Element", the window's first heading on the right
+FILTER_ALL = (  # (what, box that's white when "All" is picked, where to click to get "All")
+    ("Element", (520, 215, 580, 255), (550, 234)),
+    ("Class", (520, 325, 580, 365), (550, 345)),
+    ("Grade", (520, 435, 580, 477), (550, 456)),
+    ("Set", (129, 223, 155, 248), (455, 180)),  # the white "All" tag; else its ⟲ (reset) button
+    ("Skill Effect", (129, 344, 155, 371), (458, 300)),
+    ("Skill Effect", (129, 405, 155, 432), (458, 300)),
+    ("Skill Effect", (129, 466, 155, 493), (458, 300)),
+)
+FILTER_TICKS = (  # check boxes that hide heroes: empty (dark) unless ticked; GUESS: ticked shows something bright
+    ("Hide Max Level Heroes", (125, 543, 147, 565), (136, 554)),
+    ("Locked Heroes Only", (446, 543, 468, 565), (457, 554)),
+    ("Hide Friendship Level 15", (766, 543, 788, 565), (777, 554)),
+)
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
 
@@ -65,12 +81,13 @@ class NavScreen:
     cards: list = field(default_factory=list)  # [(name as read, x, y)] in the hero list, top to bottom
     filter_on: bool = False  # an element/class filter is on (its icon is white)
     no_heroes: bool = False  # the list says "There are no Heroes to display."
+    filter_window: list | None = None  # the filter window is open: [(what, x, y)] to click to show every hero
     gear: gearlist.GearListScreen | None = None  # the reading of Manage Equipment
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "title": self.title, "page": self.page, "filtered": self.filtered,
                 "popup": self.popup, "text": self.text, "cards": [c[0] for c in self.cards],
-                "filterOn": self.filter_on, "noHeroes": self.no_heroes,
+                "filterOn": self.filter_on, "noHeroes": self.no_heroes, "filterWindow": self.filter_window,
                 "hero": self.gear.hero if self.gear else None}
 
 
@@ -111,6 +128,11 @@ def read_nav(img, read_gear=None) -> NavScreen:
     if page is None:
         return NavScreen(w, h, "unknown", title)
     shown = NavScreen(w, h, "hero", title, page=page)
+    shown.filter_on = _frac(img, sc, FILTER_ICON, _white) >= 0.3
+    label = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(FILTER_LABEL)), scale=scale))
+    if "element" in label.lower():
+        shown.filter_window = read_filter_window(img, sc)
+        return shown
     shown.popup = _frac(img, sc, INPUT, _white) >= 0.5 and \
         _frac(img, sc, GO, lambda b, g, r: (g > r + 40) & (g > b + 40)) >= 0.1
     if shown.popup:  # it covers the button and part of the list
@@ -118,13 +140,26 @@ def read_nav(img, read_gear=None) -> NavScreen:
         shown.text = "" if match._norm(text) in ("", PLACEHOLDER) else text
         return shown
     shown.filtered = _frac(img, sc, SEARCH_BUTTON, _white) >= 0.5
-    shown.filter_on = _frac(img, sc, FILTER_ICON, _white) >= 0.3
     x0, y0 = sc.box(CARDS)[:2]
     for line in ocr.read(gearlist._crop(img, sc.box(CARDS)), scale=scale):
         shown.cards.append((line.text, round(x0 + (line.x + line.right) / 2), round(y0 + line.cy)))
     shown.cards.sort(key=lambda c: c[2])
     shown.no_heroes = "noheroes" in match._norm(" ".join(c[0] for c in shown.cards))
     return shown
+
+
+def read_filter_window(img, sc) -> list:
+    """What to click in the open filter window so that it shows every hero: each group not on "All"
+    (one click per group), each ticked box that hides heroes."""
+    todo, seen = [], set()
+    for what, box, at in FILTER_ALL:
+        if what not in seen and _frac(img, sc, box, _white) < 0.4:
+            todo.append((what, sc(at[0]), sc(at[1])))
+            seen.add(what)
+    for what, box, at in FILTER_TICKS:
+        if _frac(img, sc, box, _white) >= 0.1:
+            todo.append((what, sc(at[0]), sc(at[1])))
+    return todo
 
 
 def _words(text: str) -> list:
@@ -173,6 +208,7 @@ class Goal:
     searched: bool = False  # the green Search was pressed for this name
     card_clicked: bool = False  # the card `pick` was clicked
     twins: int = 1  # units with this name (duplicates): then a card is always clicked
+    filters_ok: bool = False  # the filter window was gone through: a white filter icon no longer counts
 
 
 def nav_step(shown: NavScreen, goal: Goal) -> Step:
@@ -195,6 +231,14 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
             if goal.card_clicked or goal.pick == 0:
                 return Step("arrived", f"On {goal.name}'s Manage Equipment screen.")
         return click(BACK_AT, "back", "Go back to the hero screen.")
+
+    if shown.filter_window is not None:  # set every filter back to "All", then close the window
+        if shown.filter_window:
+            what, x, y = shown.filter_window[0]
+            return Step("click", f"Set the {what} filter back to All.", f"filter:{what}", x, y)
+        return click(FILTER_AT, "filter:close", "Close the filter window.")
+    if shown.filter_on and not shown.popup and not goal.filters_ok:  # a filter hides heroes: the search can't find everyone
+        return click(FILTER_AT, "filter:open", "A filter is on in the hero list: open it to set it back to All.")
 
     if shown.popup:
         if not shown.text:
@@ -315,6 +359,7 @@ class Fleet:
         self._thread = None
         self._equipper = None
         self._picks = {}  # unitId -> which card of its name it was (duplicates), a first guess next time
+        self._filters_ok = False  # the filter window was set to show every hero during this run
         self._img = None
         self._frame = None
         heroes = []
@@ -433,7 +478,7 @@ class Fleet:
     def _go(self, n: int, ctx, twins: dict) -> None:
         """Reach the hero's Manage Equipment screen (the right one of duplicates)."""
         from e7ge.reader.equip import Stop
-        goal = Goal(ctx.hero["name"], twins=max(1, len(twins)))
+        goal = Goal(ctx.hero["name"], twins=max(1, len(twins)), filters_ok=self._filters_ok)
         if len(twins) > 1:  # start with the card this unit had last time, else one not known to be another's
             known = {u: p for u, p in self._picks.items() if u in twins}
             goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
@@ -505,6 +550,8 @@ class Fleet:
             self._inp.click(step.x, step.y)
             self._wait(0.3)
             self._inp.type_text(goal.name)
+        if step.what == "filter:close":
+            goal.filters_ok = self._filters_ok = True
         if step.what == "search:go":
             goal.searched = True
             goal.card_clicked = False

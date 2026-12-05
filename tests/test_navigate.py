@@ -378,38 +378,70 @@ def test_hero_panel_set_badges_need_a_near_certain_match():
     assert gearlist.HERO_SET_MIN >= 0.4
 
 
-def test_a_filter_that_hides_the_hero_stops_the_run(monkeypatch):
+def test_a_filter_is_set_back_to_all(monkeypatch):
     shown = _hero("Straze", filtered=True, cards=["There are no Heroes", "to display."])
     shown.no_heroes, shown.filter_on = True, True
-    step = nav_step(shown, Goal("Last Rider Krau", searched=True))
-    assert step.kind == "stop" and step.what == "filter" and "filter" in step.why
+    assert nav_step(shown, Goal("Last Rider Krau", searched=True)).what == "filter:open"
+    window = _hero("Straze")
+    window.filter_window = [("Element", 550, 234), ("Hide Max Level Heroes", 136, 554)]
+    step = nav_step(window, Goal("Last Rider Krau"))
+    assert (step.what, step.x, step.y) == ("filter:Element", 550, 234)
+    window.filter_window = []
+    assert nav_step(window, Goal("Last Rider Krau")).what == "filter:close"
+    # gone through once: a white icon (another sort, say) doesn't send it back
+    assert nav_step(shown, Goal("Last Rider Krau", searched=True, filters_ok=True)).kind == "stop"
     shown.filter_on = False
     step = nav_step(shown, Goal("Last Rider Krau", searched=True))
     assert step.kind == "stop" and "no hero called" in step.why
-    # read from the picture: the white filter icon and the list's message
+
+
+def test_reads_the_filter_window(monkeypatch):
     from e7ge.reader import ocr
     img = _image(1)
+    for what, box, at in navigate.FILTER_ALL:
+        if what != "Class":  # Class is on Warrior
+            x0, y0, x1, y1 = box
+            img[y0:y1, x0:x1] = 228
+    x0, y0, x1, y1 = navigate.FILTER_TICKS[1][1]
+    img[y0 + 5:y1 - 5, x0 + 5:x1 - 5] = 240  # Locked Heroes Only is ticked
     x0, y0, x1, y1 = navigate.FILTER_ICON
     img[y0:y1, x0:x1] = 235
-    cx0, cy0, cx1, cy1 = navigate.CARDS
-    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [ocr.Line(t, (ocr.Word(t, 10, 10 + 30 * k, 50, 20),))
-                                                            for k, t in enumerate(["There are no Heroes", "to display."])]
-                        if im.shape[:2] == (cy1 - cy0, cx1 - cx0) else [])
+    fx0, fy0, fx1, fy1 = navigate.FILTER_LABEL
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [ocr.Line("Element", (ocr.Word("Element", 5, 5, 60, 20),))]
+                        if im.shape[:2] == (fy1 - fy0, fx1 - fx0) else [])
     shown = navigate.read_nav(img)
-    assert shown.filter_on and shown.no_heroes
-    # the run stops (it would hide every hero)
+    assert shown.filter_on and [w for w, x, y in shown.filter_window] == ["Class", "Locked Heroes Only"]
+
+
+def test_a_run_turns_a_filter_off_and_finds_the_hero():
     heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
     game = NavGame(heroes)
-    plain = game.read
+    game.hide = {"Class"}  # a class filter hides everyone
+    plain, click = game.read, game.click
 
-    def hidden(img=None):
+    def read(img=None):
         s = plain(img)
-        if s.kind == "hero" and not s.popup:
-            s.cards, s.no_heroes, s.filter_on, s.title = [], True, True, "< Aki"  # nothing found: the old hero stays
+        if s.kind == "hero":
+            s.filter_on = bool(game.hide)
+            if getattr(game, "window", False):
+                s.filter_window = [(w, 550, 345) for w in sorted(game.hide)]
+                s.cards = []
+            elif game.hide and not s.popup:
+                s.cards, s.no_heroes = [], True
         return s
+
+    def clicks(x, y):
+        if (x, y) == navigate.FILTER_AT and game.where == "hero" and not game.popup:
+            game.window = not getattr(game, "window", False)
+        elif getattr(game, "window", False):
+            assert (x, y) == (550, 345)
+            game.hide.clear()
+        else:
+            click(x, y)
+    game.read, game.click = read, clicks
     fleet, inp = _fleet(game, ["u:r1", "u:z1"])
-    fleet._read = hidden
     fleet.run()
     st = fleet.status()
-    assert st["state"] == "stopped" and "filter" in st["message"]
-    assert [h["state"] for h in st["heroes"]] == ["stopped", "queued"]
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:r1", "r1"), ("u:z1", "z1")]
+    assert inp.log.count(("click", *navigate.FILTER_AT)) == 2  # opened and closed once
