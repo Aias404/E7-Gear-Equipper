@@ -216,26 +216,46 @@ class AppState:
 
 class _Explainer:
     """Turns a reading into the page's result for one hero, and writes into the scan when the game
-    shows that the planned item is now on this hero (after pressing Change). Then the plan is
-    re-read, so the slot shows as equipped."""
+    shows that the planned item is now on this hero. Two ways to see it: the details panel shows it
+    worn by this hero, or (what the game really does after Change) the Change dialog was confirmed,
+    the game went back to nothing selected and the hero's square fits the planned item
+    (`assist.ChangeTracker`). Then the plan is re-read, so the slot shows as equipped."""
 
-    def __init__(self, state: AppState, hero_key: str | None):
+    def __init__(self, state: AppState, hero_key: str | None, tracker=None):
+        from e7ge.reader import assist
         self.state, self.key = state, hero_key
         self.ctx = state.hero_context(hero_key)
+        self.tracker = tracker or assist.ChangeTracker()
 
     def __call__(self, shown) -> dict:
+        done = self.tracker.feed(shown, self.ctx)
         result = self.ctx.explain(shown)
+        if done is not None:
+            target = self.ctx.target(done["slot"])
+            if not done["ok"]:
+                sq = done["square"]
+                result["messages"].insert(0, f"✗ The Change dialog closed, but {self.ctx.hero['displayName']}'s "
+                                             f"{done['slot'].lower()} square doesn't look like the planned item "
+                                             f"(read: {sq.get('rank') or '?'} {sq.get('set') or ''}). Not saved; "
+                                             "select the item again to check.")
+                return result
+            return self._record(target, shown, result, "after the Change dialog") if target else result
         target = self.ctx.confirmed_equip(shown, result)
-        if target is not None and scanner.record_equip(target.ingame_id, self.ctx.hero["unitId"]):
-            self.ctx = self.state.hero_context(self.key)
-            result = self.ctx.explain(shown)
-            scan = scanner.load_scan() or {}
-            result["messages"].insert(0, f"✓ Seen in the game: {self.ctx.hero['displayName']} now wears the planned "
-                                         f"{target.gear.lower()}. Saved in the scan (item {target.ingame_id}, "
-                                         f"equips seen so far: {scan.get('equipsSeen', 0)}).")
-            result["recorded"] = target.gear
-            result["recordedItem"] = {"gear": target.gear, "ingameId": str(target.ingame_id),
-                                      "unitId": str(self.ctx.hero["unitId"]), "equipsSeen": scan.get("equipsSeen", 0)}
+        return self._record(target, shown, result, "in the details panel") if target else result
+
+    def _record(self, target, shown, result: dict, how: str) -> dict:
+        unit = self.ctx.hero.get("unitId")
+        if not unit or not scanner.record_equip(target.ingame_id, unit):
+            return result
+        self.ctx = self.state.hero_context(self.key)
+        result = self.ctx.explain(shown)
+        scan = scanner.load_scan() or {}
+        result["messages"].insert(0, f"✓ Seen in the game ({how}): {self.ctx.hero['displayName']} now wears the "
+                                     f"planned {target.gear.lower()}. Saved in the scan (item {target.ingame_id}, "
+                                     f"equips seen so far: {scan.get('equipsSeen', 0)}).")
+        result["recorded"] = target.gear
+        result["recordedItem"] = {"gear": target.gear, "ingameId": str(target.ingame_id), "unitId": str(unit),
+                                  "equipsSeen": scan.get("equipsSeen", 0), "how": how}
         return result
 
 

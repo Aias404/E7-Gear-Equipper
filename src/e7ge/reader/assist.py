@@ -54,8 +54,14 @@ def explain(screen: gearlist.GearListScreen, items: list, target, wearer: str | 
         return out
     if screen.covered:
         out["covered"] = True
-        say("Something lies over the game screen (a dialog or a popup?), so nothing else was read. "
-            "Finish or close it, then read again.")
+        if screen.dialog:
+            out["dialog"] = screen.dialog
+            d = screen.dialog
+            cp = f" CP {d['cpBefore']:,} → {d['cpAfter']:,}." if d.get("cpBefore") and d.get("cpAfter") else ""
+            say(f"The game asks you to confirm the change.{cp} Press Change in the dialog to equip it, or Cancel.")
+        else:
+            say("Something lies over the game screen (a dialog or a popup?), so nothing else was read. "
+                "Finish or close it, then read again.")
         return out
     if screen.width < MIN_WIDTH:
         say(f"The game window is small ({screen.width} × {screen.height}); below {MIN_WIDTH} × {MIN_WIDTH * 9 // 16} "
@@ -285,3 +291,59 @@ def save_marked(img, folder) -> str:
     for old in sorted(folder.glob("read-*.png"))[:-KEEP_IMAGES]:
         old.unlink(missing_ok=True)
     return name
+
+
+class ChangeTracker:
+    """Spots an equip done through the Change dialog, from a stream of readings.
+
+    After the dialog is confirmed, the game goes back to the Weapon tab with nothing selected (seen
+    on a real capture, 2026-12-05), so the details panel never shows the new wearer. So: the planned
+    item is selected on slot S → the Change dialog → nothing selected, and the hero's square for S
+    has the planned item's rank (and set, when recognised). The item still selected a while after the
+    dialog closed means Cancel. `feed` returns {"slot", "ok", "square"} once per confirmed dialog.
+    """
+
+    CANCEL_AFTER = 2.0  # seconds after the dialog closed with the item still selected: cancelled
+    GIVE_UP_AFTER = 10.0  # seconds after the dialog without a readable answer
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self.armed = None  # slot whose planned item is selected
+        self.pending = None  # slot whose Change dialog was seen
+        self.dialog = None
+        self._closed_at = None
+
+    def feed(self, shown: gearlist.GearListScreen, ctx: HeroContext) -> dict | None:
+        if not shown.is_gear_list:
+            return None
+        now = self._clock()
+        if shown.covered:
+            if shown.dialog and (self.armed or self.pending):
+                self.pending = self.pending or self.armed
+                self.dialog, self._closed_at = shown.dialog, None
+            return None
+        if self.pending:
+            slot = self.pending
+            if self._closed_at is None:
+                self._closed_at = now
+            if shown.details is None and shown.hero_panel:
+                square = (shown.hero_panel.get("worn") or {}).get(slot) or {}
+                planned = dict((ctx.slot_entry(slot) or {}).get("item") or {})
+                target = ctx.target(slot)
+                if target is not None and not planned.get("rank"):
+                    planned["rank"] = target.rank
+                self.pending = self.armed = None
+                ok = bool(square.get("rank")) and match.square_matches(square, planned) is True
+                return {"slot": slot, "ok": ok, "square": square, "dialog": self.dialog}
+            waited = now - self._closed_at
+            if (shown.details is not None and waited > self.CANCEL_AFTER) or waited > self.GIVE_UP_AFTER:
+                self.pending = None  # cancelled (or never answered)
+            else:
+                return None
+        d = shown.details
+        if d and shown.slot:
+            target = ctx.target(shown.slot)
+            self.armed = shown.slot if target is not None and match.compare_details(d, target)["same"] else None
+        elif d is None and not shown.pending:
+            self.armed = None
+        return None

@@ -68,13 +68,14 @@ class GearListScreen:
     covered: bool = False  # a dialog lies over the screen
     sort_popup: dict | None = None  # the Substat 1 list, when it's open
     hero_panel: dict | None = None  # the hero's gear and stats, when no item is selected
+    dialog: dict | None = None  # the confirm dialog after Change, when it's the thing on top (read_change_dialog)
     pending: bool = False  # the left side is still moving, so it wasn't read yet (watch mode)
 
     def as_dict(self) -> dict:
         return {"width": self.width, "height": self.height, "isGearList": self.is_gear_list, "slot": self.slot,
                 "sortedByStat": self.sorted_by_stat, "cells": [c.as_dict() for c in self.cells],
                 "details": self.details, "title": self.title, "hero": self.hero, "covered": self.covered,
-                "sortPopup": self.sort_popup, "heroPanel": self.hero_panel}
+                "sortPopup": self.sort_popup, "heroPanel": self.hero_panel, "dialog": self.dialog}
 
 
 class _Scale:
@@ -105,6 +106,7 @@ def read_screen(img) -> GearListScreen:
         return screen
     if is_covered(img, sc):
         screen.covered = True  # a dialog is on top: don't guess what's under it
+        screen.dialog = read_change_dialog(img, sc)
         return screen
     screen.hero = " ".join(line.text for line in ocr.read(_crop(img, sc.box(HERO)), scale=max(1.0, 1.5 / sc.s)))
     screen.slot = _active_tab(img, sc)
@@ -141,6 +143,54 @@ def is_covered(img, sc) -> bool:
     """Something lies over the screen: a dialog dims everything around it.
     Measured on captures without a dialog; no real dialog has been captured yet."""
     return any(level < least for level, (_, least) in zip(bright_levels(img, sc), BRIGHT_SPOTS))
+
+
+# The confirm dialog after pressing Change (first captured 2026-12-05, Steam client): the title
+# "Change", "Equipment will change as follows:", the CP before > after, and a brown Cancel and a
+# green Change button. It came up for an item another hero wore; whether it also comes up for an
+# item nobody wears is not confirmed yet. Confirming sends the game back to the Weapon tab with
+# nothing selected, so the details panel never shows the new wearer.
+DIALOG_CANCEL = (507, 583, 735, 650)
+DIALOG_CHANGE = (757, 583, 1035, 650)
+DIALOG_CP = ((495, 470, 660, 530), (825, 470, 1010, 530))  # before, after
+DIALOG_AREA = (480, 160, 1050, 660)
+
+
+def _mean_bgr(img, sc, box) -> tuple | None:
+    import numpy as np
+    part = _crop(img, sc.box(box))
+    if part.size == 0:
+        return None
+    return tuple(float(v) for v in np.asarray(part).reshape(-1, 3).mean(axis=0))
+
+
+def read_change_dialog(img, sc, numbers: bool = True) -> dict | None:
+    """The confirm dialog after Change: where its two buttons are and the CP before and after
+    (None where unreadable). None if the green Change and brown Cancel buttons aren't both there.
+    The buttons were measured as BGR (46, 78, 45) and (47, 63, 78) on average; the same places
+    without the dialog are dark blue or brown-grey with blue on top."""
+    change, cancel = _mean_bgr(img, sc, DIALOG_CHANGE), _mean_bgr(img, sc, DIALOG_CANCEL)
+    if change is None or cancel is None:
+        return None
+    if not (change[1] > change[0] + 15 and change[1] > change[2] + 15):
+        return None
+    if not (cancel[2] > cancel[0] + 15 and cancel[2] > cancel[1] + 5):
+        return None
+
+    def centre(box):
+        x0, y0, x1, y1 = sc.box(box)
+        return [round((x0 + x1) / 2), round((y0 + y1) / 2)]
+
+    out = {"kind": "change", "change": centre(DIALOG_CHANGE), "cancel": centre(DIALOG_CANCEL),
+           "cpBefore": None, "cpAfter": None}
+    if numbers:
+        from e7ge.reader import rec
+        for key, box in zip(("cpBefore", "cpAfter"), DIALOG_CP):
+            text, conf = rec.read_line(_crop(img, sc.box(box)))
+            digits = re.sub(r"[^0-9]", "", text or "")
+            if conf >= 0.8 and digits:
+                out[key] = int(digits)
+    return out
 
 
 def change_enabled(img, sc) -> bool:
@@ -497,8 +547,9 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
     def clean(t):
         return re.sub(r"[^a-z ]", "", t.lower()).strip()
 
-    # The rank on its own line; a stray mark from the item art may come before it ("a Heroic").
-    rank_re = re.compile(r"(?:^|\s)(" + "|".join(RANKS) + r")$")
+    # The rank on its own line, or with the slot after it when both fit ("Epic Armor", seen on a
+    # real capture); a stray mark from the item art may come before it ("a Heroic").
+    rank_re = re.compile(r"(?:^|\s)(" + "|".join(RANKS) + r")(?:\s+(?:" + "|".join(SLOTS) + r"))?$")
     rank_line = next(((m.group(1), x, y) for t, x, y, r in lines if (m := rank_re.search(t.strip()))), None)
     score_y = next((y for t, x, y, r in lines if "equipment score" in t.lower()), None)
     if rank_line is None or score_y is None:

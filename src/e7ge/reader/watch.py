@@ -78,6 +78,8 @@ class LiveReader:
             return screen, False
         if gearlist.is_covered(img, sc):
             screen.covered = True
+            screen.dialog, _, _ = self._region("dialog", img, gearlist.DIALOG_AREA, sc,
+                                               lambda: gearlist.read_change_dialog(img, sc), False)
             return screen, False
         waiting = False
         screen.hero = self._text("hero", img, gearlist.HERO, sc)
