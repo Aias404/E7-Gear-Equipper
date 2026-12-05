@@ -36,6 +36,8 @@ class AppState:
         self.session = session or scanner.ScanSession()
         self.watcher = None  # reader.watch.Watcher while watch mode runs
         self.watch_key = None
+        self.equipper = None  # reader.equip.Equipper while one hero is being equipped
+        self.equip_key = None
 
     # --- optimizer save ---
     def set_save_path(self, path: Path) -> None:
@@ -145,6 +147,7 @@ class AppState:
         explain = _Explainer(self, hero_key)
         rec.ensure_model()
         self.watch_stop()
+        self.equip_stop()
         self.watcher = watch.Watcher(explain, grab=grab)
         self.watch_key = hero_key
         self.watcher.start()
@@ -159,6 +162,48 @@ class AppState:
         if self.watcher is None:
             return {"running": False, "seq": 0, "result": None, "error": None, "heroKey": None}
         return {**self.watcher.status(), "heroKey": self.watch_key}
+
+    # --- equipping one hero (reader/equip.py) ---
+    def equip_start(self, hero_key: str | None, mode: str = "guide", grab=None, read=None, inp=None) -> dict:
+        """Guide mode shows each step for the user to do; live mode clicks (with the input layer)
+        and stops before Change until the supervised test."""
+        from e7ge import reader
+        if read is None:
+            reader.require()
+        from e7ge.reader import equip, rec
+        if read is None:
+            rec.ensure_model()
+        if mode == "live" and inp is None:
+            try:
+                from e7ge import inputs
+            except ImportError as e:
+                raise RuntimeError("Clicking for you needs the input layer, which isn't installed yet. "
+                                   "Use Guide instead.") from e
+            inp = inputs.Input(dry_run=False)
+        self.hero_context(hero_key)  # fail now on an unknown hero
+        self.watch_stop()
+        self.equip_stop()
+
+        def equipped(item):
+            ctx = self.hero_context(hero_key)
+            if item is not None and ctx.hero.get("unitId"):
+                scanner.record_equip(item.ingame_id, ctx.hero["unitId"])
+
+        self.equipper = equip.Equipper(lambda: self.hero_context(hero_key), mode=mode, inp=inp, grab=grab,
+                                       read=read, on_equipped=equipped)
+        self.equip_key = hero_key
+        self.equipper.start()
+        return self.equip_status()
+
+    def equip_stop(self) -> dict:
+        if self.equipper is not None:
+            self.equipper.stop()
+        return self.equip_status()
+
+    def equip_status(self) -> dict:
+        if self.equipper is None:
+            return {"running": False, "seq": 0, "state": None, "heroKey": None}
+        return {**self.equipper.status(), "heroKey": self.equip_key}
 
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():
@@ -245,6 +290,16 @@ def _make_handler(state: AppState):
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
                 return
+            if path == "/api/equip/status":
+                self._json(state.equip_status())
+                return
+            if path == "/api/equip/frame.jpg":
+                frame = state.equipper.frame() if state.equipper else None
+                if frame:
+                    self._send(frame, "image/jpeg", cache="private, max-age=60")
+                else:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                return
             if path == "/api/screen/size":
                 try:
                     w, h = screen.window_size()
@@ -327,6 +382,14 @@ def _make_handler(state: AppState):
                     self._json(state.watch_start(self._body_json().get("heroKey")))
                 elif path == "/api/watch/stop":
                     self._json(state.watch_stop())
+                elif path == "/api/equip/start":
+                    body = self._body_json()
+                    mode = body.get("mode") or "guide"
+                    if mode not in ("guide", "live"):
+                        raise ValueError("Unknown mode.")
+                    self._json(state.equip_start(body.get("heroKey"), mode))
+                elif path == "/api/equip/stop":
+                    self._json(state.equip_stop())
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:

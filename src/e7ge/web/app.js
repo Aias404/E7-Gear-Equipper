@@ -32,6 +32,7 @@ const state = {
   gameHeroes: null,
   reading: null, // last gear-list read: { key, busy | result + at | error }
   watch: null, // watch mode: { key, running, seq, frameSeq, result, error, readMs }
+  equip: null, // equipping one hero: { key, running, seq, frameSeq, st }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -238,17 +239,47 @@ function heroTools(hero) {
 function gameCheck(hero) {
   if (!hero.hasBuild || !hero.slots.some((s) => s.item)) return "";
   const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
-  const buttons = w
+  const q = state.equip && state.equip.key === hero.key ? state.equip : null;
+  const buttons = q && q.running
+    ? `<button type="button" id="equipStop" class="watching">■ Stop (F12)</button>`
+    : w
     ? `<button type="button" id="watchStop" class="watching">■ Stop watching</button>`
-    : `<button type="button" id="watchStart" title="Read the game 5 times a second and keep these instructions up to date">Watch</button>
+    : `<button type="button" id="equipGuide" title="Shows each step in the game, one at a time; you do them, the app checks">Guide me</button>
+       <button type="button" id="equipLive" title="The app clicks in the game for you, then stops before Change">Equip for me</button>
+       <button type="button" id="watchStart" title="Read the game 5 times a second and keep these instructions up to date">Watch</button>
        <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""}>Read gear list</button>`;
-  const frame = w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
+  const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
+    : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
   return `<section class="game-check"><div class="game-check-head"><span class="find-title">Check in game</span>
     <span class="game-check-buttons">${buttons}</span></div><div class="read-body">${gameCheckBody(hero)}</div>
-    ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the planned item marked">` : ""}</section>`;
+    ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the next click marked">` : ""}</section>`;
+}
+
+function equipBody(q) {
+  const st = q.st || {};
+  const live = st.mode === "live";
+  const head = `<div class="read-when">${live ? "Equipping: the app clicks in the game. Press F12 or move the mouse to stop."
+    : "Guide: do each step in the game; the app checks it and shows the next one. It never clicks."}</div>`;
+  if (!q.st) return head + `<div class="note">Starting…</div>`;
+  const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
+  const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
+  const err = st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : "";
+  const SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
+  const slots = `<div class="worn-check">${SLOTS.map((s) => {
+    const v = st.slots[s];
+    const m = v === "done" ? `<span class="ok">✓</span>` : v === "skipped" ? `<span class="muted">–</span>`
+      : st.slot === s && st.running ? `<span>…</span>` : `<span class="muted">·</span>`;
+    return `<span>${s} ${m}</span>`;
+  }).join("")}</div>`;
+  const log = (st.log || []).slice(-8).reverse().map((l) =>
+    `<li>${esc(l.slot)}: ${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
+  const learned = st.notchesPerRow ? `<div class="note">Scrolling: ${st.notchesPerRow} wheel notches per row (measured).</div>` : "";
+  return head + now + err + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
 }
 
 function gameCheckBody(hero) {
+  const q = state.equip && state.equip.key === hero.key ? state.equip : null;
+  if (q) return equipBody(q);
   const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
   if (w) {
     const head = `<div class="read-when">Watching the game${w.readMs ? ` · last read took ${w.readMs} ms` : ""}. It only reads; it never clicks.</div>`;
@@ -286,6 +317,7 @@ function resultBlock(res, hero) {
 async function startWatch() {
   const key = state.selected;
   state.reading = null;
+  state.equip = null;
   try {
     const st = await call("/api/watch/start", { heroKey: key });
     state.watch = { key, running: st.running, seq: 0, frameSeq: 0, result: null, error: null };
@@ -341,6 +373,59 @@ function updateGameCheck() {
   next.src = url;
 }
 
+// ---- equipping one hero: guide (the user clicks) or live (the app clicks, up to Change) ----
+async function startEquip(mode) {
+  const key = state.selected;
+  state.reading = null;
+  if (state.watch) state.watch.running = false;
+  try {
+    const st = await call("/api/equip/start", { heroKey: key, mode });
+    state.equip = { key, running: st.running, seq: 0, frameSeq: 0, st: null };
+    hideMessage();
+    renderDetail();
+    pollEquip();
+  } catch (err) { showMessage(err.message); }
+}
+async function stopEquip() {
+  try { await call("/api/equip/stop", {}); } catch { /* the server may be gone */ }
+}
+async function pollEquip() {
+  const q = state.equip;
+  if (!q) return;
+  let st;
+  try { st = await call("/api/equip/status"); } catch { st = null; }
+  if (state.equip !== q) return;
+  if (!st || st.heroKey !== q.key) { q.running = false; renderDetail(); return; }
+  if (st.seq !== q.seq) {
+    const recorded = q.st && Object.values(st.slots).filter((v) => v === "done").length >
+      Object.values(q.st.slots).filter((v) => v === "done").length;
+    q.seq = st.seq; q.st = st; q.frameSeq = st.seq;
+    if (st.running !== q.running) { q.running = st.running; renderDetail(); } else updateEquip();
+    if (recorded) load();
+  }
+  if (q.running) setTimeout(pollEquip, 300);
+  else renderDetail();
+}
+function updateEquip() {
+  const hero = selectedHero();
+  const body = document.querySelector(".game-check .read-body");
+  const q = state.equip;
+  if (!hero || !body || !q) return;
+  body.innerHTML = equipBody(q);
+  const url = `/api/equip/frame.jpg?seq=${q.frameSeq}`;
+  let img = $("watchFrame");
+  if (!img) {
+    img = document.createElement("img");
+    img.className = "capture"; img.id = "watchFrame"; img.alt = "The game screen as read, with the next click marked";
+    document.querySelector(".game-check").appendChild(img);
+  }
+  if (img.getAttribute("src") === url) return;
+  const next = new Image();
+  next.onload = () => { if ($("watchFrame")) $("watchFrame").src = url; };
+  next.onerror = () => {};
+  next.src = url;
+}
+
 // What the hero wears in game (top left of the screen) and its stats next to the optimizer's.
 function heroPanelBlock(panel, hero) {
   if (!panel) return "";
@@ -359,6 +444,7 @@ function heroPanelBlock(panel, hero) {
 
 async function readGearList() {
   const key = state.selected;
+  state.equip = null;
   state.reading = { key, busy: true };
   renderDetail();
   try {
@@ -374,6 +460,7 @@ function renderDetail() {
   const ov = state.overview;
   const hero = ov && ov.heroes.find((h) => h.key === state.selected);
   if (state.watch && state.watch.running && state.watch.key !== state.selected) stopWatch(); // another hero opened
+  if (state.equip && state.equip.running && state.equip.key !== state.selected) stopEquip();
   if (!hero) return;
   const todo = hero.slots.filter((s) => TODO.has(s.status));
   const left = remaining(hero);
@@ -580,6 +667,9 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "readGearList") return readGearList();
   if (e.target.id === "watchStart") return startWatch();
   if (e.target.id === "watchStop") return stopWatch();
+  if (e.target.id === "equipGuide") return startEquip("guide");
+  if (e.target.id === "equipLive") return startEquip("live");
+  if (e.target.id === "equipStop") return stopEquip();
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   if (e.target.closest("button[data-back]")) {
@@ -727,6 +817,9 @@ load();
 // Still watching from before the page was reloaded? Pick it up again.
 call("/api/watch/status").then((st) => {
   if (st.running && st.heroKey) { state.watch = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, result: null }; pollWatch(); }
+}).catch(() => {});
+call("/api/equip/status").then((st) => {
+  if (st.running && st.heroKey) { state.equip = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, st: null }; pollEquip(); }
 }).catch(() => {});
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {

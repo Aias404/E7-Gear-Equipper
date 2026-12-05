@@ -1,0 +1,385 @@
+"""Equips one hero's planned gear in the game, one step at a time: read → decide → act → read again.
+
+`next_step` is pure: from one reading of the Manage Equipment screen it decides the single next
+step for a slot (open its tab, sort by the locator's stat, scroll, click the item, press Change),
+or that the slot is finished, or that it must stop. `Equipper` runs the loop in a thread.
+
+Two modes:
+- "guide": nothing is clicked. Each step is shown (marked on the picture) and the loop waits
+  until the user has done it in the game. This checks the decisions without any risk.
+- "live": steps are done with the input layer (`e7ge.inputs`, F12 and moving the mouse stop it),
+  except Change: until a supervised test, the loop stops before Change and waits for the user
+  to press it.
+
+Anything unexpected (another screen, a dialog, a ✗ check, the same step tried too often) stops a
+live run. It never retries blindly.
+
+Positions marked GUESS are not yet checked in the game.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import Counter
+from dataclasses import dataclass
+
+from e7ge.reader import assist, gearlist, match
+from e7ge.stats import stat_label
+
+SUBSTAT1_AT = ((gearlist.SUBSTAT1[0] + gearlist.SUBSTAT1[2]) // 2, (gearlist.SUBSTAT1[1] + gearlist.SUBSTAT1[3]) // 2)
+TAB_AT_Y = sum(gearlist.TAB_Y) // 2
+CHANGE_AT = ((gearlist.CHANGE_BUTTON[0] + gearlist.CHANGE_BUTTON[2]) // 2,
+             (gearlist.CHANGE_BUTTON[1] + gearlist.CHANGE_BUTTON[3]) // 2)
+CLOSE_POPUP_AT = (700, 40)  # GUESS: an empty spot on the top bar; clicking outside the Substat 1 list closes it
+SCROLL_AT = (1150, 515)  # the middle of the gear list
+DOWN_ARROW_DX = 25  # GUESS: the ▼ half of an option's ▲▼ toggle, from the option's right edge
+CLICK_MARGIN = 30  # a square's centre must be this far inside the visible list to be clicked (reference px)
+NOTCHES_PER_ROW = 1.0  # GUESS: mouse wheel notches per row of the list; learned after the first scroll
+MAX_NOTCHES = 5  # per scroll step, so a wrong guess can't fly far past the item
+MAX_SAME = 3  # the same click this many times for one slot means it isn't working: stop
+MAX_SCROLLS = 40
+SETTLE = 0.15  # seconds to let the game react before looking
+SETTLE_TIMEOUT = 3.0
+USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
+
+
+@dataclass
+class Step:
+    kind: str  # click / scroll / change / wait / next_slot / stop
+    why: str
+    what: str = ""  # what is clicked, e.g. "tab:Weapon" (for the log and to spot repeats)
+    x: int | None = None  # capture pixels
+    y: int | None = None
+    notches: int = 0  # scroll: positive = down
+    done: bool = False  # next_slot: the hero wears the planned item (False: skipped)
+    equipped_now: bool = False  # next_slot: just seen equipped in the game (record it in the scan)
+    start: int | None = None  # index of the first item on screen in the planned order, when known
+
+    @property
+    def key(self) -> tuple:
+        return self.kind, self.what, self.notches
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "why": self.why, "what": self.what, "x": self.x, "y": self.y,
+                "notches": self.notches, "done": self.done}
+
+
+def _click(sc, at, what, why, **kw) -> Step:
+    return Step("click", why, what, sc(at[0]), sc(at[1]), **kw)
+
+
+def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str,
+              notches_per_row: float = NOTCHES_PER_ROW, clicked_item: bool = False) -> Step:
+    """The one next step for `slot`, from one reading of the screen.
+    `clicked_item`: the planned item's square was clicked already (so a different item in the
+    details panel is a ✗, not just the previous selection)."""
+    sc = gearlist._Scale(shown.width, shown.height)
+    hero = ctx.hero
+    if not shown.is_gear_list:
+        return Step("stop", "This isn't the Manage Equipment screen.")
+    if shown.covered:
+        return Step("stop", "Something lies over the game screen (a dialog or a popup?).")
+    if not assist.same_hero(shown.hero, hero["name"]):
+        return Step("stop", f"The game shows another hero's equipment, not {hero['displayName']}'s.")
+    entry = ctx.slot_entry(slot) or {}
+    planned = entry.get("item")
+    noun = slot.lower()
+    if not planned:
+        return Step("next_slot", f"No planned {noun}.")
+    if entry.get("status") == "equipped":
+        return Step("next_slot", f"Already wears the planned {noun}.", done=True)
+    target = ctx.target(slot)
+    if target is None:
+        return Step("next_slot", f"The planned {noun} isn't in the latest scan, so it can't be found. Scan again.")
+
+    if shown.slot != slot:
+        x = gearlist.TAB_X[gearlist.SLOTS.index(slot)]
+        return _click(sc, (x, TAB_AT_Y), f"tab:{slot}", f"Open the {slot} tab.")
+
+    want = (entry.get("location") or {}).get("sortBy")  # None: Substat 1 on All (newest first)
+    label = stat_label(want) if want else "All"
+    popup = shown.sort_popup
+    if popup is not None:
+        k = gearlist.SORT_OPTIONS.index(want)
+        right = gearlist.SORT_COL_RIGHT[k // 6]
+        y = gearlist.SORT_ROW_Y + gearlist.SORT_ROW_PITCH * (k % 6)
+        if not popup.get("picked") or popup.get("stat") != want:
+            return _click(sc, (right - 200, y), f"sort:{want or 'All'}", f"Pick {label} in the Substat 1 list.")
+        if want is not None and popup.get("descending") is False:
+            return _click(sc, (right - DOWN_ARROW_DX, y), "sort:down", f"Turn {label} to highest first (▼).")
+        return _click(sc, CLOSE_POPUP_AT, "sort:close", "Close the Substat 1 list.")
+
+    wearer = ctx.unit_names.get(target.ingame_equipped_id) if target.ingame_equipped_id else None
+    d = shown.details
+    if d:
+        cmp = match.compare_details(d, target)
+        if cmp["same"]:
+            if d.get("equipped") and d.get("wornBy") and assist.same_hero(d["wornBy"], hero["name"]) and \
+                    not (wearer and match._norm(wearer) == match._norm(hero["name"])):
+                return Step("next_slot", f"✓ {hero['displayName']} now wears the planned {noun}.", done=True,
+                            equipped_now=True)
+            why = "✓ The selected item is the planned one. Press Change."
+            if d.get("equipped") and d.get("wornBy"):
+                why += f" (It's on {d['wornBy']} now; the game may ask to confirm.)"
+            return Step("change", why, "change", sc(CHANGE_AT[0]), sc(CHANGE_AT[1]))
+        if clicked_item:
+            if not cmp["complete"]:
+                return Step("wait", "Couldn't read all of the selected item's stats yet.", "read-details")
+            return Step("stop", "✗ The item clicked isn't the planned one: " + " ".join(cmp["differences"][:3])
+                        + " The scan may be out of date: scan again.")
+
+    if want is not None and shown.sorted_by_stat is False:
+        return _click(sc, SUBSTAT1_AT, "sort:open", f"Open Substat 1 to sort by {label}.")
+    cells = [c.as_dict() for c in shown.cells]
+    if not cells:
+        return Step("wait", "No squares read in the gear list yet.", "read-grid")
+    ordered = match.orders(ctx.items, slot)[(want or match.NEWEST, True)]
+    score, start = match.fit(cells, ordered)
+    best = match.find_order(cells, ctx.items, slot, shown.sorted_by_stat)
+    if score < 0.5 or (best.get("found") and best["score"] > score + 0.1):
+        if best.get("found") or (want is None) != (shown.sorted_by_stat is False):
+            return _click(sc, SUBSTAT1_AT, "sort:open", f"The list isn't sorted by {label}, highest first: "
+                                                        "open Substat 1.")
+        return Step("stop", "The squares on screen don't match the scan, so the list can't be followed. "
+                            "If gear changed since the last scan, scan again.")
+    where = match.place(cells, {"ordered": ordered, "start": start}, target)
+    if not where.get("inList"):
+        return Step("stop", f"The planned {noun} isn't in the list sorted by {label}. Scan again.")
+    if where.get("onScreen"):
+        x0, y0, x1, y1 = where["box"]
+        cy = (max(y0, sc(gearlist.GRID_TOP)) + y1) / 2
+        if sc(gearlist.GRID_TOP + CLICK_MARGIN) <= cy <= sc(gearlist.GRID_BOTTOM - CLICK_MARGIN):
+            return Step("click", f"Click the planned {noun} (row {where['row']}, column {where['col']}).",
+                        f"item:{target.ingame_id}", round((x0 + x1) / 2), round(cy), start=start)
+        rows = 1 if cy > sc(gearlist.GRID_BOTTOM - CLICK_MARGIN) else -1
+    else:
+        rows = where["scrollRows"]
+    notches = max(1, min(MAX_NOTCHES, round(abs(rows) * notches_per_row))) * (1 if rows > 0 else -1)
+    return Step("scroll", f"Scroll {'down' if rows > 0 else 'up'} {abs(rows)} row{'s' if abs(rows) != 1 else ''} "
+                          f"to the planned {noun} (row {where['row']}).", "scroll",
+                sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), notches=notches, start=start)
+
+
+class Stop(Exception):
+    """The run ends here; the message says why."""
+
+
+class Equipper:
+    """Runs one hero's equip loop in a thread (see the module docstring).
+
+    `context()` returns a fresh HeroContext (called again after an equip is recorded);
+    `inp` is an `e7ge.inputs.Input` for live mode (None in guide mode); `on_equipped(item)`
+    records an equip seen in the game.
+    """
+
+    def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
+                 allow_change: bool = False, clock=time.monotonic, sleep=time.sleep):
+        from e7ge import screen
+        if mode not in ("guide", "live"):
+            raise ValueError("mode must be guide or live")
+        if mode == "live" and inp is None:
+            raise ValueError("live mode needs the input layer")
+        self._context, self.mode, self._inp = context, mode, inp
+        self._grab, self._read = grab or screen.capture, read or gearlist.read_screen
+        self._on_equipped, self._allow_change = on_equipped, allow_change
+        self._clock, self._sleep = clock, sleep
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self.notches_per_row = NOTCHES_PER_ROW
+        self._learned = False
+        self._unmoved = 0
+        self._state = {"running": False, "mode": mode, "state": "starting", "slot": None, "step": None,
+                       "message": None, "slots": {}, "log": [], "seq": 0, "error": None}
+        self._frame = None
+
+    # --- thread and status ---
+    def start(self) -> None:
+        self._stop.clear()
+        self._thread = threading.Thread(target=self.run, name="e7ge-equip", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def status(self) -> dict:
+        with self._lock:
+            out = dict(self._state)
+            out["slots"] = dict(out["slots"])
+            out["log"] = list(out["log"][-40:])
+            out["notchesPerRow"] = self.notches_per_row if self._learned else None
+            return out
+
+    def frame(self) -> bytes | None:
+        with self._lock:
+            return self._frame
+
+    def _update(self, **kw) -> None:
+        with self._lock:
+            self._state.update(kw)
+            self._state["seq"] += 1
+
+    def _log(self, slot: str, step: Step, done_by: str) -> None:
+        with self._lock:
+            self._state["log"].append({**step.as_dict(), "slot": slot, "by": done_by,
+                                       "t": round(self._clock(), 2)})
+            self._state["seq"] += 1
+
+    # --- the loop ---
+    def run(self) -> None:
+        self._update(running=True, state="running")
+        try:
+            if self._inp is not None:
+                self._inp.begin()
+            for slot in gearlist.SLOTS:
+                self._slot(slot)
+            done = [s for s, v in self._state["slots"].items() if v == "done"]
+            self._update(state="finished", step=None,
+                         message=f"Finished: {len(done)} of 6 slots wear the planned gear.")
+        except Stop as e:
+            self._update(state="stopped", message=str(e))
+        except Exception as e:  # the input layer's Stopped (F12, mouse moved, game not in front) lands here too
+            name = type(e).__name__
+            self._update(state="stopped", message=f"Stopped: {e}" if name == "Stopped" else None,
+                         error=None if name == "Stopped" else f"{name}: {e}")
+        finally:
+            self._update(running=False)
+
+    def _check(self) -> None:
+        if self._stop.is_set():
+            raise Stop("Stopped from the page.")
+        if self._inp is not None:
+            self._inp.check()
+
+    def _wait(self, seconds: float) -> None:
+        end = self._clock() + seconds
+        while True:
+            self._check()
+            left = end - self._clock()
+            if left <= 0:
+                return
+            self._sleep(min(0.05, left))
+
+    def _look(self, slot: str, clicked_item: bool):
+        """Capture once the picture holds still, read it, and decide. Returns (reading, step)."""
+        from e7ge.reader import watch
+        last, img, started = None, None, self._clock()
+        while True:
+            self._check()
+            w, h, pixels = self._grab()
+            img = assist.to_bgr(w, h, pixels)
+            sig = watch.signature(img, (0, 0, gearlist.REF_W, gearlist.REF_H), gearlist._Scale(w, h))
+            if watch.same(sig, last) or self._clock() - started > SETTLE_TIMEOUT:
+                break
+            last = sig
+            self._wait(0.1)
+        shown = self._read(img)
+        step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
+        self._show(img, step)
+        return shown, step
+
+    def _show(self, img, step: Step) -> None:
+        try:
+            import cv2
+            from e7ge.reader import watch
+            out = img.copy()
+            if step.x is not None:
+                r = max(8, round(img.shape[1] / 60))
+                colour = (0, 160, 255) if step.kind == "change" else (60, 200, 60)
+                cv2.circle(out, (step.x, step.y), r, colour, max(2, r // 4))
+            frame = watch._jpeg(out)
+        except ImportError:  # tests without OpenCV
+            frame = None
+        with self._lock:
+            self._frame = frame
+
+    def _slot(self, slot: str) -> None:
+        self._context_now = self._context()
+        self._update(slot=slot)
+        tries: Counter = Counter()
+        clicked_item = False
+        prev_scroll = None
+        while True:
+            shown, step = self._look(slot, clicked_item)
+            if prev_scroll is not None:
+                self._learn(prev_scroll, step)
+                prev_scroll = None
+            self._update(step=step.as_dict(), message=step.why)
+            if step.kind == "next_slot":
+                if step.equipped_now and self._on_equipped is not None:
+                    self._on_equipped(self._context_now.target(slot))
+                with self._lock:
+                    self._state["slots"][slot] = "done" if step.done else "skipped"
+                self._log(slot, step, "app")
+                return
+            if step.kind == "stop":
+                if self.mode == "live":
+                    raise Stop(step.why)
+                self._await_user(slot, step, clicked_item)  # guide: show it and wait for the user
+                continue
+            if step.kind == "wait":
+                tries[step.key] += 1
+                if tries[step.key] > MAX_SAME:
+                    raise Stop(step.why)
+                self._wait(0.3)
+                continue
+            if self.mode == "guide" or (step.kind == "change" and not self._allow_change):
+                if step.kind == "change":
+                    self._update(state="your turn", message=step.why + " You do this click yourself (and confirm if the "
+                                 "game asks) until we've tested it together.")
+                self._log(slot, step, "you")
+                self._await_user(slot, step, clicked_item)
+                self._update(state="running")
+                if step.what.startswith("item:"):
+                    clicked_item = True
+                continue
+            tries[step.key if step.kind != "scroll" else ("scroll",)] += 1
+            limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
+            if tries[step.key if step.kind != "scroll" else ("scroll",)] > limit:
+                raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
+            self._act(step)
+            self._log(slot, step, "app")
+            if step.kind == "scroll":
+                prev_scroll = step
+            if step.what.startswith("item:"):
+                clicked_item = True
+            self._wait(SETTLE)
+
+    def _act(self, step: Step) -> None:
+        if step.kind in ("click", "change"):
+            self._inp.click(step.x, step.y)
+        elif step.kind == "scroll":
+            self._inp.scroll(step.x, step.y, step.notches)
+
+    def _await_user(self, slot: str, step: Step, clicked_item: bool) -> None:
+        """Wait until the screen calls for a different step (the user did it, or did something else).
+        While something lies over the screen (the dialog after Change, say), keep waiting."""
+        started = self._clock()
+        while self._clock() - started < USER_TIMEOUT:
+            self._wait(0.2)
+            shown, new = self._look(slot, clicked_item or step.what.startswith("item:"))
+            if new.kind == "stop":
+                if new.why != step.why:
+                    self._update(message=f"{step.why} (Now: {new.why} Waiting…)")
+                continue
+            if new.key != step.key:
+                return
+        raise Stop(f"Nothing changed for {USER_TIMEOUT:.0f} seconds while waiting for: {step.why}")
+
+    def _learn(self, scroll: Step, after: Step) -> None:
+        """How many wheel notches one row takes, from how far the last scroll moved the list."""
+        if scroll.start is None or after.start is None:
+            self._unmoved = 0
+            return
+        self._unmoved += scroll.notches  # notches since the list last moved (a notch can move it less than a row)
+        rows = (after.start - scroll.start) // match.PER_ROW
+        if rows and (rows > 0) == (self._unmoved > 0):
+            self.notches_per_row = min(4.0, max(0.25, abs(self._unmoved) / abs(rows)))
+            self._learned = True
+        if rows:
+            self._unmoved = 0
