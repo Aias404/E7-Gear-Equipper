@@ -97,6 +97,18 @@ Both work on the hero's whole plan, slot by slot: open the slot's tab, sort Subs
 - The first scrolls measure how far one turn of the mouse wheel moves the list; the page shows the result.
 - **Equip for me** needs the input layer (the part that sends clicks). Until it's installed, the button says so; **Guide me** works without it.
 
+#### Equip several heroes
+
+**☰ Menu → Equip several heroes…** lists every hero with planned gear that's in your inventory or on another hero. All are ticked; untick the ones to leave alone (**Tick all** / **Untick all**). Open Epic Seven on any hero's **Manage Equipment** screen (or the hero screen), press **Start**, then click the game window.
+
+For each ticked hero the app goes back to the hero screen, opens **Search**, types the hero's name, clicks the hero's card, makes sure the gearing page (2nd icon on the left) is open, presses **Manage Equipment** and then does what **Equip for me** does. Pieces planned for this hero are taken from other heroes when needed.
+
+- Two heroes with the same name both show up in the search. The app tells them apart by the gear they wear (rank and set of each square, against your scan). If it can't, it skips that hero.
+- A hero that can't be finished (an item that isn't the planned one, say) is marked ✗ and the run goes on with the next. Three in a row stop the run.
+- A screen the app doesn't know (daily reset, lost connection) stops the run. So do **F12**, moving the mouse, and **Stop**. Every equip is saved in the scan as it happens, so you can simply press **Start** again later: heroes that are done no longer show up.
+- **↩ Undo equip** on a hero's page works for heroes done this way too.
+- Pictures of the run are kept in `%LOCALAPPDATA%\E7GearEquipper\screens\fleet-<date and time>\` (the last 5 runs).
+
 Window size: everything is read correctly down to 1024 × 576. Below that the item details start to be misread, so the app warns below 1152 × 648. The default 1493 × 840 works well.
 
 ### Where your data is kept
@@ -178,6 +190,6 @@ py -3.15 -m pytest
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
 5. Screen reading of the Steam client (English): recognise screens, read item stats. No clicking. Done so far: **Capture game screen**, and **Read gear list** (finds the planned item in the gear list and checks the selected item).
 6. Watch mode: the app keeps reading the game and updates the instructions as you click. Done: **Watch** (5 reads a second, equips seen in the game are saved in the scan).
-7. Automatic equipping, one hero at a time first. Done so far: **Guide me**, and **Equip for me** up to Change. Still to do: pressing Change and its confirmation dialog, after a supervised test. The input layer can be checked on its own with `input-test` (points at and clicks the slot tabs, never Change). The plan: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
+7. Automatic equipping. Done: **Guide me**, **Equip for me** (one hero, including Change and its confirm dialog; worked end to end on 2026-12-05), **↩ Undo equip**, and **Equip several heroes** (goes from hero to hero through the hero screen's Search; not yet tried in the game). The input layer can be checked on its own with `input-test` (points at and clicks the slot tabs, never Change).
 
 Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads. The `input-test --live` command clicks the slot tabs only.

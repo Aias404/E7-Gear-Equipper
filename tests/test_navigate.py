@@ -1,0 +1,338 @@
+"""Going from hero to hero (reader/navigate.py): reading the hero screen, the next step, and a run
+over several heroes against a simulated game."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from e7ge.reader import assist, equip, gearlist, navigate
+from e7ge.reader.equip import Step
+from e7ge.reader.navigate import Goal, NavScreen, name_is, nav_step
+
+
+@pytest.fixture(autouse=True)
+def no_hands_off_pause(monkeypatch):
+    monkeypatch.setattr(equip, "HANDS_OFF", 0.0)
+
+
+def test_name_is_exact_but_allows_stray_icons_and_cut_names():
+    assert name_is("Ran", "Ran") and name_is("< Ran", "Ran") and name_is("@ Ran", "Ran")
+    assert not name_is("Taranor Guard", "Ran") and not name_is("Kiran", "Ran") and not name_is("Ran Ran2", "Ran")
+    assert not name_is("", "Ran") and not name_is("Taranor Royal Guard", "Taranor Guard")
+    assert name_is("Sea Phantom Polit", "Sea Phantom Politis")  # the card's portrait covers the end
+    assert not name_is("Sea Phantom", "Sea Phantom Politis")
+    assert name_is("Aki frrtr", "Aki", more_after=True) and not name_is("Akira x", "Aki", more_after=True)
+
+
+def _hero(title="Aki", page=1, filtered=False, cards=(), popup=False, text=None):
+    return NavScreen(1493, 840, "hero", f"< {title}", page=page, filtered=filtered, popup=popup, text=text,
+                     cards=[(c, 1300, 310 + 70 * k) for k, c in enumerate(cards)])
+
+
+def _gear(hero, panel=None, covered=False):
+    g = gearlist.GearListScreen(1493, 840, True, hero=f"{hero} ★★★★★★", covered=covered, hero_panel=panel)
+    return NavScreen(1493, 840, "gear_list", "Manage Equipment", gear=g)
+
+
+def test_from_manage_equipment_back_to_the_hero_screen_or_arrived():
+    assert nav_step(_gear("Aki"), Goal("Ran")).what == "back"
+    assert nav_step(_gear("Ran"), Goal("Ran")).kind == "arrived"
+    assert nav_step(_gear("Ran"), Goal("Ran", pick=1)).what == "back"  # another card of that name was wanted
+    assert nav_step(_gear("Ran"), Goal("Ran", pick=1, card_clicked=True)).kind == "arrived"
+    assert nav_step(_gear("Ran", covered=True), Goal("Ran")).kind == "stop"
+    step = nav_step(NavScreen(1493, 840, "unknown", "Connection lost"), Goal("Ran"))
+    assert step.kind == "stop" and step.what == "unknown"
+
+
+def test_searches_for_the_hero():
+    assert nav_step(_hero(cards=["Aki", "Benimaru"]), Goal("Ran")).what == "search:open"
+    assert nav_step(_hero(filtered=True, cards=["Zio", "Zio"]), Goal("Ran")).what == "search:cancel"
+    step = nav_step(_hero(popup=True, text=""), Goal("Ran"))
+    assert step.kind == "type" and (step.x, step.y) == navigate.INPUT_AT
+    assert nav_step(_hero(popup=True, text="Zio"), Goal("Ran")).what == "search:clear"
+    assert nav_step(_hero(popup=True, text="Ran"), Goal("Ran")).what == "search:go"
+    # the search found it (and longer names containing it): click the right card
+    step = nav_step(_hero(filtered=True, cards=["Ran", "Taranor Guard", "Angelic Montmorancy"]), Goal("Ran", searched=True))
+    assert (step.kind, step.what, step.y) == ("click", "card:0", 310)
+    step = nav_step(_hero(filtered=True, cards=["Zio", "Zio"]), Goal("Zio", pick=1, searched=True))
+    assert (step.what, step.y) == ("card:1", 380)
+    # searched, not in sight: look further down; too few of that name: stop
+    assert nav_step(_hero(filtered=True, cards=["Taranor Guard"]), Goal("Ran", searched=True)).kind == "scroll"
+    assert nav_step(_hero(filtered=True, cards=["Zio"]), Goal("Zio", pick=1, searched=True)).kind == "stop"
+
+
+def test_after_the_card_the_gearing_page_then_manage_equipment():
+    goal = Goal("Ran", searched=True, card_clicked=True)
+    step = nav_step(_hero("Ran", page=2), goal)
+    assert step.what == "page:gear" and step.y == navigate.PAGE_ICON_Y[1]
+    assert nav_step(_hero("Ran", page=1), goal).what == "manage"
+    assert nav_step(_hero("Taranor Guard", page=1, filtered=True, cards=["Ran"]), Goal("Ran", searched=True)).what == "card:0"
+
+
+def _image(page=1, popup=False, filtered=False):
+    np = pytest.importorskip("numpy")
+    img = np.full((840, 1493, 3), (60, 45, 40), np.uint8)
+    if page is not None:
+        y = navigate.PAGE_ICON_Y[page]
+        img[y - 35:y + 35, 15:99] = (220, 150, 70)  # the lit icon's blue
+    if popup:
+        x0, y0, x1, y1 = navigate.INPUT
+        img[y0:y1, x0:x1] = 240
+        x0, y0, x1, y1 = navigate.GO
+        img[y0:y1, x0:x1] = (60, 150, 50)
+    if filtered:
+        x0, y0, x1, y1 = navigate.SEARCH_BUTTON
+        img[y0:y1, x0:x1] = 230
+    return img
+
+
+def test_reads_the_hero_screen_by_its_colours(monkeypatch):
+    from e7ge.reader import ocr
+    texts = {}
+    monkeypatch.setattr(ocr, "read", lambda img, scale=1.0: [ocr.Line(t, (ocr.Word(t, 10, 10, 50, 20),))
+                                                             for t in texts.get(img.shape[:2], [])])
+    sc = gearlist._Scale(1493, 840)
+    assert navigate.lit_page(_image(1), sc) == 1 and navigate.lit_page(_image(2), sc) == 2
+    assert navigate.lit_page(_image(None), sc) is None
+    shown = navigate.read_nav(_image(1))
+    assert (shown.kind, shown.page, shown.popup, shown.filtered) == ("hero", 1, False, False)
+    shown = navigate.read_nav(_image(1, filtered=True))
+    assert shown.filtered and not shown.popup
+    shown = navigate.read_nav(_image(1, popup=True))
+    assert shown.popup and shown.text == ""
+    x0, y0, x1, y1 = navigate.INPUT
+    texts[(y1 - y0, x1 - x0)] = ["Ran"]
+    assert navigate.read_nav(_image(1, popup=True)).text == "Ran"
+    assert navigate.read_nav(_image(None)).kind == "unknown"
+
+
+# --- duplicates ---
+
+def _item(gear, rank, set_, unit):
+    return SimpleNamespace(gear=gear, rank=rank, set=set_, ingame_equipped_id=unit, ingame_id=f"{unit}-{gear}")
+
+
+def _panel(sig):
+    return {"worn": {slot: ({"rank": v[0], "set": v[1].title() + "Set"} if v else {"rank": None, "set": None})
+                     for slot, v in sig.items()}}
+
+
+def test_tells_duplicates_apart_by_their_gear():
+    items = [_item("Weapon", "Epic", "SpeedSet", "z1"), _item("Helmet", "Epic", "SpeedSet", "z1"),
+             _item("Weapon", "Heroic", "CriticalSet", "z2")]
+    twins = {u: navigate.unit_signature(items, u) for u in ("z1", "z2")}
+    assert twins["z1"]["Weapon"] == ("Epic", "speed") and twins["z2"]["Helmet"] is None
+    assert navigate.which_twin(_panel(twins["z1"]), twins) == "z1"
+    assert navigate.which_twin(_panel(twins["z2"]), twins) == "z2"
+    unread = {"worn": {s: {"rank": None, "set": None} for s in gearlist.SLOTS}}
+    unread["worn"]["Weapon"] = {"rank": None, "set": None}
+    same = {"a": twins["z1"], "b": dict(twins["z1"])}
+    assert navigate.which_twin(_panel(twins["z1"]), same) is None
+
+
+# --- a run over several heroes ---
+
+class NavGame:
+    """The hero screen, its search and Manage Equipment, for a few heroes."""
+
+    def __init__(self, heroes, at=0):
+        self.heroes = heroes  # [(name, unitId, signature)]
+        self.where, self.current, self.page = "gear", at, 1
+        self.filter, self.popup, self.text, self.focused = None, False, "", False
+        self.equipped = []
+        self.lost = False
+
+    def cards(self):
+        return [k for k, h in enumerate(self.heroes) if self.filter is None or self.filter.lower() in h[0].lower()]
+
+    def read(self, img=None):
+        if self.lost:
+            return NavScreen(1493, 840, "unknown", "")
+        name = self.heroes[self.current][0]
+        if self.where == "gear":
+            return _gear(name, _panel(self.heroes[self.current][2]))
+        return NavScreen(1493, 840, "hero", f"< {name}", page=self.page, filtered=self.filter is not None,
+                         popup=self.popup, text=self.text if self.popup else None,
+                         cards=[] if self.popup else [(self.heroes[k][0], 1300, 310 + 70 * n)
+                                                      for n, k in enumerate(self.cards()[:6])])
+
+    def click(self, x, y):
+        if self.where == "gear":
+            assert (x, y) == navigate.BACK_AT
+            self.where = "hero"
+            return
+        if self.popup:
+            if (x, y) == navigate.INPUT_AT:
+                self.focused = True
+            elif (x, y) == navigate.CLEAR_AT:
+                self.text = ""
+            elif (x, y) == navigate.GO_AT:
+                self.filter, self.popup, self.focused = self.text, False, False
+                self.current = self.cards()[0]  # the game shows the first card found
+            else:
+                raise AssertionError(f"click on nothing at {x}, {y}")
+            return
+        if (x, y) == navigate.SEARCH_AT:
+            if self.filter is not None:
+                self.filter = None
+            else:
+                self.popup = True
+            return
+        if (x, y) == navigate.MANAGE_AT:
+            assert self.page == 1
+            self.where = "gear"
+            return
+        if x < 99:
+            self.page = navigate.PAGE_ICON_Y.index(y)
+            return
+        for n, k in enumerate(self.cards()[:6]):
+            if (x, y) == (1300, 310 + 70 * n):
+                self.current = k
+                return
+        raise AssertionError(f"click on nothing at {x}, {y}")
+
+
+class NavInput:
+    def __init__(self, game):
+        self.game, self.log = game, []
+
+    def begin(self):
+        pass
+
+    def check(self):
+        pass
+
+    def click(self, x, y):
+        self.log.append(("click", x, y))
+        self.game.click(x, y)
+
+    def scroll(self, x, y, notches):
+        self.log.append(("scroll", notches))
+
+    def type_text(self, text):
+        assert self.game.popup and self.game.focused
+        self.log.append(("type", text))
+        self.game.text = text
+
+
+class FakeEquipper:
+    def __init__(self, game, key, ok=True):
+        self.game, self.key, self.ok, self.running = game, key, ok, False
+
+    def run(self):
+        g = self.game
+        assert g.where == "gear"
+        g.equipped.append((self.key, g.heroes[g.current][1]))
+
+    def status(self):
+        if self.ok:
+            return {"state": "finished", "slots": {"Weapon": "done"}, "message": "Finished: 6 of 6"}
+        return {"state": "stopped", "slots": {}, "message": "✗ The item clicked isn't the planned one.",
+                "stoppedBy": "check"}
+
+    def stop(self):
+        pass
+
+    def frame(self):
+        return None
+
+
+def _fleet(game, keys, failing=()):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    by_key = {f"u:{u}": (name, u) for name, u, _ in game.heroes}
+    names = {u: name for name, u, _ in game.heroes}
+    items = [_item(slot, v[0], v[1].title() + "Set", u) for name, u, sig in game.heroes
+             for slot, v in sig.items() if v]
+
+    def context(key):
+        name, unit = by_key[key]
+        slots = [{"slot": "Weapon", "item": {"ingameId": "x"}, "status": "in_inventory"}]
+        return assist.HeroContext({"key": key, "name": name, "displayName": name, "unitId": unit, "slots": slots},
+                                  items, names, True)
+
+    pixels = np.full((840, 1493, 4), 80, np.uint8).tobytes()
+    inp = NavInput(game)
+    now = [0.0]
+
+    def sleep(t):
+        now[0] += t
+
+    fleet = navigate.Fleet(keys, context, lambda key, d: FakeEquipper(game, key, key not in failing), inp,
+                           grab=lambda: (1493, 840, pixels), read=game.read, clock=lambda: now[0], sleep=sleep)
+    return fleet, inp
+
+
+SIG = {s: None for s in gearlist.SLOTS}
+
+
+def _sig(**kw):
+    return {**SIG, **{k: v for k, v in kw.items()}}
+
+
+def test_goes_from_hero_to_hero_and_picks_the_right_duplicate():
+    heroes = [("Aki", "a1", _sig(Weapon=("Epic", "speed")))] + [(f"Filler {n}", f"f{n}", SIG) for n in range(5)] + [
+              ("Ran", "r1", SIG),
+              ("Taranor Guard", "t1", SIG), ("Zio", "z1", _sig(Weapon=("Epic", "speed"))),
+              ("Zio", "z2", _sig(Weapon=("Heroic", "critical")))]
+    game = NavGame(heroes, at=0)
+    fleet, inp = _fleet(game, ["u:r1", "u:z2", "u:z1"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:r1", "r1"), ("u:z2", "z2"), ("u:z1", "z1")]
+    assert [h["state"] for h in st["heroes"]] == ["done", "done", "done"]
+    assert ("type", "Ran") in inp.log and ("type", "Zio") in inp.log
+    assert inp.log.count(("type", "Zio")) == 1  # the second Zio was still in the filtered list
+
+
+def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
+    game = NavGame(heroes)
+    fleet, inp = _fleet(game, ["u:r1", "u:z1"], failing={"u:r1"})
+    fleet.run()
+    st = fleet.status()
+    assert [h["state"] for h in st["heroes"]] == ["failed", "done"]
+    game = NavGame(heroes)
+    game.lost = True
+    fleet, inp = _fleet(game, ["u:r1", "u:z1"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "stopped" and "doesn't know" in st["message"] and "saved" in st["message"]
+    assert [h["state"] for h in st["heroes"]] == ["stopped", "queued"]
+
+
+def test_heroes_to_change():
+    heroes = [{"key": "a", "unitId": "1", "slots": [{"status": "equipped"}, {"status": "in_inventory"}]},
+              {"key": "b", "unitId": "2", "slots": [{"status": "equipped"}, {"status": "in_storage"}]},
+              {"key": "c", "unitId": None, "slots": [{"status": "on_other_hero"}]},
+              {"key": "d", "unitId": "4", "slots": [{"status": "on_other_hero"}]}]
+    assert [h["key"] for h in navigate.heroes_to_change(heroes)] == ["a", "d"]
+
+
+def test_server_runs_a_fleet_and_keeps_the_undo(save_file, monkeypatch):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import time
+
+    from e7ge import appdata
+    from e7ge.server import UNDO_FILE, AppState
+    state = AppState(save_file)
+    with pytest.raises(ValueError):
+        state.fleet_start([], read=lambda img: None, inp=object())
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG)]
+    game = NavGame(heroes)
+    fleet, inp = _fleet(game, ["u:r1"])
+    ctx = fleet._context("u:r1")
+    monkeypatch.setattr(state, "hero_context", lambda key: ctx)
+    monkeypatch.setattr(equip.Equipper, "run", lambda self: game.equipped.append("ran"))
+    monkeypatch.setattr(equip.Equipper, "status", lambda self: {"state": "finished", "slots": {"Weapon": "done"}})
+    pixels = bytes(1493 * 840 * 4)
+    state.fleet_start(["u:r1"], grab=lambda: (1493, 840, pixels), read=game.read, inp=inp)
+    for _ in range(200):
+        if not state.fleet.running:
+            break
+        time.sleep(0.05)
+    st = state.fleet_status()
+    assert st["state"] == "finished", st
+    assert game.equipped == ["ran"] and "u:r1" in appdata.read_json(UNDO_FILE)

@@ -33,6 +33,8 @@ const state = {
   reading: null, // last gear-list read: { key, busy | result + at | error }
   watch: null, // watch mode: { key, running, seq, frameSeq, result, error, readMs }
   equip: null, // equipping one hero: { key, running, seq, frameSeq, st }
+  fleet: null, // equipping several heroes: { running, seq, st }
+  fleetOff: new Set(stored("fleetOff", [])), // heroes unticked on the "Equip several heroes" page
 };
 
 const $ = (id) => document.getElementById(id);
@@ -496,13 +498,14 @@ function render() {
   renderFilters(); renderList();
   if (!state.overview) return;
   if (state.route.page === "settings") renderSettings();
+  else if (state.route.page === "several") renderFleet();
   else if (state.route.page === "move") renderMove();
   else renderDetail();
 }
 
-// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/settings) ----
+// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/settings, #/several) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|settings)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|settings|several)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
@@ -517,6 +520,97 @@ function applyRoute() {
 }
 const go = (hash) => { if (location.hash !== hash) location.hash = hash; else applyRoute(); };
 window.addEventListener("hashchange", applyRoute);
+
+// ---- equipping several heroes (reader/navigate.py) ----
+const FLEET_MARK = { done: "✓", partly: "◐", failed: "✗", stopped: "■", going: "…", equipping: "…", queued: "·" };
+function fleetHeroes() {
+  // the ticked heroes with gear to change, plus those of the running/last run (they leave the list as they finish)
+  const ov = state.overview;
+  const byKey = Object.fromEntries(ov.heroes.map((h) => [h.key, h]));
+  return ov.toChange.map((k) => byKey[k]).filter(Boolean);
+}
+function renderFleet() {
+  const ov = state.overview;
+  const heroes = fleetHeroes();
+  const picked = heroes.filter((h) => !state.fleetOff.has(h.key));
+  const q = state.fleet;
+  const st = q && q.st;
+  const running = q && q.running;
+  const toPut = (h) => h.slots.filter((s) => s.status === "on_other_hero" || s.status === "in_inventory").length;
+  const list = heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label>
+      <input type="checkbox" data-fleet="${esc(h.key)}" ${state.fleetOff.has(h.key) ? "" : "checked"} ${running ? "disabled" : ""}>
+      ${portrait(h)} <span class="name">${esc(h.displayName)}</span>
+      <span class="muted">${toPut(h)} item${toPut(h) === 1 ? "" : "s"} to put on</span></label></li>`).join("")}</ul>`
+    : `<p class="note">No hero has planned gear that's in the inventory or on another hero. ${ov.scan ? "" : "Scan your gear first."}</p>`;
+  let run = "";
+  if (st) {
+    const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
+    const rows = st.heroes.map((h) => `<li class="fleet-${esc(h.state)}"><span class="mark">${FLEET_MARK[h.state] || "·"}</span>
+      <b>${esc(h.name)}</b> ${h.message ? `<span class="muted">${esc(h.message)}</span>` : ""}</li>`).join("");
+    const eq = st.equip && running && st.heroes.some((h) => h.key === st.current && h.state === "equipping") ? equipBody({ st: st.equip }) : "";
+    const log = !eq ? (st.log || []).slice(-6).reverse().map((l) => `<li>${esc(l.why)}${l.note ? ` <span class="muted">(${esc(l.note)})</span>` : ""}</li>`).join("") : "";
+    run = `<section class="game-check fleet-run">
+      ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}
+      ${st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : ""}
+      <ol class="fleet-progress">${rows}</ol>${eq}${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}
+      ${running ? `<img class="capture" id="fleetFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
+  }
+  $("detail").innerHTML = `
+    <div class="page-head"><button type="button" data-back>← Back</button><h1>Equip several heroes</h1></div>
+    <p>Open Epic Seven on any hero's <b>Manage Equipment</b> screen (or the hero screen), press <b>Start</b>, then click the game
+      window. The app goes to each ticked hero (back, Search, the hero's card, Manage Equipment), equips it and goes on.
+      Press <b>F12</b> or move the mouse to stop. Every equip is saved in the scan as it happens, so a stopped run
+      (daily reset, lost connection) can simply be started again.</p>
+    <div class="page-tools">
+      ${running ? `<button type="button" id="fleetStop" class="primary">Stop (F12)</button>`
+        : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"}>Start: ${picked.length} hero${picked.length === 1 ? "" : "es"}</button>`}
+      <button type="button" id="fleetAll" ${running ? "disabled" : ""}>Tick all</button>
+      <button type="button" id="fleetNone" ${running ? "disabled" : ""}>Untick all</button>
+    </div>
+    ${run}${list}`;
+  if (running) updateFleetFrame();
+}
+async function startFleet() {
+  const keys = fleetHeroes().filter((h) => !state.fleetOff.has(h.key)).map((h) => h.key);
+  if (state.watch) state.watch.running = false;
+  state.equip = null;
+  try {
+    const st = await call("/api/fleet/start", { heroKeys: keys });
+    state.fleet = { running: st.running, seq: 0, st: null };
+    hideMessage();
+    renderFleet();
+    pollFleet();
+  } catch (err) { showMessage(err.message); }
+}
+async function stopFleet() {
+  try { await call("/api/fleet/stop", {}); } catch { /* the server may be gone */ }
+}
+async function pollFleet() {
+  const q = state.fleet;
+  if (!q) return;
+  let st;
+  try { st = await call("/api/fleet/status"); } catch { st = null; }
+  if (state.fleet !== q) return;
+  if (!st) { q.running = false; if (state.route.page === "several") renderFleet(); return; }
+  if (st.seq !== q.seq || (st.equip && q.st && st.equip.seq !== (q.st.equip || {}).seq) || st.running !== q.running) {
+    const finishedOne = q.st && st.heroes.filter((h) => h.state === "done").length > q.st.heroes.filter((h) => h.state === "done").length;
+    q.seq = st.seq; q.st = st; q.running = st.running;
+    if (finishedOne || !st.running) await load(); // the scan changed
+    else if (state.route.page === "several") renderFleet();
+  }
+  if (q.running) setTimeout(pollFleet, 400);
+}
+function updateFleetFrame() {
+  const img = $("fleetFrame");
+  if (!img) return;
+  const url = `/api/fleet/frame.jpg?seq=${state.fleet.seq}.${(state.fleet.st && state.fleet.st.equip && state.fleet.st.equip.seq) || 0}`;
+  if (img.dataset.want === url) return;
+  img.dataset.want = url;
+  const next = new Image();
+  next.onload = () => { state.fleet.frameUrl = url; const el = $("fleetFrame"); if (el) { el.src = url; el.hidden = false; } };
+  next.onerror = () => {};
+  next.src = url;
+}
 
 // ---- move build page ----
 function pickFilters(prefix) {
@@ -665,6 +759,11 @@ $("detail").addEventListener("submit", async (e) => {
 });
 $("detail").addEventListener("change", async (e) => {
   const hero = selectedHero();
+  if (e.target.matches("input[data-fleet]")) {
+    if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
+    store("fleetOff", [...state.fleetOff]);
+    return renderFleet();
+  }
   if (e.target.matches("input[data-slot]")) {
     setDone(hero, hero.slots.find((s) => s.slot === e.target.dataset.slot), e.target.checked);
     renderList(); renderDetail();
@@ -683,6 +782,13 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "equipLive") return startEquip("live");
   if (e.target.id === "equipUndo") return startEquip("live", true);
   if (e.target.id === "equipStop") return stopEquip();
+  if (e.target.id === "fleetStart") return startFleet();
+  if (e.target.id === "fleetStop") return stopFleet();
+  if (e.target.id === "fleetAll" || e.target.id === "fleetNone") {
+    state.fleetOff = new Set(e.target.id === "fleetAll" ? [] : state.overview.toChange);
+    store("fleetOff", [...state.fleetOff]);
+    return renderFleet();
+  }
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   if (e.target.closest("button[data-back]")) {
@@ -809,6 +915,7 @@ $("menu").addEventListener("click", (e) => {
     loadSave: () => $("fileInput").click(),
     reload: () => load(),
     settings: () => go("#/settings"),
+    several: () => go("#/several"),
   })[b.dataset.action]();
 });
 $("scanStart").addEventListener("click", () => scanAction("/api/scan/start"));
@@ -831,11 +938,15 @@ load();
 call("/api/watch/status").then((st) => {
   if (st.running && st.heroKey) { state.watch = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, result: null }; pollWatch(); }
 }).catch(() => {});
+call("/api/fleet/status").then((st) => {
+  if (st.running) { state.fleet = { running: true, seq: 0, st: null }; pollFleet(); }
+}).catch(() => {});
 call("/api/equip/status").then((st) => {
   if (st.running && st.heroKey) { state.equip = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, st: null }; pollEquip(); }
 }).catch(() => {});
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
+  if (state.fleet && state.fleet.running) return; // the page polls the run; the list changes as heroes finish
   const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
   if (!document.hidden && state.overview && !$("scanDialog").open && !$("fribbelsDialog").open && !typing) load();
 }, 5000);

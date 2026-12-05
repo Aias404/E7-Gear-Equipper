@@ -40,6 +40,7 @@ class AppState:
         self.watch_key = None
         self.equipper = None  # reader.equip.Equipper while one hero is being equipped
         self.equip_key = None
+        self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
 
     # --- optimizer save ---
     def set_save_path(self, path: Path) -> None:
@@ -91,6 +92,8 @@ class AppState:
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
+        from e7ge.reader.navigate import heroes_to_change
+        ov["toChange"] = [h["key"] for h in heroes_to_change(ov["heroes"])]
         return ov
 
     def settings(self, save: Save | None = None) -> dict:
@@ -151,6 +154,7 @@ class AppState:
         rec.ensure_model()
         self.watch_stop()
         self.equip_stop()
+        self.fleet_stop()
         from e7ge.reader import record
         self.watcher = watch.Watcher(explain, grab=grab, recorder=record.Recorder(screen.screens_dir()))
         self.watch_key = hero_key
@@ -176,7 +180,7 @@ class AppState:
         from e7ge import reader
         if read is None:
             reader.require()
-        from e7ge.reader import equip, rec
+        from e7ge.reader import rec
         if read is None:
             rec.ensure_model()
         if mode == "live" and inp is None:
@@ -186,8 +190,33 @@ class AppState:
                 raise RuntimeError("Clicking for you needs the input layer, which isn't installed yet. "
                                    "Use Guide instead.") from e
             inp = inputs.Input(dry_run=False)
+        context, equipped, finished = self._equip_parts(hero_key, undo)
+        self.watch_stop()
+        self.equip_stop()
+        self.fleet_stop()
+        from e7ge.reader import equip
+        self.equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
+                                       save_dir=self._run_dir("equip"), on_finished=finished)
+        self.equipper.undo = undo
+        self.equip_key = hero_key
+        self.equipper.start()
+        return self.equip_status()
+
+    def _run_dir(self, kind: str) -> Path:
+        """A new folder for one run's pictures (screens/<kind>-<time>); the oldest go."""
+        from e7ge.reader import equip
+        folder = screen.screens_dir()
+        for old in sorted(folder.glob(f"{kind}-*"))[:-(equip.KEEP_RUNS - 1)]:
+            shutil.rmtree(old, ignore_errors=True)
+        return folder / time.strftime(f"{kind}-%Y-%m-%d-%H%M%S")
+
+    def _equip_parts(self, hero_key: str | None, undo: bool = False):
+        """(context, on_equipped, on_finished) for one hero's Equipper. A hero's gear before its first
+        run is kept for Undo; with `undo`, that gear is the plan."""
+        from e7ge.reader import equip
         ctx = self.hero_context(hero_key)  # fail now on an unknown hero
         undos = appdata.read_json(UNDO_FILE, {}) or {}
+        before = None
         if undo:
             before = (undos.get(hero_key) or {}).get("slots")
             if not before:
@@ -198,8 +227,6 @@ class AppState:
                 undos[hero_key] = {"slots": equip.worn_now(ctx), "at": time.time()}
                 appdata.write_json(UNDO_FILE, undos)
             context = lambda: self.hero_context(hero_key)  # noqa: E731
-        self.watch_stop()
-        self.equip_stop()
 
         def finished(status):
             if undo and all(status["slots"].get(slot) == "done" for slot, item in before.items() if item):
@@ -212,16 +239,7 @@ class AppState:
             if item is not None and ctx.hero.get("unitId"):
                 scanner.record_equip(item.ingame_id, ctx.hero["unitId"])
 
-        folder = screen.screens_dir()
-        for old in sorted(folder.glob("equip-*"))[:-(equip.KEEP_RUNS - 1)]:
-            shutil.rmtree(old, ignore_errors=True)
-        save_dir = folder / time.strftime("equip-%Y-%m-%d-%H%M%S")
-        self.equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
-                                       save_dir=save_dir, on_finished=finished)
-        self.equipper.undo = undo
-        self.equip_key = hero_key
-        self.equipper.start()
-        return self.equip_status()
+        return context, equipped, finished
 
     def equip_stop(self) -> dict:
         if self.equipper is not None:
@@ -232,6 +250,54 @@ class AppState:
         if self.equipper is None:
             return {"running": False, "seq": 0, "state": None, "heroKey": None}
         return {**self.equipper.status(), "heroKey": self.equip_key, "undo": getattr(self.equipper, "undo", False)}
+
+    # --- equipping several heroes in a row (reader/navigate.py) ---
+    def fleet_start(self, hero_keys: list | None, grab=None, read=None, read_gear=None, inp=None) -> dict:
+        """Go to each hero in turn and equip it, live. `hero_keys` None: every hero with gear to change."""
+        from e7ge import reader
+        if read is None:
+            reader.require()
+        from e7ge.reader import equip, navigate, rec
+        if read is None:
+            rec.ensure_model()
+        if hero_keys is None:
+            hero_keys = [h["key"] for h in navigate.heroes_to_change(self.overview()["heroes"])]
+        hero_keys = list(dict.fromkeys(hero_keys))
+        if not hero_keys:
+            raise ValueError("No heroes picked, or none has gear to change.")
+        for key in hero_keys:
+            if not self.hero_context(key).hero.get("unitId"):
+                raise ValueError(f"{key} isn't in the latest scan, so the app can't find it in the game.")
+        if inp is None:
+            try:
+                from e7ge import inputs
+            except ImportError as e:
+                raise RuntimeError("Equipping several heroes needs the input layer, which isn't installed.") from e
+            inp = inputs.Input(dry_run=False)
+        self.watch_stop()
+        self.equip_stop()
+        self.fleet_stop()
+
+        def make(key, save_dir):
+            context, equipped, finished = self._equip_parts(key)
+            return equip.Equipper(context, mode="live", inp=inp, grab=grab, read=read_gear, on_equipped=equipped,
+                                  save_dir=save_dir, on_finished=finished)
+
+        nav_read = read or (lambda img: navigate.read_nav(img, read_gear))
+        self.fleet = navigate.Fleet(hero_keys, self.hero_context, make, inp, grab=grab, read=nav_read,
+                                    save_dir=self._run_dir("fleet"))
+        self.fleet.start()
+        return self.fleet_status()
+
+    def fleet_stop(self) -> dict:
+        if self.fleet is not None:
+            self.fleet.stop()
+        return self.fleet_status()
+
+    def fleet_status(self) -> dict:
+        if self.fleet is None:
+            return {"running": False, "seq": 0, "state": None, "heroes": [], "equip": None}
+        return self.fleet.status()
 
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():
@@ -352,6 +418,16 @@ def _make_handler(state: AppState):
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
                 return
+            if path == "/api/fleet/status":
+                self._json(state.fleet_status())
+                return
+            if path == "/api/fleet/frame.jpg":
+                frame = state.fleet.frame() if state.fleet else None
+                if frame:
+                    self._send(frame, "image/jpeg", cache="private, max-age=60")
+                else:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                return
             if path == "/api/screen/size":
                 try:
                     w, h = screen.window_size()
@@ -442,6 +518,14 @@ def _make_handler(state: AppState):
                     self._json(state.equip_start(body.get("heroKey"), mode, undo=bool(body.get("undo"))))
                 elif path == "/api/equip/stop":
                     self._json(state.equip_stop())
+                elif path == "/api/fleet/start":
+                    body = self._body_json()
+                    keys = body.get("heroKeys")
+                    if keys is not None and not (isinstance(keys, list) and all(isinstance(k, str) for k in keys)):
+                        raise ValueError("heroKeys must be a list of hero keys.")
+                    self._json(state.fleet_start(keys))
+                elif path == "/api/fleet/stop":
+                    self._json(state.fleet_stop())
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
