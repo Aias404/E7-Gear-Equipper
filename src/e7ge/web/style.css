@@ -207,3 +207,6 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .stat-compare tr.off td:not(:first-child) { color: var(--warn); }
 .game-check-buttons { display: flex; gap: 8px; }
 .game-check button.watching { border-color: var(--ok); color: var(--ok); }
+.equip-now { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); }
+.equip-now.ok { color: var(--ok); } .equip-now.turn { border: 1px solid var(--ok); }
+.equip-log { font-size: 0.9em; }
