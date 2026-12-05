@@ -60,6 +60,34 @@ def steam_app_id(exe: str | Path) -> str | None:
     return None
 
 
+def confirm_quit(game, grab=None, make_input=None) -> bool:
+    """Closing the window makes the game ask "Are you sure you want to quit the game?". If that
+    dialog shows, bring the game to the front and click its Confirm. False if it isn't there."""
+    try:
+        from e7ge.reader import gearlist
+        from e7ge.reader.assist import to_bgr
+        w, h, bgra = (grab or screen.capture)()
+        img = to_bgr(w, h, bgra)
+        at = gearlist.read_quit_dialog(img, gearlist._Scale(w, h))
+    except (ImportError, screen.ScreenError):
+        return False
+    if at is None:
+        return False
+    game.to_front()
+    if make_input is None:
+        from e7ge import inputs
+        make_input = lambda: inputs.Input(dry_run=False)  # noqa: E731
+    inp = make_input()
+    deadline = time.monotonic() + 3
+    while not inp.backend.in_front():  # the game needs a moment to come to the front
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+    with inp:
+        inp.click(*at)
+    return True
+
+
 def start_game(settings: dict, opener=None, popen=None) -> str:
     """Start Epic Seven through Steam (or its exe if the Steam app ID is unknown). Returns how."""
     opener = opener or getattr(os, "startfile", None)
@@ -81,12 +109,13 @@ class AutoScanner:
     the game closes, so it always holds the traffic since the game last started."""
 
     def __init__(self, decoder=None, capture_factory=Capture, game=None, on_done=None,
-                 clock=time.monotonic, quiet=QUIET, late=LATE_DECODE_AFTER, starter=start_game):
+                 clock=time.monotonic, quiet=QUIET, late=LATE_DECODE_AFTER, starter=start_game,
+                 confirm=confirm_quit):
         self.decoder = decoder or FribbelsDecoder()
         self.capture_factory = capture_factory
         self.game = game or screen.GameProcess()
         self.on_done = on_done
-        self.clock, self.quiet, self.late, self.starter = clock, quiet, late, starter
+        self.clock, self.quiet, self.late, self.starter, self.confirm = clock, quiet, late, starter, confirm
         self._lock = threading.Lock()
         self._capture = None
         self._thread = None
@@ -246,9 +275,11 @@ class AutoScanner:
         try:
             if self.game.running():
                 self.game.close()
+                if not self._wait_closed(2.0) and self.confirm(self.game):
+                    self._reload_msg("closing", "Confirmed the game's quit question…")
                 if not self._wait_closed(CLOSE_TIMEOUT):
                     self._reload_msg("closing", "Epic Seven didn't close. If it asks whether to quit, "
-                                                "confirm; otherwise close it yourself.")
+                                                "click Confirm; otherwise close it yourself.")
                     if not self._wait_closed(CLOSE_BY_HAND):
                         raise RuntimeError("Epic Seven is still open, so Reload stopped.")
             # Let the loop see the game closed, so the new start is captured from the beginning.
