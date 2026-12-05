@@ -138,3 +138,45 @@ def test_run_finishes_a_slot_after_the_dialog(setup):
     assert "confirm" in turns and st["slots"]["Weapon"] == "done" and recorded == [target]
     assert st["state"] == "finished"
     assert not any(x == ("click", 896, 616) for x in inp.log)  # the app never pressed the dialog's Change
+
+
+class ClickableDialogGame(DialogGame):
+    """Also follows the app's own clicks on Change and on the dialog's buttons.
+    `show_dialog=False`: the dialog comes and goes between two reads (the loop never sees it)."""
+
+    def __init__(self, items, target, show_dialog=True):
+        super().__init__(items, target)
+        self.show_dialog = show_dialog
+
+    def click(self, x, y):
+        if self.dialog:
+            if (x, y) == tuple(DIALOG["change"]):
+                return self.confirm()
+            raise AssertionError(f"click on the dialog at {x}, {y}")
+        if (x, y) == equip.CHANGE_AT and self.selected is not None:
+            return self.confirm() if not self.show_dialog else self.press_change()
+        return super().click(x, y)
+
+
+@pytest.mark.parametrize("show_dialog", [True, False])
+def test_the_app_presses_change_and_confirms(setup, show_dialog):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target, show_dialog)
+    e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
+    e.run()
+    st = e.status()
+    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target]
+    assert ("click", *equip.CHANGE_AT) in inp.log
+    assert (("click", *DIALOG["change"]) in inp.log) == show_dialog
+
+
+def test_a_wrong_square_after_change_stops_the_run(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target, show_dialog=False)
+    game.confirm = lambda: setattr(game, "selected", None) or setattr(game, "worn_rank", "Rare")
+    e, inp = _equipper(game, ctx, allow_change=True)
+    e.run()
+    st = e.status()
+    assert st["state"] == "stopped" and "doesn't look like" in st["message"]
