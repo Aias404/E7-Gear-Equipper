@@ -250,7 +250,8 @@ class Equipper:
         self._unmoved = 0
         self._paused = False  # live mode: the mouse is the user's (their turn) until the next click
         self._state = {"running": False, "mode": mode, "state": "starting", "slot": None, "step": None,
-                       "message": None, "slots": {}, "log": [], "seq": 0, "error": None}
+                       "message": None, "slots": {}, "log": [], "seq": 0, "error": None,
+                       "stoppedBy": None}  # user (F12, mouse, page) / game (not in front, gone) / check / error
         self._frame = None
 
     # --- thread and status ---
@@ -304,11 +305,14 @@ class Equipper:
             if self._on_finished is not None:
                 self._on_finished(self.status())
         except Stop as e:
-            self._update(state="stopped", message=str(e))
+            self._update(state="stopped", message=str(e), stoppedBy="user" if self._stop.is_set() else "check")
         except Exception as e:  # the input layer's Stopped (F12, mouse moved, game not in front) lands here too
             name = type(e).__name__
+            by = None
+            if name == "Stopped":
+                by = "game" if getattr(e, "reason", "") in ("not_in_front", "window_gone") else "user"
             self._update(state="stopped", message=(str(e) if str(e).startswith("Stopped") else f"Stopped: {e}") if name == "Stopped" else None,
-                         error=None if name == "Stopped" else f"{name}: {e}")
+                         error=None if name == "Stopped" else f"{name}: {e}", stoppedBy=by or "error")
         finally:
             self._update(running=False)
 
