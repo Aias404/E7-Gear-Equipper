@@ -7,7 +7,7 @@ import pytest
 
 from e7ge.reader import assist, equip, gearlist, navigate
 from e7ge.reader.equip import Step
-from e7ge.reader.navigate import Goal, NavScreen, name_is, nav_step
+from e7ge.reader.navigate import Goal, NavScreen, name_is, name_starts, nav_step
 
 
 @pytest.fixture(autouse=True)
@@ -601,3 +601,14 @@ def test_no_tap_when_the_game_gets_lost_later_in_the_run():
     fleet.run()
     assert fleet.status()["state"] == "stopped"
     assert ("click", *navigate.WAKE_AT) not in inp.log
+
+
+def test_names_with_words_run_together():
+    """Seen live 2026-12-05: Manage Equipment read "Monarch oftheSword Iseria", a card
+    "Monarch of the Swordlseria"; the run went back and forth between the two screens."""
+    assert name_is("Monarch oftheSword Iseria", "Monarch of the Sword Iseria", more_after=True)
+    assert name_is("Shepherd ofthe Dark Diene @", "Shepherd of the Dark Diene", more_after=True)
+    assert name_is("Monarch of the Swordlseria", "Monarch of the Sword Iseria")
+    assert name_starts("Monarch ofthe", "Monarch of the Sword Iseria")
+    assert not name_is("Taranor Guard", "Ran") and not name_is("Iseria", "Monarch of the Sword Iseria")
+    assert not name_is("Monarch oftheSword Iseria", "Monarch of the Sword")

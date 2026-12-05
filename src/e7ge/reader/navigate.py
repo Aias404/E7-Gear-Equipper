@@ -202,10 +202,30 @@ def _words(text: str) -> list:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+def _fold(word: str) -> str:
+    return word.replace("l", "i")  # Windows OCR reads a capital I as l ("Swordlseria")
+
+
+def _fit(got: list, want: list) -> list:
+    """The words read, with OCR's slips undone where they are plainly the name's words: words run
+    together ("oftheSword" on Manage Equipment, seen live 2026-12-05) and I read as l."""
+    out = []
+    for w in got:
+        for j in range(len(want)):
+            k = next((k for k in range(j + 1, len(want) + 1) if _fold("".join(want[j:k])) == _fold(w)), None)
+            if k is not None:
+                out += want[j:k]
+                break
+        else:
+            out.append(w)
+    return out
+
+
 def name_starts(read: str, name: str) -> bool:
     """Whether text read off a card is the start of this hero's name: a long name is cut where the
     portrait covers it ("Dragon King" for "Dragon King Sharun"). At least one whole word and 4 letters."""
-    got, want = _words(read), _words(name)
+    want = _words(name)
+    got = _fit(_words(read), want)
     while got and len(got[0]) <= 1 and (not want or got[0] != want[0]):
         got = got[1:]  # a stray letter from the class icon
     if not got or len(got) > len(want) or sum(map(len, got)) < 4:
@@ -220,7 +240,8 @@ def name_is(read: str, name: str, more_after: bool = False) -> bool:
     icon before it is fine; a longer name that contains it ("Taranor Guard" for "Ran") is not. The last
     word may be cut short where a card's portrait covers it, if two whole words came before.
     `more_after`: words after the name are fine (the stars after the name on Manage Equipment)."""
-    got, want = _words(read), _words(name)
+    want = _words(name)
+    got = _fit(_words(read), want)
     if not got or not want:
         return False
     for start in range(len(got)):
