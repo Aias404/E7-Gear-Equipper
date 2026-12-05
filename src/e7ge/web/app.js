@@ -27,6 +27,7 @@ const state = {
   sort: stored("sort", "todo"),
   sortDesc: stored("sortDesc", true),
   scanPoll: null,
+  auto: null, // last /api/auto/status
   route: { page: "hero", key: null },
   pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
   gameHeroes: null,
@@ -85,7 +86,7 @@ function setOverview(data) {
   const scan = data.scan;
   $("scanInfo").innerHTML = scan
     ? `${esc(new Date(scan.scannedAt * 1000).toLocaleString())} · ${scan.heroCount} heroes · ${scan.itemCount} items${scan.source && scan.source !== "scanner" ? " · from " + esc(scan.source) : ""}`
-    : `<span class="warn">none yet — click Scan gear</span>`;
+    : `<span class="warn">none yet — start Epic Seven, or Menu → Load gear from the game</span>`;
   $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath || "none");
   $("savePath").title = data.savePath || data.saveError || "";
   $("exportItem").textContent = data.moveCount ? `Export to Fribbels (${data.moveCount} moved)` : "Export to Fribbels";
@@ -263,7 +264,7 @@ function equipBody(q) {
   const live = st.mode === "live";
   const head = `<div class="read-when">${st.undo ? "Undo: the app puts back the gear from before. Press F12 or move the mouse to stop."
     : live ? "Equipping: the app clicks in the game. Press F12 or move the mouse to stop."
-    : "Guide: do each step in the game; the app checks it and shows the next one. It never clicks."}</div>`;
+    : "Guide: do each step in the game; the app checks it and shows the next one. It never clicks. Press F12 to stop."}</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
   const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
@@ -863,6 +864,62 @@ async function scanAction(url) {
   try { renderScan(await call(url, {})); startPolling(); }
   catch (err) { renderScan({ state: "error", message: err.message }); }
 }
+// ---- loading gear when the game starts ----
+const AUTO_TEXT = {
+  waiting: "Listening: your gear loads when you start Epic Seven.",
+  capturing: "Epic Seven is open: your gear loads once you're in the lobby.",
+  decoding: "Reading your gear…",
+  loaded: "Gear loaded from the game.",
+  missed: "Epic Seven was already open when the app started. Use Reload to load your gear.",
+  off: "Off: turn it on below, or scan by hand.",
+  unavailable: "Only in the app started with run.bat.",
+};
+function autoText(st) {
+  if (st.reload === "closing" || st.reload === "starting" || st.reload === "error") return st.reloadMessage;
+  if (st.state === "error") return st.message;
+  return (AUTO_TEXT[st.state] || st.state) + (st.message && st.state !== "loaded" ? " " + st.message : "");
+}
+function renderAuto(st) {
+  state.auto = st;
+  const short = !st.enabled ? "not loading by itself" : st.state === "error" ? "⚠ can't listen (see Load gear)"
+    : st.reload === "closing" || st.reload === "starting" ? "reloading…"
+    : { waiting: "listening for Epic Seven", capturing: "game open, loading…", decoding: "reading gear…",
+        loaded: "gear loaded", missed: "opened before the app · Reload to load" }[st.state] || "–";
+  $("autoInfo").innerHTML = st.state === "error" || st.state === "missed" ? `<span class="warn">${esc(short)}</span>` : esc(short);
+  $("autoToggle").checked = !!st.enabled;
+  $("autoToggle").disabled = st.state === "unavailable";
+  $("autoReload").disabled = st.state === "unavailable" || st.reload === "closing" || st.reload === "starting";
+  const el = $("autoStatus");
+  el.className = "scan-status " + (st.state === "error" || st.reload === "error" ? "error" : st.state === "loaded" ? "done" : "");
+  el.textContent = st.enabled || st.reload ? autoText(st) : AUTO_TEXT.off;
+  $("gearTxtInfo").innerHTML = st.gearTxt
+    ? `For Fribbels: every load also writes <code>${esc(st.gearTxt)}</code>. In Fribbels: Importer → <b>Merge</b> → pick that file.`
+    : "";
+}
+async function pollAuto() {
+  try {
+    const st = await call("/api/auto/status");
+    const before = state.auto;
+    renderAuto(st);
+    if (before && st.scannedAt && st.scannedAt !== before.scannedAt) {
+      load();
+      if (st.gearTxt) showNotice(`Gear loaded from the game. Fribbels file updated: <code>${esc(st.gearTxt)}</code> (Importer → Merge).`);
+    }
+  } catch { /* the next poll tries again */ }
+}
+async function gameReload() {
+  if (!confirm("Force quit Epic Seven and start it again to load your gear? Don't do this in the middle of a battle.")) return;
+  try { renderAuto(await call("/api/auto/reload", {})); }
+  catch (err) { showMessage(err.message); }
+}
+$("autoToggle").addEventListener("change", async (e) => {
+  try { renderAuto(await call("/api/auto/enable", { on: e.target.checked })); }
+  catch (err) { showMessage(err.message); }
+});
+$("autoReload").addEventListener("click", gameReload);
+setInterval(pollAuto, 2000);
+pollAuto();
+
 // ---- game screen ----
 async function saveGameSize(width, height) {
   try {
@@ -908,7 +965,8 @@ $("menu").addEventListener("click", (e) => {
   if (!b) return;
   setMenu(false);
   ({
-    scan: () => { $("scanDialog").showModal(); pollScan(); },
+    scan: () => { $("scanDialog").showModal(); pollScan(); pollAuto(); },
+    gameReload,
     capture: captureScreen,
     export: exportToFribbels,
     openFribbels: () => openFribbels(),

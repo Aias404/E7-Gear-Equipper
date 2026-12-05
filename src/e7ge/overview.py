@@ -278,7 +278,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         "savePath": str(save.path) if save and save.path else None,
         "optimizerHeroes": optimizer_heroes,
         "scan": {"scannedAt": scan.get("scannedAt"), "source": scan.get("source"),
-                 "itemCount": len(current_items), "heroCount": len(units)} if scan else None,
+                 "gearTxt": scan.get("gearTxt"), "itemCount": len(current_items), "heroCount": len(units)} if scan else None,
         "heroCount": len(heroes_out),
         "itemCount": len(current_items),
         "scannedItemCount": sum(1 for i in current_items if i.ingame_id),

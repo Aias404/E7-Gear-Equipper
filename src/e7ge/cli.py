@@ -27,14 +27,37 @@ def _save_path(arg: str | None) -> Path:
 
 
 def cmd_serve(args) -> int:
+    from e7ge import desktop
+    from e7ge.scanner.auto import AutoScanner
     from e7ge.server import make_server
 
     path = _save_path(args.save)
-    server = make_server(path, port=args.port)
+    auto = AutoScanner()
+    try:
+        server = make_server(path, port=args.port, auto=auto)
+    except OSError:  # the port is taken: most likely the app is already open
+        if desktop.bring_forward():
+            return 0
+        raise
+    if appdata.load_settings().get("autoScan", True):
+        auto.start()  # a missing Npcap/scapy shows on the page, it doesn't stop the app
     url = f"http://127.0.0.1:{server.server_address[1]}/"
+    if not args.browser and not args.no_browser and desktop.available():
+        print(f"E7 Gear Equipper {__version__}: the app window is open. Close it to stop.")
+        try:
+            desktop.run(server, url, server.state, appdata.data_dir())
+        finally:
+            auto.stop()
+        return 0
     print(f"E7 Gear Equipper {__version__} running at {url}")
     print(f"Save file: {path}{'' if path.is_file() else '  (not found - pick one in the page)'}")
+    if not args.browser and not args.no_browser and sys.platform == "win32":
+        print("Tip: install pywebview to get the app in its own window: py -3.15 -m pip install pywebview")
     print("Press Ctrl+C to stop.")
+    guard = None
+    if sys.platform == "win32":  # F12 stops Guide me too (the app window isn't there to lock)
+        guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state))
+        guard.start()
     if not args.no_browser:
         webbrowser.open(url)
     try:
@@ -42,7 +65,26 @@ def cmd_serve(args) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        auto.stop()
+        if guard is not None:
+            guard.close()
         server.server_close()
+    return 0
+
+
+def cmd_shortcut(args) -> int:
+    from e7ge import desktop
+
+    if sys.platform != "win32":
+        print("Shortcuts are for Windows.")
+        return 1
+    if not desktop.available():
+        print("Install pywebview first, so the shortcut opens the app window:  py -3.15 -m pip install pywebview")
+        return 1
+    for link in desktop.make_shortcuts(desktop.icon_file(appdata.data_dir())):
+        print(f"Made {link}")
+    target, arguments, workdir = desktop.launcher()
+    print(f"It runs: {target} {arguments}  (in {workdir})")
     return 0
 
 
@@ -128,10 +170,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command")
 
-    serve = sub.add_parser("serve", help="open the viewer in your browser (default)")
+    serve = sub.add_parser("serve", help="open the app window (default; the browser if pywebview isn't installed)")
     serve.add_argument("--save", help="save file (default: Documents/FribbelsOptimizerSaves/autosave.json)")
     serve.add_argument("--port", type=int, default=8765)
-    serve.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    serve.add_argument("--browser", action="store_true", help="open it in your browser instead of its own window")
+    serve.add_argument("--no-browser", action="store_true", help="only serve; open nothing")
     serve.set_defaults(func=cmd_serve)
 
     lst = sub.add_parser("list", help="print what to equip in the terminal")
@@ -141,6 +184,9 @@ def main(argv: list[str] | None = None) -> int:
     lst.add_argument("--no-scan", action="store_true", help="ignore the app's own scan, use only the save")
     lst.add_argument("--width", type=int, default=5, help="items per row in the in-game gear list (default 5)")
     lst.set_defaults(func=cmd_list)
+
+    sc = sub.add_parser("shortcut", help="put an E7 Gear Equipper shortcut on the desktop and in the Start menu")
+    sc.set_defaults(func=cmd_shortcut)
 
     test = sub.add_parser("input-test", help="check clicks land right: hover the slot tabs, click them (never Change)")
     test.add_argument("--live", action="store_true", help="really move and click (default: dry run, sends nothing)")

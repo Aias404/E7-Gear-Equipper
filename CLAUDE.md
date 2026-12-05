@@ -16,7 +16,8 @@ Long-term goal: equip the gear in the game automatically. See "Roadmap" below.
   - Packages installed from inside the Claude app land in its private AppData copy, which `run.bat` doesn't see. Ask the user to run `py -3.15 -m pip install …` themselves.
 - Fribbels' optimizer is installed in its default folder, `C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe`.
 - Fribbels' auto importer works with the user's Steam client, so Npcap is installed. `scapy` is installed with pip for Python 3.15.
-- The user starts the app with `run.bat`, which serves `http://127.0.0.1:8765/`.
+- The user starts the app with `run.bat` (or the shortcut), which opens the app window (`desktop.py`) on `http://127.0.0.1:8765/`.
+- One Python: 3.15. Fribbels' auto importer runs plain `py` (its `scanner.js`), which used to pick 3.9; README "One Python" makes 3.15 the default.
 - The user tests on the real game and reports problems. Ask design questions before big features; the user likes being asked.
 
 ## Run and test
@@ -38,7 +39,8 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - `capture.py`: scapy sniffing of TCP ports 5222/3333, like Fribbels' `data/py/scanner.py`. Errors in scapy's sniffing thread are surfaced through `error()`.
   - `decode.py`: `FribbelsDecoder` POSTs the hex payloads to Fribbels' decoding server (the same endpoint as his `app/js/lib/scanner.js`). Any decoder only needs a `decode(list) -> dict` method.
   - `convert.py`: port of Fribbels' raw-to-item conversion. **Every hero is kept by in-game unit ID**, so duplicate heroes survive; Fribbels merges heroes by name.
-  - `__init__.py`: `ScanSession` (start → stop → decode in a thread) and `import_fribbels_export` for a Fribbels `gear.txt`.
+  - `__init__.py`: `ScanSession` (start → stop → decode in a thread) and `import_fribbels_export` for a Fribbels `gear.txt`. Every saved scan (and every `record_equip`) also writes a Fribbels importer **`gear.txt`** (`fribbels_gear`: items as they are, heroes `{id, name, stars, awaken}`, which is all his `MergeHero` reads) into `Documents/FribbelsOptimizerSaves/`, only if that folder exists; path in `scan["gearTxt"]`. Not written for a scan imported from a gear.txt. Asked by the user 2026-12-05.
+  - `auto.py`: `AutoScanner`, loading gear **without pressing Scan** (the user chose "both" on 2026-12-05). The Steam client has **no log out / return to title** (Esc closes the game, user 2026-12-05), and the game only sends all gear and heroes at login. So: capture runs all the time the app is open (`cli serve` starts it; setting `autoScan`, default on); the capture is replaced whenever the game closes, so it holds the traffic since the game started. With the game open, it decodes once the traffic has been quiet `QUIET` (20 s); no gear yet (title screen) → waits for more traffic; once loaded, one more decode `LATE_DECODE_AFTER` (180 s) if traffic came in (storage). ≤ `MAX_DECODES` (4) requests to Fribbels' server per game start. Game already open when the app started → `missed`. **Reload** (`reload()`): force quit first (`GameProcess.kill()`, TerminateProcess, the user asked 2026-12-05), else `GameProcess.close()` (WM_CLOSE to the window) and confirm its question, wait, then `start_game`: `steam://rungameid/<id>` with the ID read from the library's `appmanifest_*.acf` (`steam_app_id`, from the exe path), else the exe. `screen.GameProcess`: the "Epic Seven" window whose exe name contains "epicseven"; its exe is kept as `gameExe` in settings. API: `GET /api/auto/status`, `POST /api/auto/enable {on}`, `POST /api/auto/reload`; `overview.autoScan`. WM_CLOSE makes the game ask "Are you sure you want to quit the game?" (seen 2026-12-05: brown Cancel, dark blue Confirm, the Change dialog's button boxes 80 px higher, `gearlist.QUIT_*`, `read_quit_dialog`); `confirm_quit` brings the game to the front and clicks Confirm with `Input`. Worked live 2026-12-05: Reload restarted the game through Steam and the auto-load read 3027 items and 379 heroes and wrote gear.txt. The app's Confirm click worked (user). Not yet confirmed: force quit, storage via the late decode.
 - `overview.py`: `build_overview(save, scan, settings)` builds the data the UI shows.
   - Heroes come from the scan when there is one, otherwise from the save.
   - Scanned units are linked to optimizer heroes: a manual link wins, then the only unit with that name, then a vote over the optimizer's own import data (`_greedy_match`).
@@ -80,10 +82,11 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - Stops (`Stopped(reason)`, latched until `begin()`): F12 (`stop_key`), cursor more than 4 px from where the layer left it (`mouse_moved`, live only), game not in front (`not_in_front`, live only; never brings it forward), window gone. A watcher thread polls F12 and the mouse every 15 ms. The mouse button is always released, even when stopped mid-click or mid-drag. Outside the game picture → `InputError`.
   - `type_text(name)`: types a hero name into the search box with KEYEVENTF_UNICODE (only `[A-Za-z0-9 .,'&()-]`, ≤40 chars; F12 checked between characters). Keys allowed: esc, enter, backspace. Not yet tried in the game.
   - `FakeBackend` for tests. `run_test` / `py -3.15 -m e7ge input-test [--live] [--no-clicks]`: hover the six slot tabs and Change, then click the six tabs (never Change).
+- `desktop.py`: the app as a Windows desktop window (pywebview → Edge WebView2; `serve` uses it when pywebview is installed, `--browser` for the old way). Window title "E7 Gear Equipper"; a second start brings it forward (port taken). `RunGuard` polls `run_status` (equip or fleet running) every 0.1 s: while a run goes (one hero or several) it disables the app window (`EnableWindow`), puts it right below the game, brings the game to the front, shows `web/overlay.html` as a topmost click-through, never-activated strip under the game window (`strip_place`), and stops the run on F12 (guide mode too). `e7ge shortcut` makes desktop/Start menu shortcuts to `pythonw -m e7ge` with a generated icon; pythonw output goes to `app.log`. localStorage lives in `<data>/webview`.
 - `fribbels.py`: finds and launches `FribbelsE7Optimizer.exe`. The path is saved as `fribbelsExe` in settings.
 - `appdata.py`: `%LOCALAPPDATA%\E7GearEquipper\` (writes are atomic; `os.replace` is retried for 1 s and reads share the lock, because Windows refuses the replace while the file is open, seen on `scan.json`):
   - `scan.json`;
-  - `settings.json` (`nicknames`, `links`, `moves`, `createdHeroes`, `fribbelsExe`, `gameScreen`);
+  - `settings.json` (`nicknames`, `links`, `moves`, `createdHeroes`, `fribbelsExe`, `gameScreen`, `autoScan`, `gameExe`, `gameSteamAppId`);
   - `screens/` (game screen captures);
   - `cache/` (herodata, icons).
 - `server.py`: stdlib `ThreadingHTTPServer` on 127.0.0.1. It serves `web/` and a JSON API under `/api/...` and `/icons/<kind>/<key>.png`. POSTs with a foreign `Origin` are refused.
@@ -101,7 +104,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
 - **No sending to the game, ever**, until the auto-equip stage. Network decoding goes through Fribbels' server.
   - Building our own decoder was rejected: the traffic is likely encrypted, it would mean reverse-engineering the client, and that breaks the game's terms.
   - The server is fine for personal use. Ask Fribbels before sharing the tool.
-- Scanner flow, the same as Fribbels: close Epic Seven → Start scan → open the game and load into the lobby (open storage for storage items) → Stop scan.
+- Scanner flow: the app listens all the time and loads gear each time the game starts; **Reload** restarts the game through Steam (no other way to make the game resend everything). The manual flow (close Epic Seven → Start scan → lobby → Stop scan) is still in the Load gear dialog.
 - Duplicate heroes are auto-numbered by unit ID, with optional nicknames.
 - A build moved to a hero Fribbels doesn't have creates that hero. The export adds it to Fribbels.
 - Fribbels' herodata has no plain "Moro", only "Bunny Girl Great Detective Moro".
