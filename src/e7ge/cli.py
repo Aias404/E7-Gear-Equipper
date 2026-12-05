@@ -27,10 +27,15 @@ def _save_path(arg: str | None) -> Path:
 
 
 def cmd_serve(args) -> int:
+    from e7ge import appdata
+    from e7ge.scanner.auto import AutoScanner
     from e7ge.server import make_server
 
     path = _save_path(args.save)
-    server = make_server(path, port=args.port)
+    auto = AutoScanner()
+    if appdata.load_settings().get("autoScan", True):
+        auto.start()  # a missing Npcap/scapy shows on the page, it doesn't stop the app
+    server = make_server(path, port=args.port, auto=auto)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"E7 Gear Equipper {__version__} running at {url}")
     print(f"Save file: {path}{'' if path.is_file() else '  (not found - pick one in the page)'}")
@@ -42,6 +47,7 @@ def cmd_serve(args) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        auto.stop()
         server.server_close()
     return 0
 

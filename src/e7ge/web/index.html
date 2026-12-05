@@ -11,12 +11,14 @@
     <div class="brand">E7 Gear Equipper</div>
     <div class="sources">
       <div class="source"><span class="label">Scan</span> <span id="scanInfo">none yet</span></div>
+      <div class="source"><span class="label">Game</span> <span id="autoInfo">–</span></div>
       <div class="source"><span class="label">Optimizer</span> <span id="savePath" class="path">–</span></div>
     </div>
     <div class="menu-wrap">
       <button id="menuBtn" type="button" class="primary" aria-haspopup="true" aria-expanded="false">☰ Menu <span id="menuBadge" class="menu-badge" hidden></span></button>
       <div id="menu" class="menu" role="menu" hidden>
-        <button type="button" role="menuitem" data-action="scan">Scan gear…</button>
+        <button type="button" role="menuitem" data-action="scan">Load gear from the game…</button>
+        <button type="button" role="menuitem" data-action="gameReload">Reload gear (restarts Epic Seven)</button>
         <button type="button" role="menuitem" data-action="capture">Capture game screen</button>
         <button type="button" role="menuitem" data-action="several">Equip several heroes…</button>
         <button type="button" role="menuitem" data-action="export" id="exportItem">Export to Fribbels</button>
@@ -60,14 +62,23 @@
     <main id="detail" class="detail">
       <div class="empty-state">
         <h2>Get started</h2>
-        <p>Click <b>Scan gear</b> to read what your heroes wear in game, and/or open your Fribbels optimizer save
+        <p>Start Epic Seven while this app is open (or use <b>Menu → Load gear from the game</b>) to read what your heroes wear in game, and/or open your Fribbels optimizer save
           (<code>Documents/FribbelsOptimizerSaves/autosave.json</code>) to see what the optimizer wants them to wear.</p>
       </div>
     </main>
   </div>
 
   <dialog id="scanDialog">
-    <form method="dialog" class="dialog-head"><h2>Scan your gear</h2><button value="close" title="Close">✕</button></form>
+    <form method="dialog" class="dialog-head"><h2>Load your gear from the game</h2><button value="close" title="Close">✕</button></form>
+    <label class="auto-toggle"><input id="autoToggle" type="checkbox"> Load gear by itself every time I start Epic Seven</label>
+    <p class="muted">While the app is open, it reads your gear and heroes when the game logs in. To include storage,
+      open your storage within three minutes of reaching the lobby. Epic Seven only sends everything when it starts, so to
+      load again while you're playing, use <b>Reload</b>: the app closes the game and starts it again through Steam;
+      you tap through the title screen.</p>
+    <div class="scan-actions"><button id="autoReload" type="button" class="primary">Reload (restarts Epic Seven)</button></div>
+    <div id="autoStatus" class="scan-status"></div>
+    <p id="gearTxtInfo" class="muted"></p>
+    <h3>Scan by hand</h3>
     <ol class="steps">
       <li>Close Epic Seven (keep Steam open).</li>
       <li>Click <b>Start scan</b>.</li>

@@ -23,7 +23,7 @@ def _import_scapy():
         from scapy.sessions import TCPSession  # noqa: F401
     except ImportError as e:
         raise CaptureError(
-            "The scanner needs the Python package scapy. Install it with:  py -m pip install scapy") from e
+            "The scanner needs the Python package scapy. Install it with:  py -3.15 -m pip install scapy") from e
     return IP, TCP, AsyncSniffer, Raw, get_working_ifaces, TCPSession
 
 
@@ -89,9 +89,13 @@ class Capture:
             self._sniffer = None
         if failure is not None and not self._by_ack:
             raise CaptureError(f"Capturing stopped with an error: {failure}")
+        return self.snapshot()
+
+    def snapshot(self) -> list[str]:
+        """The payloads captured so far, without stopping."""
         with self._lock:
             out = []
             for chunks in self._by_ack.values():
-                chunks.sort(key=lambda c: c[0])
+                chunks = sorted(chunks, key=lambda c: c[0])
                 out.append(b"".join(c[1] for c in chunks).hex())
             return out
