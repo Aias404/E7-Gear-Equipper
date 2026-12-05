@@ -46,6 +46,7 @@ def facts(img, shown, result: dict) -> dict:
         "gearList": shown.is_gear_list,
         "title": shown.title,
         "covered": shown.covered,
+        "dialog": shown.dialog,
         "spots": gearlist.bright_levels(img, sc),
         "change": gearlist.change_enabled(img, sc),
         "slot": shown.slot,

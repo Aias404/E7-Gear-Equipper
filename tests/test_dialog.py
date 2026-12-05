@@ -1,0 +1,140 @@
+"""The confirm dialog after Change, and seeing that an equip went through it.
+
+What the game does (captured 2026-12-05 on Sea Phantom Politis): Change → a dialog with the CP
+before and after and Cancel / Change buttons → after confirming, the game goes back to the Weapon
+tab with nothing selected, and the hero's square for the slot shows the new item.
+"""
+
+import pytest
+
+from e7ge.reader import assist, equip, gearlist
+from test_equip import FakeGame, _equipper, setup  # noqa: F401  (setup is a fixture)
+from test_reader import _details_of, _screen
+
+DIALOG = {"kind": "change", "change": [896, 616], "cancel": [621, 616], "cpBefore": 95673, "cpAfter": 130305}
+
+
+def _paint(np, img, box, bgr):
+    x0, y0, x1, y1 = box
+    img[y0:y1, x0:x1] = bgr
+
+
+def test_reads_the_dialog_buttons_by_colour():
+    np = pytest.importorskip("numpy")
+    sc = gearlist._Scale(1493, 840)
+    img = np.full((840, 1493, 3), 30, np.uint8)
+    assert gearlist.read_change_dialog(img, sc, numbers=False) is None
+    _paint(np, img, gearlist.DIALOG_CHANGE, (46, 78, 45))  # the averages measured on the real capture
+    assert gearlist.read_change_dialog(img, sc, numbers=False) is None  # Cancel missing
+    _paint(np, img, gearlist.DIALOG_CANCEL, (47, 63, 78))
+    d = gearlist.read_change_dialog(img, sc, numbers=False)
+    assert d == {"kind": "change", "change": [896, 616], "cancel": [621, 616], "cpBefore": None, "cpAfter": None}
+    _paint(np, img, gearlist.DIALOG_CANCEL, (53, 36, 24))  # the same spot without the dialog
+    assert gearlist.read_change_dialog(img, sc, numbers=False) is None
+    big = np.zeros((1080, 1920, 3), np.uint8)  # scaled with the window
+    s2 = gearlist._Scale(1920, 1080)
+    _paint(np, big, s2.box(gearlist.DIALOG_CHANGE), (46, 78, 45))
+    _paint(np, big, s2.box(gearlist.DIALOG_CANCEL), (47, 63, 78))
+    assert gearlist.read_change_dialog(big, s2, numbers=False)["change"] == [1152, 793]
+
+
+def test_explains_the_dialog():
+    out = assist.explain(_screen([], covered=True, dialog=DIALOG), [], None)
+    assert out["dialog"] == DIALOG and "CP 95,673 → 130,305" in out["messages"][0]
+    assert "Something lies over" in assist.explain(_screen([], covered=True), [], None)["messages"][0]
+
+
+def _panel(rank, set_=None):
+    return {"worn": {"Weapon": {"rank": rank, "set": set_}}, "stats": {}}
+
+
+def test_tracker_sees_an_equip_through_the_dialog(setup):
+    items, ordered, target, ctx = setup
+    now = [0.0]
+    t = assist.ChangeTracker(clock=lambda: now[0])
+    feed = lambda s: t.feed(s, ctx)  # noqa: E731
+    assert feed(_screen([], details=_details_of(target, wornBy="Kise"))) is None  # selected: armed
+    assert t.armed == "Weapon"
+    assert feed(_screen([], covered=True, dialog=DIALOG)) is None
+    now[0] += 0.3
+    assert feed(_screen([], details=_details_of(target, wornBy="Kise"))) is None  # not refreshed yet
+    assert feed(_screen([], pending=True)) is None  # the left side still moving
+    done = feed(_screen([], hero_panel=_panel(target.rank)))
+    assert done["slot"] == "Weapon" and done["ok"] and done["dialog"] == DIALOG
+    assert feed(_screen([], hero_panel=_panel(target.rank))) is None  # once only
+
+
+def test_tracker_cancel_and_wrong_square(setup):
+    items, ordered, target, ctx = setup
+    now = [0.0]
+    t = assist.ChangeTracker(clock=lambda: now[0])
+    selected = _screen([], details=_details_of(target, wornBy="Kise"))
+    t.feed(selected, ctx)
+    t.feed(_screen([], covered=True, dialog=DIALOG), ctx)
+    for _ in range(12):  # still selected well after the dialog closed: Cancel
+        now[0] += 0.2
+        assert t.feed(selected, ctx) is None
+    assert t.pending is None and t.armed == "Weapon"
+    other = "Heroic" if target.rank != "Heroic" else "Rare"
+    t.feed(_screen([], covered=True, dialog=DIALOG), ctx)
+    done = t.feed(_screen([], hero_panel=_panel(other)), ctx)
+    assert done["slot"] == "Weapon" and not done["ok"]
+    t2 = assist.ChangeTracker(clock=lambda: now[0])  # a dialog without the planned item selected first
+    t2.feed(_screen([], details=_details_of(ordered[0])), ctx)
+    t2.feed(_screen([], covered=True, dialog=DIALOG), ctx)
+    assert t2.feed(_screen([], hero_panel=_panel(target.rank)), ctx) is None
+
+
+def test_next_step_asks_to_confirm_the_dialog(setup):
+    items, ordered, target, ctx = setup
+    step = equip.next_step(_screen([], covered=True, dialog=DIALOG), ctx, "Weapon")
+    assert (step.kind, step.x, step.y) == ("confirm", 896, 616) and "95,673 → 130,305" in step.why
+
+
+class DialogGame(FakeGame):
+    """The real behaviour: Change opens the dialog; confirming resets to the Weapon tab, nothing selected."""
+
+    def __init__(self, items, target):
+        super().__init__(items, target)
+        self.dialog, self.worn_rank = False, None
+
+    def screen(self, img=None):
+        if self.dialog:
+            return _screen([], covered=True, dialog=DIALOG)
+        s = super().screen(img)
+        if self.selected is None and self.worn_rank:
+            s.hero_panel = _panel(self.worn_rank)
+        return s
+
+    def press_change(self):
+        self.dialog = True
+
+    def confirm(self):
+        self.dialog, self.selected, self.tab, self.worn_rank = False, None, "Weapon", self.target.rank
+
+
+def test_run_finishes_a_slot_after_the_dialog(setup):
+    items, ordered, target, ctx = setup
+    game = DialogGame(items, target)
+    e, inp = _equipper(game, ctx)
+    recorded = []
+    e._on_equipped = recorded.append
+    turns = []
+    real_look = e._look
+
+    def look(slot, clicked):  # the user presses Change, then Change in the dialog
+        st = e.status()
+        if st["state"] == "your turn":
+            turns.append(st["step"]["kind"])
+            if turns.count("change") == 2:
+                game.press_change()
+            if turns.count("confirm") == 2:
+                game.confirm()
+        return real_look(slot, clicked)
+
+    e._look = look
+    e.run()
+    st = e.status()
+    assert "confirm" in turns and st["slots"]["Weapon"] == "done" and recorded == [target]
+    assert st["state"] == "finished"
+    assert not any(x == ("click", 896, 616) for x in inp.log)  # the app never pressed the dialog's Change

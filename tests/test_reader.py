@@ -139,6 +139,24 @@ def test_parse_details_tolerates_a_stray_mark_and_needs_a_rank():
     assert gearlist.parse_details(PANEL[1:]) is None  # no rank line: not a details panel
 
 
+ONE_LINE_PANEL = [  # rank and slot on one line, an item nobody wears (frame of a real capture, positions guessed)
+    ("Epic Armor", 145, 45, 285), ("Ancient Drake", 145, 72, 280), ("Leather Tunic", 145, 97, 280),
+    ("V Defense", 30, 183, 140), ("310", 290, 183, 345),
+    ("Effectiveness", 30, 240, 165), ("9%", 315, 240, 345), ("Speed", 30, 270, 90), ("21", 315, 270, 345),
+    ("Critical Hit Chance", 30, 300, 215), ("11%", 300, 300, 345), ("Health", 30, 330, 100), ("234", 300, 330, 345),
+    ("Equipment Score", 30, 371, 200), ("99", 315, 371, 345),
+    ("Hit Set (2/2)", 75, 430, 210), ("Effectiveness increases by 20%.", 25, 470, 290),
+    ("This item is not equipped.", 70, 622, 300),
+]
+
+
+def test_parse_details_reads_rank_and_slot_on_one_line():
+    d = gearlist.parse_details(ONE_LINE_PANEL)
+    assert d["rank"] == "Epic" and d["gear"] == "Armor" and d["name"] == "Ancient Drake Leather Tunic"
+    assert d["main"] == {"type": "Defense", "value": 310.0} and d["set"] == "HitSet"
+    assert d["equipped"] is False and d["wornBy"] is None and len(d["substats"]) == 4
+
+
 # --- assist.py: the messages ---
 
 def _screen(cells, **kw):
