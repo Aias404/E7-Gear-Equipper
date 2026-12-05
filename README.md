@@ -132,6 +132,20 @@ py -3.15 -m e7ge list --save path\to\autosave.json --width 5
 
 Add `--hero Aki` for one hero, `--all` to include finished slots, `--no-scan` to ignore the app's own scan. Run from the repository folder with `set PYTHONPATH=src` first, or install it with `pip install .[scanner]`.
 
+### Testing the mouse (first step of automatic equipping)
+
+This checks that the app's clicks land in the right place on your screen. Open a hero's Manage Equipment screen in the game, then in a terminal in the repository folder:
+
+```bash
+set PYTHONPATH=src
+py -3.15 -m e7ge input-test           # dry run: prints where it would point, sends nothing
+py -3.15 -m e7ge input-test --live    # really moves the mouse
+```
+
+With `--live`, click the game window to bring it to the front, then let go of the mouse. The app points at the six slot tabs and the Change button, then clicks each slot tab in turn and ends on Weapon. It never clicks Change. Add `--no-clicks` to only point.
+
+It stops straight away when you press **F12**, move the mouse, or switch to another window, and it never clicks outside the game.
+
 ## Development
 
 ```bash
@@ -148,6 +162,7 @@ py -3.15 -m pytest
 - `src/e7ge/fribbels.py`: finding and starting Fribbels' optimizer.
 - `src/e7ge/screen.py`: screenshots of the game window and the game screen size setting.
 - `src/e7ge/reader/`: reading the gear list from a screenshot (`gearlist.py`), Windows' text recognition (`ocr.py`), the number recognizer (`rec.py`), matching with the scan (`match.py`) and the messages (`assist.py`).
+- `src/e7ge/inputs.py`: mouse and keys for the game (Windows SendInput), with a dry run and the F12 / mouse / window stops.
 - `src/e7ge/server.py`, `src/e7ge/web/`: the local app (standard library only, binds to 127.0.0.1).
 - `tests/`: sample optimizer save and decoder responses, and the tests.
 
@@ -159,6 +174,6 @@ py -3.15 -m pytest
 4. ✅ One menu, settings page, move-build page with search and hero creation, back/forward.
 5. Screen reading of the Steam client (English): recognise screens, read item stats. No clicking. Done so far: **Capture game screen**, and **Read gear list** (finds the planned item in the gear list and checks the selected item).
 6. Watch mode: the app keeps reading the game and updates the instructions as you click. Done: **Watch** (5 reads a second, equips seen in the game are saved in the scan).
-7. Automatic equipping, one hero at a time first. Done so far: **Guide me**, and **Equip for me** up to Change. Still to do: pressing Change and its confirmation dialog, after a supervised test. The plan: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
+7. Automatic equipping, one hero at a time first. Done so far: **Guide me**, and **Equip for me** up to Change. Still to do: pressing Change and its confirmation dialog, after a supervised test. The input layer can be checked on its own with `input-test` (points at and clicks the slot tabs, never Change). The plan: you open the hero's Manage Equipment screen, the app equips the six slots, checking every item before pressing Change. With a dry run, a confirmation per hero and an F12 stop key. The whole account in one run comes after that.
 
-Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads.
+Automating the game breaks Epic Seven's terms of service and can get your account banned. Everything up to step 6 only reads. The `input-test --live` command clicks the slot tabs only.
