@@ -64,7 +64,7 @@ def test_tracker_sees_an_equip_through_the_dialog(setup):
     assert feed(_screen([], hero_panel=_panel(target.rank))) is None  # once only
 
 
-def test_tracker_cancel_and_wrong_square(setup):
+def test_tracker_cancel_and_any_square(setup):
     items, ordered, target, ctx = setup
     now = [0.0]
     t = assist.ChangeTracker(clock=lambda: now[0])
@@ -75,10 +75,10 @@ def test_tracker_cancel_and_wrong_square(setup):
         now[0] += 0.2
         assert t.feed(selected, ctx) is None
     assert t.pending is None and t.armed == "Weapon"
-    other = "Heroic" if target.rank != "Heroic" else "Rare"
+    other = "Heroic" if target.rank != "Heroic" else "Rare"  # many items look alike: the square isn't a check
     t.feed(_screen([], covered=True, dialog=DIALOG), ctx)
     done = t.feed(_screen([], hero_panel=_panel(other)), ctx)
-    assert done["slot"] == "Weapon" and not done["ok"]
+    assert done["slot"] == "Weapon" and done["ok"]
     t2 = assist.ChangeTracker(clock=lambda: now[0])  # a dialog without the planned item selected first
     t2.feed(_screen([], details=_details_of(ordered[0])), ctx)
     t2.feed(_screen([], covered=True, dialog=DIALOG), ctx)
@@ -172,14 +172,29 @@ def test_the_app_presses_change_and_confirms(setup, show_dialog):
     assert (("click", *DIALOG["change"]) in inp.log) == show_dialog
 
 
-def test_a_wrong_square_after_change_stops_the_run(setup):
+@pytest.mark.parametrize("rank", ["Rare", None])
+def test_the_square_after_change_is_not_a_check(setup, rank):
+    """the user (2026-12-05): many items look alike, so the item's stats (checked before Change) and
+    a confirmed Change are what count. Elvira's Heroic helmet read as no rank and stopped the run."""
     items, ordered, target, ctx = setup
-    game = ClickableDialogGame(items, target, show_dialog=False)
-    game.confirm = lambda: setattr(game, "selected", None) or setattr(game, "worn_rank", "Rare")
+    game = ClickableDialogGame(items, target)
+    real_confirm = game.confirm
+    game.confirm = lambda: (real_confirm(), setattr(game, "worn_rank", rank))
+    real_screen = game.screen
+
+    def screen(img=None):
+        s = real_screen(img)
+        if game.selected is None and not game.dialog and s.hero_panel is None and game.tab == "Weapon":
+            s.hero_panel = _panel(rank)
+        return s
+
+    game.screen = screen
     e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
     e.run()
     st = e.status()
-    assert st["state"] == "stopped" and "doesn't look like" in st["message"]
+    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target]
 
 
 def test_unequip_on_the_button_means_the_hero_wears_it(setup):
@@ -217,42 +232,3 @@ def test_change_doing_nothing_means_the_hero_wears_it(setup):
     st = e.status()
     assert st["slots"]["Weapon"] == "done" and recorded == [target] and st["state"] == "finished"
     assert inp.log.count(("click", *equip.CHANGE_AT)) == 1
-
-
-def test_an_unreadable_square_after_change_checks_the_item_again(setup):
-    """Elvira's Heroic helmet, 2026-12-05: the art hid the square's rank after the dialog. Not a ✗:
-    the app selects the item again, and Change doing nothing shows the hero wears it."""
-    items, ordered, target, ctx = setup
-    game = ClickableDialogGame(items, target)
-    real_confirm, real_screen = game.confirm, game.screen
-    worn = []
-
-    def confirm():
-        real_confirm()
-        game.worn_rank = None
-        worn.append(True)
-        game.press_change = lambda: None  # the game ignores Change on an item the hero wears
-
-    def screen(img=None):
-        s = real_screen(img)
-        if worn and game.selected is None and not game.dialog:
-            s.hero_panel = _panel(None)
-        return s
-
-    game.confirm, game.screen = confirm, screen
-    e, inp = _equipper(game, ctx, allow_change=True)
-    recorded = []
-    e._on_equipped = recorded.append
-    e.run()
-    st = e.status()
-    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target]
-    assert inp.log.count(("click", *DIALOG["change"])) == 1
-
-
-def test_tracker_leaves_an_unreadable_square_open(setup):
-    items, ordered, target, ctx = setup
-    t = assist.ChangeTracker(clock=lambda: 0.0)
-    t.feed(_screen([], details=_details_of(target, wornBy="Kise")), ctx)
-    t.feed(_screen([], covered=True, dialog=DIALOG), ctx)
-    done = t.feed(_screen([], hero_panel=_panel(None)), ctx)
-    assert done["slot"] == "Weapon" and done["ok"] is None

@@ -358,18 +358,6 @@ class _Explainer:
         result = self.ctx.explain(shown)
         if done is not None:
             target = self.ctx.target(done["slot"])
-            if done["ok"] is None:
-                result["messages"].insert(0, f"The Change dialog closed, but {self.ctx.hero['displayName']}'s "
-                                             f"{done['slot'].lower()} square couldn't be read. Select the item "
-                                             "again to check (it should show this hero as its wearer).")
-                return result
-            if not done["ok"]:
-                sq = done["square"]
-                result["messages"].insert(0, f"✗ The Change dialog closed, but {self.ctx.hero['displayName']}'s "
-                                             f"{done['slot'].lower()} square doesn't look like the planned item "
-                                             f"(read: {sq.get('rank') or '?'} {sq.get('set') or ''}). Not saved; "
-                                             "select the item again to check.")
-                return result
             return self._record(target, shown, result, "after the Change dialog") if target else result
         target = self.ctx.confirmed_equip(shown, result)
         return self._record(target, shown, result, "in the details panel") if target else result

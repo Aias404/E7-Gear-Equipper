@@ -242,7 +242,6 @@ class Equipper:
         self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
         self._equipped_slot = None  # the slot it was seen for, until the loop takes it
         self._changed = None  # slot whose Change was just pressed (by the app or the user)
-        self._recheck = False  # Change confirmed but the hero's square unreadable: find the item again
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -374,30 +373,13 @@ class Equipper:
         step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
         done = self._tracker.feed(shown, self._context_now)
         if done is not None and done["slot"] == slot:
-            if done["ok"]:
-                self._equipped_slot = slot
-            elif done["ok"] is None:
-                # The square can't be read (Elvira's Heroic helmet, 2026-12-05): select the item again,
-                # its details (worn by this hero) or a Change that does nothing will tell.
-                self._recheck = True
-            else:
-                sq = done["square"]
-                step = Step("stop", f"✗ The Change dialog closed, but the hero's {slot.lower()} square doesn't look "
-                                    f"like the planned item (read: {sq.get('rank') or '?'} {sq.get('set') or ''}).")
+            self._equipped_slot = slot
         if self._changed == slot and self._equipped_slot != slot and not shown.covered and \
                 shown.details is None and shown.hero_panel:
             # The dialog can come and go between two reads, so the tracker may miss it. Change was
-            # pressed on the checked item and nothing is selected now: the hero's square tells.
-            square = (shown.hero_panel.get("worn") or {}).get(slot) or {}
-            planned = dict((self._context_now.slot_entry(slot) or {}).get("item") or {})
-            target = self._context_now.target(slot)
-            if target is not None and not planned.get("rank"):
-                planned["rank"] = target.rank
-            if square.get("rank") and match.square_matches(square, planned) is True:
-                self._equipped_slot = slot
-            elif square.get("rank"):
-                step = Step("stop", f"✗ Change was pressed, but the hero's {slot.lower()} square doesn't look like "
-                                    f"the planned item (read: {square.get('rank')} {square.get('set') or ''}).")
+            # pressed on the stat-checked item and nothing is selected now: the game took it. The
+            # hero's square isn't checked: many items look alike (the user, 2026-12-05).
+            self._equipped_slot = slot
         if self._equipped_slot == slot:  # the game went back to the Weapon tab: don't reopen this slot's tab
             step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} now wears the planned "
                                      f"{slot.lower()} (seen after the Change dialog).", done=True, equipped_now=True)
@@ -452,12 +434,6 @@ class Equipper:
         last_kind = None  # the app's last action in this slot
         while True:
             shown, step = self._look(slot, clicked_item)
-            if self._recheck:  # a fresh start on this slot: the tab, sort and scrolls come again
-                self._recheck = False
-                tries.clear()
-                clicked_item, last_kind = False, None
-                step = next_step(shown, self._context_now, slot, self.notches_per_row, False) \
-                    if step.kind != "next_slot" else step
             if prev_scroll is not None:
                 self._learn(prev_scroll, step)
                 prev_scroll = None

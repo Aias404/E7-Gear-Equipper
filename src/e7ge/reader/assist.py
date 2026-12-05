@@ -298,10 +298,9 @@ class ChangeTracker:
 
     After the dialog is confirmed, the game goes back to the Weapon tab with nothing selected (seen
     on a real capture, 2026-12-05), so the details panel never shows the new wearer. So: the planned
-    item is selected on slot S → the Change dialog → nothing selected, and the hero's square for S
-    has the planned item's rank (and set, when recognised). The item still selected a while after the
-    dialog closed means Cancel. `feed` returns {"slot", "ok", "square"} once per confirmed dialog;
-    "ok" is None when the square's rank can't be read (the item art can hide it).
+    item (stats checked) is selected on slot S → the Change dialog → nothing selected. The item still
+    selected a while after the dialog closed means Cancel. `feed` returns {"slot", "ok", "square"} once per confirmed dialog
+    ("ok" is always True: the square is only logged, items look too much alike to check by it).
     """
 
     CANCEL_AFTER = 2.0  # seconds after the dialog closed with the item still selected: cancelled
@@ -328,15 +327,11 @@ class ChangeTracker:
             if self._closed_at is None:
                 self._closed_at = now
             if shown.details is None and shown.hero_panel:
+                # the user (2026-12-05): many items look alike, so the square isn't a check. The item's
+                # stats were checked before Change; the dialog confirmed and nothing selected = done.
                 square = (shown.hero_panel.get("worn") or {}).get(slot) or {}
-                planned = dict((ctx.slot_entry(slot) or {}).get("item") or {})
-                target = ctx.target(slot)
-                if target is not None and not planned.get("rank"):
-                    planned["rank"] = target.rank
                 self.pending = self.armed = None
-                # ok None: the square's rank couldn't be read, so the dialog alone can't confirm it
-                ok = match.square_matches(square, planned) is True if square.get("rank") else None
-                return {"slot": slot, "ok": ok, "square": square, "dialog": self.dialog}
+                return {"slot": slot, "ok": True, "square": square, "dialog": self.dialog}
             waited = now - self._closed_at
             if (shown.details is not None and waited > self.CANCEL_AFTER) or waited > self.GIVE_UP_AFTER:
                 self.pending = None  # cancelled (or never answered)
