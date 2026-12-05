@@ -49,7 +49,7 @@ def cmd_serve(args) -> int:
     print("Press Ctrl+C to stop.")
     guard = None
     if sys.platform == "win32":  # F12 stops Guide me too (the app window isn't there to lock)
-        guard = desktop.RunGuard(server.state.equip_status, server.state.equip_stop)
+        guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state))
         guard.start()
     if not args.no_browser:
         webbrowser.open(url)

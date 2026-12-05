@@ -160,7 +160,7 @@ def strip_place(game: tuple, work: tuple, height: int = OVERLAY_HEIGHT) -> tuple
 
 
 class RunGuard:
-    """Watches the equip run (`status()` = `AppState.equip_status()`) and locks the app's window
+    """Watches the equip runs (`status()` = `run_status(state)`) and locks the app's window
     behind the game while it runs. `tick()` does one check; `start()` runs it every 0.1 s."""
 
     def __init__(self, status, stop, api=None, app_title: str = TITLE, strip_title: str = OVERLAY_TITLE,
@@ -340,6 +340,19 @@ def bring_forward(title: str = TITLE) -> bool:
     return api.to_front(hwnd)
 
 
+def run_status(state) -> dict:
+    """Running = one hero being equipped (Guide me / Equip for me) or several (Equip several heroes)."""
+    equip = state.equip_status() or {}
+    fleet = state.fleet_status() if hasattr(state, "fleet_status") else {}
+    return {"running": bool(equip.get("running") or (fleet or {}).get("running"))}
+
+
+def stop_runs(state) -> None:
+    state.equip_stop()
+    if hasattr(state, "fleet_stop"):
+        state.fleet_stop()
+
+
 def run(server, url: str, state, data: Path) -> None:
     """Serve in the background and show the app window until it is closed."""
     import ctypes
@@ -362,12 +375,12 @@ def run(server, url: str, state, data: Path) -> None:
             pass
 
     main.events.closed += closed
-    guard = RunGuard(state.equip_status, state.equip_stop, icon=icon_file(data))
+    guard = RunGuard(lambda: run_status(state), lambda: stop_runs(state), icon=icon_file(data))
     try:
         # private_mode=False keeps localStorage (the "done in game" ticks) between starts
         webview.start(guard.start, private_mode=False, storage_path=str(data / "webview"))
     finally:
         guard.close()
-        state.equip_stop()
+        stop_runs(state)
         server.shutdown()
         server.server_close()

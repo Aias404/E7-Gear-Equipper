@@ -60,7 +60,7 @@ The app runs in its own window (Windows' built-in Edge WebView2, through pywebvi
 - **Still want the browser?** `run.bat --browser`.
 - "Done in game" ticks you made in the browser stay in the browser; the window keeps its own.
 
-**During Guide me and Equip for me**, the app window locks itself behind Epic Seven: it moves right under the game window, the game comes to the front, and clicks on the app do nothing, so a stray click can't take the focus away from the game. A thin strip under the game window (above it, if there's no room below) shows the current step and which slots are done. You can click through the strip. **F12 stops the run** in both modes. When the run ends, the app window works again and the strip disappears after a few seconds.
+**During Guide me, Equip for me and Equip several heroes**, the app window locks itself behind Epic Seven: it moves right under the game window, the game comes to the front, and clicks on the app do nothing, so a stray click can't take the focus away from the game. A thin strip under the game window (above it, if there's no room below) shows the current step and which slots are done. You can click through the strip. **F12 stops the run** in both modes. When the run ends, the app window works again and the strip disappears after a few seconds.
 
 ### One Python
 
