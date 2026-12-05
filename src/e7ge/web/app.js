@@ -245,7 +245,8 @@ function gameCheck(hero) {
     : w
     ? `<button type="button" id="watchStop" class="watching">■ Stop watching</button>`
     : `<button type="button" id="equipGuide" title="Shows each step in the game, one at a time; you do them, the app checks">Guide me</button>
-       <button type="button" id="equipLive" title="The app clicks in the game for you, then stops before Change">Equip for me</button>
+       <button type="button" id="equipLive" title="The app clicks in the game and equips the planned gear">Equip for me</button>
+       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back the gear ${esc(hero.name)} wore before the first Equip for me">↩ Undo equip</button>` : ""}
        <button type="button" id="watchStart" title="Read the game 5 times a second and keep these instructions up to date">Watch</button>
        <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""}>Read gear list</button>`;
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
@@ -258,7 +259,8 @@ function gameCheck(hero) {
 function equipBody(q) {
   const st = q.st || {};
   const live = st.mode === "live";
-  const head = `<div class="read-when">${live ? "Equipping: the app clicks in the game. Press F12 or move the mouse to stop."
+  const head = `<div class="read-when">${st.undo ? "Undo: the app puts back the gear from before. Press F12 or move the mouse to stop."
+    : live ? "Equipping: the app clicks in the game. Press F12 or move the mouse to stop."
     : "Guide: do each step in the game; the app checks it and shows the next one. It never clicks."}</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
@@ -384,12 +386,12 @@ function updateGameCheck() {
 }
 
 // ---- equipping one hero: guide (the user clicks) or live (the app clicks, up to Change) ----
-async function startEquip(mode) {
+async function startEquip(mode, undo = false) {
   const key = state.selected;
   state.reading = null;
   if (state.watch) state.watch.running = false;
   try {
-    const st = await call("/api/equip/start", { heroKey: key, mode });
+    const st = await call("/api/equip/start", { heroKey: key, mode, undo });
     state.equip = { key, running: st.running, seq: 0, frameSeq: 0, st: null };
     hideMessage();
     renderDetail();
@@ -414,7 +416,7 @@ async function pollEquip() {
     if (recorded) load();
   }
   if (q.running) setTimeout(pollEquip, 300);
-  else renderDetail();
+  else load(); // the scan and the Undo button may have changed
 }
 function updateEquip() {
   const hero = selectedHero();
@@ -679,6 +681,7 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "watchStop") return stopWatch();
   if (e.target.id === "equipGuide") return startEquip("guide");
   if (e.target.id === "equipLive") return startEquip("live");
+  if (e.target.id === "equipUndo") return startEquip("live", true);
   if (e.target.id === "equipStop") return stopEquip();
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });

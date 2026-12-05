@@ -173,6 +173,36 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
                 sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), notches=notches, start=start)
 
 
+def worn_now(ctx: assist.HeroContext) -> dict:
+    """{slot: in-game ID of what the hero wears now (by the scan), or None}: kept before a run, for Undo."""
+    unit = ctx.hero.get("unitId")
+    worn = {slot: None for slot in gearlist.SLOTS}
+    for item in ctx.items:
+        if unit and item.ingame_equipped_id == unit and item.gear in worn:
+            worn[item.gear] = item.ingame_id
+    return worn
+
+
+def restore_context(ctx: assist.HeroContext, before: dict) -> assist.HeroContext:
+    """The same hero with the gear it wore before (`worn_now` of an earlier moment) as the plan.
+    A slot that was empty before is left alone (there's no Unequip step)."""
+    from e7ge.locator import Locator
+    locator = Locator(ctx.items)
+    unit = ctx.hero.get("unitId")
+    slots = []
+    for slot in gearlist.SLOTS:
+        item = ctx.by_ingame.get(before.get(slot)) if before.get(slot) else None
+        entry = {"slot": slot, "item": None, "status": "empty", "location": None}
+        if item is not None:
+            loc = locator.locate(item)
+            entry.update(item={"ingameId": item.ingame_id, "rank": item.rank, "setKey": (item.set or "")[:-3].lower()},
+                         status="equipped" if unit and item.ingame_equipped_id == unit else "in_inventory",
+                         location={"sortBy": loc.substat} if loc else None)
+        slots.append(entry)
+    hero = {**ctx.hero, "slots": slots, "stats": {}, "movedFrom": None}
+    return assist.HeroContext(hero, ctx.items, ctx.unit_names, ctx.has_scan)
+
+
 def read_button_label(img) -> str:
     """The text on the Change button (Windows OCR)."""
     from e7ge.reader import ocr
@@ -195,7 +225,7 @@ class Equipper:
     """
 
     def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
-                 allow_change: bool = True, label=None, save_dir=None, clock=time.monotonic, sleep=time.sleep):
+                 allow_change: bool = True, label=None, save_dir=None, on_finished=None, clock=time.monotonic, sleep=time.sleep):
         from e7ge import screen
         if mode not in ("guide", "live"):
             raise ValueError("mode must be guide or live")
@@ -206,6 +236,7 @@ class Equipper:
         self._on_equipped, self._allow_change = on_equipped, allow_change
         self._label = label or read_button_label  # what the Change button says, read before pressing it
         self._img = None
+        self._on_finished = on_finished  # called with the status when every slot was gone through
         self._save_dir, self._saved = save_dir, 0  # every reading's picture and decision, to see what went wrong
         self._clock, self._sleep = clock, sleep
         self._tracker = assist.ChangeTracker(clock=clock)  # an equip seen through the Change dialog
@@ -270,6 +301,8 @@ class Equipper:
             done = [s for s, v in self._state["slots"].items() if v == "done"]
             self._update(state="finished", step=None,
                          message=f"Finished: {len(done)} of 6 slots wear the planned gear.")
+            if self._on_finished is not None:
+                self._on_finished(self.status())
         except Stop as e:
             self._update(state="stopped", message=str(e))
         except Exception as e:  # the input layer's Stopped (F12, mouse moved, game not in front) lands here too

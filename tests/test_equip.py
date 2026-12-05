@@ -352,3 +352,60 @@ def test_an_unclear_tab_is_read_again_not_clicked(setup):
     items, ordered, target, ctx = setup
     step = equip.next_step(_screen(_cells(ordered[:10]), slot=None), ctx, "Weapon")
     assert step.kind == "wait" and step.x is None
+
+
+# --- undo: the gear worn before a run becomes the plan ---
+
+def test_restore_context_plans_the_gear_worn_before(setup):
+    items, ordered, target, ctx = setup
+    worn = {i.ingame_id for i in items if i.ingame_equipped_id == "1001"}
+    before = equip.worn_now(ctx)
+    assert before["Weapon"] in worn and before["Helmet"] is None
+    undo = equip.restore_context(ctx, {**before, "Weapon": ordered[13].ingame_id})
+    entry = undo.slot_entry("Weapon")
+    assert entry["item"]["ingameId"] == ordered[13].ingame_id and entry["status"] == "in_inventory"
+    assert entry["location"]["sortBy"] and undo.target("Weapon") is ordered[13]
+    assert undo.slot_entry("Helmet")["item"] is None  # empty before: left alone
+    assert equip.restore_context(ctx, before).slot_entry("Weapon")["status"] == "equipped"
+
+
+def test_server_keeps_the_first_before_and_undoes_it(save_file, setup, monkeypatch):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import time
+    from e7ge import appdata
+    from e7ge.server import UNDO_FILE, AppState
+    items, ordered, target, ctx = setup
+    state = AppState(save_file)
+    monkeypatch.setattr(state, "hero_context", lambda key: ctx)
+    monkeypatch.setattr(equip, "USER_TIMEOUT", 0.0)
+    pixels = bytes(1493 * 840 * 4)
+    shown = _screen([], slot="Ring")
+
+    def run(**kw):
+        state.equip_start("h1", "guide", grab=lambda: (1493, 840, pixels), read=lambda img: shown, **kw)
+        for _ in range(100):
+            if not state.equipper.running:
+                break
+            time.sleep(0.05)
+        return state.equip_status()
+
+    with pytest.raises(ValueError, match="nothing to undo"):
+        run(undo=True)
+    run()
+    before = appdata.read_json(UNDO_FILE)["h1"]["slots"]
+    assert before == equip.worn_now(ctx)
+    old = ctx.by_ingame[before["Weapon"]]
+    old.ingame_equipped_id = ""  # the run took the weapon off; a later run doesn't replace the first "before"
+    run()
+    assert appdata.read_json(UNDO_FILE)["h1"]["slots"] == before
+    assert "h1" in state.overview()["undoHeroes"]
+    st = run(undo=True)
+    assert st["undo"] and st["log"][-1]["what"] == "tab:Weapon"  # starts putting the old weapon back
+    assert "h1" in state.overview()["undoHeroes"]  # not finished: still there
+    old.ingame_equipped_id = "1001"
+    for i in ctx.items:
+        if i.gear == "Weapon" and i is not old and i.ingame_equipped_id == "1001":
+            i.ingame_equipped_id = ""
+    st = run(undo=True)
+    assert st["state"] == "finished" and "h1" not in state.overview()["undoHeroes"]

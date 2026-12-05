@@ -21,6 +21,7 @@ _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 _MAX_UPLOAD = 200 * 1024 * 1024
+UNDO_FILE = "undo.json"  # heroKey -> {"slots": {slot: in-game ID or None}, "at": time}: the gear before Equip
 
 
 class AppState:
@@ -89,6 +90,7 @@ class AppState:
         ov["dataDir"] = str(appdata.data_dir())
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
+        ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         return ov
 
     def settings(self, save: Save | None = None) -> dict:
@@ -166,9 +168,11 @@ class AppState:
         return {**self.watcher.status(), "heroKey": self.watch_key}
 
     # --- equipping one hero (reader/equip.py) ---
-    def equip_start(self, hero_key: str | None, mode: str = "guide", grab=None, read=None, inp=None) -> dict:
-        """Guide mode shows each step for the user to do; live mode clicks (with the input layer)
-        and stops before Change until the supervised test."""
+    def equip_start(self, hero_key: str | None, mode: str = "guide", grab=None, read=None, inp=None,
+                    undo: bool = False) -> dict:
+        """Guide mode shows each step for the user to do; live mode clicks (with the input layer).
+        The gear the hero wears before its first run is kept; `undo` equips that gear again
+        (and forgets it once every slot is back)."""
         from e7ge import reader
         if read is None:
             reader.require()
@@ -182,9 +186,26 @@ class AppState:
                 raise RuntimeError("Clicking for you needs the input layer, which isn't installed yet. "
                                    "Use Guide instead.") from e
             inp = inputs.Input(dry_run=False)
-        self.hero_context(hero_key)  # fail now on an unknown hero
+        ctx = self.hero_context(hero_key)  # fail now on an unknown hero
+        undos = appdata.read_json(UNDO_FILE, {}) or {}
+        if undo:
+            before = (undos.get(hero_key) or {}).get("slots")
+            if not before:
+                raise ValueError("There's nothing to undo for this hero.")
+            context = lambda: equip.restore_context(self.hero_context(hero_key), before)  # noqa: E731
+        else:
+            if hero_key not in undos and ctx.has_scan:  # keep the first "before" until it's undone
+                undos[hero_key] = {"slots": equip.worn_now(ctx), "at": time.time()}
+                appdata.write_json(UNDO_FILE, undos)
+            context = lambda: self.hero_context(hero_key)  # noqa: E731
         self.watch_stop()
         self.equip_stop()
+
+        def finished(status):
+            if undo and all(status["slots"].get(slot) == "done" for slot, item in before.items() if item):
+                left = appdata.read_json(UNDO_FILE, {}) or {}
+                left.pop(hero_key, None)
+                appdata.write_json(UNDO_FILE, left)
 
         def equipped(item):
             ctx = self.hero_context(hero_key)
@@ -195,8 +216,9 @@ class AppState:
         for old in sorted(folder.glob("equip-*"))[:-(equip.KEEP_RUNS - 1)]:
             shutil.rmtree(old, ignore_errors=True)
         save_dir = folder / time.strftime("equip-%Y-%m-%d-%H%M%S")
-        self.equipper = equip.Equipper(lambda: self.hero_context(hero_key), mode=mode, inp=inp, grab=grab,
-                                       read=read, on_equipped=equipped, save_dir=save_dir)
+        self.equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
+                                       save_dir=save_dir, on_finished=finished)
+        self.equipper.undo = undo
         self.equip_key = hero_key
         self.equipper.start()
         return self.equip_status()
@@ -209,7 +231,7 @@ class AppState:
     def equip_status(self) -> dict:
         if self.equipper is None:
             return {"running": False, "seq": 0, "state": None, "heroKey": None}
-        return {**self.equipper.status(), "heroKey": self.equip_key}
+        return {**self.equipper.status(), "heroKey": self.equip_key, "undo": getattr(self.equipper, "undo", False)}
 
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():
@@ -417,7 +439,7 @@ def _make_handler(state: AppState):
                     mode = body.get("mode") or "guide"
                     if mode not in ("guide", "live"):
                         raise ValueError("Unknown mode.")
-                    self._json(state.equip_start(body.get("heroKey"), mode))
+                    self._json(state.equip_start(body.get("heroKey"), mode, undo=bool(body.get("undo"))))
                 elif path == "/api/equip/stop":
                     self._json(state.equip_stop())
                 else:

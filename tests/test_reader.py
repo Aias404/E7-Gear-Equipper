@@ -406,3 +406,18 @@ def test_explain_sort_list_dialog_and_final_check():
     worn["Weapon"]["set"] = "HitSet"
     r = assist.explain(_screen(_cells(ordered), hero_panel=panel), items, target, hero_slots=plan, hero_stats={})
     assert "Not equipped yet (the hero's square has a different rank or set): Weapon." in r["messages"]
+
+
+def test_parse_details_reads_a_main_stat_whose_icon_reads_as_o():
+    """Seen on Ran's necklace (2026-12-05): the icon, label and value come as one OCR line."""
+    lines = [("Epic", 145, 33.5, 186), ("Necklace", 145, 55, 235), ("Corselium", 145, 83.5, 247),
+             ("O Critical Hit Damage 70%", 32, 183.6, 336), ("Critical Hit Chance", 30, 240.2, 211),
+             ("Speed", 30, 272.5, 91), ("Defense", 31, 300.5, 112), ("Attack", 30, 331, 94),
+             ("Equipment Score", 33, 373, 201), ("6%", 299, 238, 336), ("13", 309, 269, 336),
+             ("14%", 285, 299, 336), ("13%", 285, 329, 336), ("88", 311, 371.5, 337),
+             ("Speed Set (4/4)", 72, 430.5, 239), ("This item is not equipped.", 71, 622.1, 296)]
+    d = gearlist.parse_details(lines)
+    assert d["main"] == {"type": "CriticalHitDamagePercent", "value": 70.0}
+    assert [x["type"] for x in d["substats"]] == ["CriticalHitChancePercent", "Speed", "DefensePercent",
+                                                    "AttackPercent"]
+    assert d["gear"] == "Necklace" and d["set"] == "SpeedSet" and d["equipped"] is False
