@@ -61,6 +61,12 @@ def test_searches_for_the_hero():
     assert nav_step(_hero(filtered=True, cards=["Zio"]), Goal("Zio", pick=1, searched=True)).kind == "stop"
 
 
+def test_duplicates_always_click_a_card():
+    shown = _hero("Zio", filtered=True, cards=["Zio", "Zio"])
+    assert nav_step(shown, Goal("Zio", searched=True, twins=2)).what == "card:0"
+    assert nav_step(shown, Goal("Zio", searched=True, twins=2, card_clicked=True)).what == "manage"
+
+
 def test_after_the_card_the_gearing_page_then_manage_equipment():
     goal = Goal("Ran", searched=True, card_clicked=True)
     step = nav_step(_hero("Ran", page=2), goal)
@@ -353,3 +359,20 @@ def test_server_runs_a_fleet_and_keeps_the_undo(save_file, monkeypatch):
     st = state.fleet_status()
     assert st["state"] == "finished", st
     assert game.equipped == ["ran"] and "u:r1" in appdata.read_json(UNDO_FILE)
+
+
+def test_long_names_cut_on_cards_and_the_title_after_a_search():
+    assert navigate.name_starts("Dragon King", "Dragon King Sharun")
+    assert navigate.name_starts("Dragon Ki", "Dragon King Sharun") and navigate.name_starts("Apocalypse", "Apocalypse Ravi")
+    assert not navigate.name_starts("Max", "Dragon King Sharun") and not navigate.name_starts("Dragon Queen", "Dragon King Sharun")
+    assert not navigate.name_starts("Taranor Guard", "Ran")
+    searched = Goal("Dragon King Sharun", searched=True)
+    step = nav_step(_hero("Aki (2)", filtered=True, cards=["Dragon King", "Maxo"]), searched)
+    assert step.what == "card:0"
+    # the search already shows the hero (title), with nothing readable on the card: straight on
+    assert nav_step(_hero("Apocalypse Ravi (E)", filtered=True, cards=["Maxe"]), Goal("Apocalypse Ravi", searched=True)).what == "manage"
+    assert nav_step(_hero("Apocalypse Ravi (E)", page=2, filtered=True), Goal("Apocalypse Ravi", searched=True)).what == "page:gear"
+
+
+def test_hero_panel_set_badges_need_a_near_certain_match():
+    assert gearlist.HERO_SET_MIN >= 0.4

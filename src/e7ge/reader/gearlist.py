@@ -271,6 +271,9 @@ def read_sort_popup(img, sc) -> dict | None:
 WORN_X0, WORN_W, WORN_ART_BOTTOM = (63, 177, 291), 93, (251, 360)
 HERO_STATS = ("atk", "def", "hp", "spd", "cr", "cd", "eff", "res", "dac")  # Fribbels' names, in screen order
 STATS_Y0, STATS_PITCH = 451, 27.3
+# The hero's small set badges match poorly: on Straze (2026-12-05) Torrent read as Speed (0.27-0.31 against
+# 0.31-0.35 for real Speed badges), which stopped a correct equip. Only a near-certain match counts there.
+HERO_SET_MIN = 0.5
 
 
 def read_hero_panel(img, sc) -> dict:
@@ -283,7 +286,8 @@ def read_hero_panel(img, sc) -> dict:
         patches = [_crop(img, sc.box((x0 + 4, ab - 70, x0 + 10, ab - 45))),
                    _crop(img, sc.box((x1 - 10, ab - 75, x1 - 4, ab - 50))),
                    _crop(img, sc.box((x0 + 25, ab - 88, x1 - 35, ab - 82)))]
-        worn[slot] = {"rank": _rank(patches), "set": _set_of(_crop(img, sc.box((x1 - 31, ab - 32, x1 + 4, ab + 3))), sc),
+        worn[slot] = {"rank": _rank(patches), "set": _set_of(_crop(img, sc.box((x1 - 31, ab - 32, x1 + 4, ab + 3))), sc,
+                                                             HERO_SET_MIN),
                       "box": list(sc.box((x0, ab - 88, x1, ab)))}
     stats = {}
     for k, key in enumerate(HERO_STATS):
@@ -487,7 +491,7 @@ def _set_glyphs():
     return _SET_GLYPHS
 
 
-def _set_of(patch, sc) -> str | None:
+def _set_of(patch, sc, min_score: float = 0.25) -> str | None:
     """The set, by comparing the badge's gold glyph with each set icon's glyph."""
     if patch.size == 0:
         return None
@@ -495,7 +499,7 @@ def _set_of(patch, sc) -> str | None:
     if glyph is None:
         return None
     scores = sorted(((float((glyph * g).sum()), name) for name, g in _set_glyphs().items()), reverse=True)
-    if not scores or scores[0][0] < 0.25 or (len(scores) > 1 and scores[0][0] - scores[1][0] < 0.015):
+    if not scores or scores[0][0] < min_score or (len(scores) > 1 and scores[0][0] - scores[1][0] < 0.015):
         return None
     return scores[0][1]
 

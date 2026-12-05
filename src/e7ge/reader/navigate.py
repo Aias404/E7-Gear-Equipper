@@ -124,6 +124,19 @@ def _words(text: str) -> list:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+def name_starts(read: str, name: str) -> bool:
+    """Whether text read off a card is the start of this hero's name: a long name is cut where the
+    portrait covers it ("Dragon King" for "Dragon King Sharun"). At least one whole word and 4 letters."""
+    got, want = _words(read), _words(name)
+    while got and len(got[0]) <= 1 and (not want or got[0] != want[0]):
+        got = got[1:]  # a stray letter from the class icon
+    if not got or len(got) > len(want) or sum(map(len, got)) < 4:
+        return False
+    if got[:-1] != want[:len(got) - 1] or not want[len(got) - 1].startswith(got[-1]):
+        return False
+    return len(got) > 1 or got[0] == want[0]
+
+
 def name_is(read: str, name: str, more_after: bool = False) -> bool:
     """Whether text read off the screen is exactly this hero's name. A stray character or two from an
     icon before it is fine; a longer name that contains it ("Taranor Guard" for "Ran") is not. The last
@@ -152,6 +165,7 @@ class Goal:
     pick: int = 0  # which of the cards with this name to take (duplicates)
     searched: bool = False  # the green Search was pressed for this name
     card_clicked: bool = False  # the card `pick` was clicked
+    twins: int = 1  # units with this name (duplicates): then a card is always clicked
 
 
 def nav_step(shown: NavScreen, goal: Goal) -> Step:
@@ -184,12 +198,16 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
             return click(GO_AT, "search:go", "Press Search.")
         return click(CLEAR_AT, "search:clear", f"Clear the search box (it says {shown.text}).")
 
-    if name_is(shown.title, goal.name) and goal.card_clicked:
+    # The title names the hero shown. After a search the game shows the first card found, so for a hero
+    # without duplicates there's no card to click (its name on the card can be cut off or unreadable).
+    if name_is(shown.title, goal.name) and (goal.card_clicked or goal.twins == 1):
         if shown.page != GEAR_PAGE:
             return click((sum(PAGE_ICON_X) // 2, PAGE_ICON_Y[GEAR_PAGE]), "page:gear",
                          "Open the gearing page (2nd icon on the left).")
         return click(MANAGE_AT, "manage", "Press Manage Equipment.")
-    cards = [c for c in shown.cards if name_is(c[0], goal.name)]
+    # In a list filtered by the whole name every card holds it, so the start of the name is enough there.
+    cards = [c for c in shown.cards if name_is(c[0], goal.name) or
+             (goal.searched and shown.filtered and name_starts(c[0], goal.name))]
     if len(cards) > goal.pick:
         _, x, y = cards[goal.pick]
         nth = f" (number {goal.pick + 1} of the heroes with that name)" if goal.pick or len(cards) > 1 else ""
@@ -402,7 +420,7 @@ class Fleet:
     def _go(self, n: int, ctx, twins: dict) -> None:
         """Reach the hero's Manage Equipment screen (the right one of duplicates)."""
         from e7ge.reader.equip import Stop
-        goal = Goal(ctx.hero["name"])
+        goal = Goal(ctx.hero["name"], twins=max(1, len(twins)))
         if len(twins) > 1:  # start with the card this unit had last time, else one not known to be another's
             known = {u: p for u, p in self._picks.items() if u in twins}
             goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
