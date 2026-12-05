@@ -199,6 +199,7 @@ class Equipper:
         self.notches_per_row = NOTCHES_PER_ROW
         self._learned = False
         self._unmoved = 0
+        self._paused = False  # live mode: the mouse is the user's (their turn) until the next click
         self._state = {"running": False, "mode": mode, "state": "starting", "slot": None, "step": None,
                        "message": None, "slots": {}, "log": [], "seq": 0, "error": None}
         self._frame = None
@@ -255,7 +256,7 @@ class Equipper:
             self._update(state="stopped", message=str(e))
         except Exception as e:  # the input layer's Stopped (F12, mouse moved, game not in front) lands here too
             name = type(e).__name__
-            self._update(state="stopped", message=f"Stopped: {e}" if name == "Stopped" else None,
+            self._update(state="stopped", message=(str(e) if str(e).startswith("Stopped") else f"Stopped: {e}") if name == "Stopped" else None,
                          error=None if name == "Stopped" else f"{name}: {e}")
         finally:
             self._update(running=False)
@@ -379,6 +380,9 @@ class Equipper:
                     self._update(state="your turn", message=step.why + " You do this click yourself (and confirm if the "
                                  "game asks) until we've tested it together.")
                 self._log(slot, step, "you")
+                if self._inp is not None and not self._paused:
+                    self._inp.hand_over()  # the user's turn: their mouse mustn't stop the run
+                    self._paused = True
                 self._await_user(slot, step, clicked_item)
                 self._update(state="running")
                 if step.what.startswith("item:"):
@@ -388,6 +392,13 @@ class Equipper:
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
             if tries[step.key if step.kind != "scroll" else ("scroll",)] > limit:
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
+            if self._paused:  # take the mouse back from the user before the next click
+                self._paused = False
+                self._update(message="Hands off the mouse: the app goes on…")
+                self._wait(HANDS_OFF)  # still paused: the user's last moves don't count
+                self._inp.begin()
+                self._wait_for_game()
+                continue  # read again: the screen may have changed meanwhile
             self._act(step)
             self._log(slot, step, "app")
             if step.kind == "scroll":

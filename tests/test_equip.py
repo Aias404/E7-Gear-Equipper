@@ -156,6 +156,9 @@ class FakeInput:
     def begin(self):
         self.began = True
 
+    def hand_over(self):
+        self.log.append(("hand_over",))
+
     def check(self):
         pass
 
@@ -325,3 +328,20 @@ def test_waiting_for_the_game_works_with_the_real_input_layer(setup):
     e._sleep = sleep
     e._wait_for_game()
     assert len(looks) >= 3 and inp.stopped is None
+
+
+def test_the_users_turn_hands_over_the_mouse():
+    from e7ge import inputs
+    backend = inputs.FakeBackend()
+    inp = inputs.Input(backend=backend, dry_run=False, watch=False, sleep=lambda t: None).begin()
+    inp.hand_over()
+    backend.cursor_pos, backend.front = (500, 500), False  # the user clicks Change, the page comes to the front
+    inp.check()  # neither stops the run
+    backend.stop_down = True
+    with pytest.raises(inputs.Stopped):
+        inp.check()  # F12 still does
+    backend.stop_down, backend.front = False, True
+    inp.begin()
+    backend.cursor_pos = (510, 500)
+    with pytest.raises(inputs.Stopped, match="moved the mouse"):
+        inp.check()

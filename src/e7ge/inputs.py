@@ -218,12 +218,13 @@ class Input:
         self._expected = None  # where we last left the cursor (screen px)
         self._lock = threading.RLock()
         self._running = False
+        self._paused = False
         self._thread = None
 
     # -- starting and stopping --
 
     def begin(self) -> "Input":
-        self.stopped = None
+        self.stopped, self._paused = None, False
         self._expected = self.backend.cursor()
         self._running = True
         if self.watch:
@@ -231,6 +232,16 @@ class Input:
             self._thread.start()
         self._note("begin")
         return self
+
+    def hand_over(self) -> None:
+        """Hand the mouse to the user (e.g. to press Change themselves): until begin(), moving the
+        mouse or another window in front doesn't stop anything. F12 still stops in check()."""
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+            self._thread = None
+        self._expected, self.stopped, self._paused = None, None, True
+        self._note("hand_over")
 
     def end(self) -> None:
         self._running = False
@@ -279,7 +290,7 @@ class Input:
         if self.stopped is None:
             try:
                 self._look()
-                if not self.dry_run and not self.backend.in_front():
+                if not self.dry_run and not self._paused and not self.backend.in_front():
                     raise Stopped("not_in_front")
             except Stopped as e:
                 self.stop(e.reason)
