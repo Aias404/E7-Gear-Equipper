@@ -282,7 +282,8 @@ function gameCheckBody(hero) {
   if (q) return equipBody(q);
   const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
   if (w) {
-    const head = `<div class="read-when">Watching the game${w.readMs ? ` · last read took ${w.readMs} ms` : ""}. It only reads; it never clicks.</div>`;
+    const head = `<div class="read-when">Watching the game${w.readMs ? ` · last read took ${w.readMs} ms` : ""}. It only reads; it never clicks.</div>${recordingLine(w.recording)}${(w.saved || []).map((r) =>
+      `<div class="read-msg ok">✓ Saved in the scan: ${esc(r.gear.toLowerCase())} (item ${esc(r.ingameId)}) on this hero. Equips seen so far: ${r.equipsSeen}.</div>`).join("")}`;
     if (w.error) return head + `<div class="read-msg bad">${esc(w.error)}</div>`;
     if (!w.result) return head + `<div class="note">Starting…</div>`;
     return head + resultBlock(w.result, hero);
@@ -299,6 +300,14 @@ function gameCheckBody(hero) {
   return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game and pick a slot tab.
     <b>Read gear list</b> reads the game window once; <b>Watch</b> keeps reading it 5 times a second while you scroll and click.
     The app finds the planned item for that slot and checks the item you selected.</div>`;
+}
+
+// Watch mode saves the frames around each change (a dialog, Change turning grey, an equip) for checking later.
+function recordingLine(rec) {
+  if (!rec) return "";
+  if (rec.error) return `<div class="read-msg bad">${esc(rec.error)}</div>`;
+  if (!rec.name) return "";
+  return `<div class="read-when">Recording to <code>${esc(rec.folder)}</code>: ${rec.frames} frame${rec.frames === 1 ? "" : "s"} saved around ${rec.events} change${rec.events === 1 ? "" : "s"}.</div>`;
 }
 
 function resultBlock(res, hero) {
@@ -344,9 +353,10 @@ async function pollWatch() {
     return;
   }
   if (st.seq !== w.seq) {
-    w.seq = st.seq; w.error = st.error; w.readMs = st.readMs;
+    w.seq = st.seq; w.error = st.error; w.readMs = st.readMs; w.recording = st.recording || null;
     const recorded = st.result && st.result.recorded && st.result !== w.result && (!w.result || w.result.recorded !== st.result.recorded);
     if (st.result) { w.result = st.result; if (!st.error) w.frameSeq = st.seq; }
+    if (recorded && st.result.recordedItem) (w.saved = w.saved || []).push(st.result.recordedItem);
     updateGameCheck();
     if (recorded) load(); // the scan changed: slot cards and the hero list show it
   }
