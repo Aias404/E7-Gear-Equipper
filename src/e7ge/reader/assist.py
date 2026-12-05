@@ -66,7 +66,8 @@ def explain(screen: gearlist.GearListScreen, items: list, target, wearer: str | 
     if screen.width < MIN_WIDTH:
         say(f"The game window is small ({screen.width} × {screen.height}); below {MIN_WIDTH} × {MIN_WIDTH * 9 // 16} "
             "the selected item's stats may be misread. Make the window bigger if the check below looks wrong.")
-    if hero_name and not same_hero(screen.hero, hero_name):
+    # an item's details panel covers the lower half of a long name (Moro, live 2026-12-05)
+    if hero_name and screen.details is None and not same_hero(screen.hero, hero_name):
         say(f"The game shows the equipment of {screen.hero.split(' ')[0] or 'another hero'}, not {hero_name}. "
             f"Open {hero_name}'s Manage Equipment screen, then read again.")
         out["wrongHero"] = True

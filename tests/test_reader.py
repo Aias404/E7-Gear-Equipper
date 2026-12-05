@@ -451,3 +451,8 @@ def test_parse_details_when_the_rank_word_is_missed():
     assert [s["type"] for s in d["substats"]] == ["HealthPercent", "EffectivenessPercent",
                                                   "EffectResistancePercent", "Speed"]
     assert gearlist.parse_details([ln for ln in lines if ln[0] != "Weapon"]) is None
+
+
+def test_a_slot_word_elsewhere_is_not_a_details_panel():
+    lines = [("Weapon", 30, 400, 100), ("Equipment Score", 33, 373, 201)]  # not beside the item's picture
+    assert gearlist.parse_details(lines) is None

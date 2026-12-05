@@ -613,7 +613,9 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
     rank_line = next(((m.group(1), x, y) for t, x, y, r in lines if (m := rank_re.search(t.strip()))), None)
     if rank_line is None:  # the red rank word over the red art can be missed ("Epic" over Yufine's
         # weapon, live 2026-12-05): the slot on a line of its own marks the place, the rank stays unknown
-        rank_line = next(((None, x, y) for t, x, y, r in lines if clean(t) in {g.lower() for g in SLOTS}), None)
+        # (at the top right of the panel, next to the item's picture)
+        rank_line = next(((None, x, y) for t, x, y, r in lines
+                          if clean(t) in {g.lower() for g in SLOTS} and x >= 120 * s and y < 150 * s), None)
     score_y = next((y for t, x, y, r in lines if "equipment score" in t.lower()), None)
     if rank_line is None or score_y is None:
         return None
