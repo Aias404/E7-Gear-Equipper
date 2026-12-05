@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 import time
 from http import HTTPStatus
@@ -190,8 +191,12 @@ class AppState:
             if item is not None and ctx.hero.get("unitId"):
                 scanner.record_equip(item.ingame_id, ctx.hero["unitId"])
 
+        folder = screen.screens_dir()
+        for old in sorted(folder.glob("equip-*"))[:-(equip.KEEP_RUNS - 1)]:
+            shutil.rmtree(old, ignore_errors=True)
+        save_dir = folder / time.strftime("equip-%Y-%m-%d-%H%M%S")
         self.equipper = equip.Equipper(lambda: self.hero_context(hero_key), mode=mode, inp=inp, grab=grab,
-                                       read=read, on_equipped=equipped)
+                                       read=read, on_equipped=equipped, save_dir=save_dir)
         self.equip_key = hero_key
         self.equipper.start()
         return self.equip_status()

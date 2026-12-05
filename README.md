@@ -92,6 +92,7 @@ Both work on the hero's whole plan, slot by slot: open the slot's tab, sort Subs
 
 - **Guide me** never clicks. It shows one step at a time; you do it in the game, the app sees it and shows the next one. Use it to check that the app's steps are right.
 - **Equip for me** does the clicking and scrolling itself. After pressing it, click on the game window: the app only clicks while the game is the window in front. Press **F12** or move the mouse to stop it at once (or **■ Stop** on the page). It stops by itself when something unexpected shows up: another screen, a popup, an item that isn't the planned one, or a click that doesn't do what it should. It never tries blindly again. Once the selected item is checked, it presses **Change** and the **Change** button of the game's confirm dialog itself, then checks the hero's square for that slot and goes on with the next one. If the square doesn't look like the planned item, it stops. The app presses Change itself only after we've tested that together.
+- Every run keeps the pictures it read, with what it decided, in `%LOCALAPPDATA%\E7GearEquipper\screens\equip-<date and time>\` (the last 5 runs), so a problem can be looked at afterwards.
 - The first scrolls measure how far one turn of the mouse wheel moves the list; the page shows the result.
 - **Equip for me** needs the input layer (the part that sends clicks). Until it's installed, the button says so; **Guide me** works without it.
 
