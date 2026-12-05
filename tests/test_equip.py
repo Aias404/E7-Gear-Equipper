@@ -305,3 +305,23 @@ def test_live_run_waits_for_the_game_to_come_to_the_front(setup, monkeypatch):
     e._sleep = lambda t: now.__setitem__(0, now[0] + 5)
     e.run()
     assert "front" in e.status()["message"] and not inp.began
+
+
+def test_waiting_for_the_game_works_with_the_real_input_layer(setup):
+    from e7ge import inputs
+    items, ordered, target, ctx = setup
+    backend = inputs.FakeBackend()
+    backend.front = False
+    inp = inputs.Input(backend=backend, dry_run=False, watch=False)
+    e, _ = _equipper(FakeGame(items, target), ctx)
+    e._inp = inp
+    looks = []
+
+    def sleep(t):
+        looks.append(1)
+        if len(looks) == 3:
+            backend.front = True  # the user clicks the game window
+
+    e._sleep = sleep
+    e._wait_for_game()
+    assert len(looks) >= 3 and inp.stopped is None
