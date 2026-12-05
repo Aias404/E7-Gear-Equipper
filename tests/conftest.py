@@ -25,6 +25,10 @@ def isolated_app_data(tmp_path, monkeypatch):
     from e7ge import gamedata
     monkeypatch.setenv("E7GE_DATA_DIR", str(tmp_path / "appdata"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # Fribbels' save folder (gear.txt)
+    from e7ge import save
+    monkeypatch.setattr(save, "documents_dir", lambda: tmp_path / "home" / "Documents")
+    from e7ge.scanner import auto
+    monkeypatch.setattr(auto, "steam_dirs", lambda: [])  # never the real Steam
     gamedata.set_hero_data(dict(HERO_DATA))
     yield
     gamedata._heroes = None

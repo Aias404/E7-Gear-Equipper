@@ -738,6 +738,9 @@ function renderSettings() {
       <div class="setting"><h3>Fribbels' optimizer</h3>
         <p title="Shift + right-click FribbelsE7Optimizer.exe → Copy as path, and paste it here">Path to <code>FribbelsE7Optimizer.exe</code>${ov.fribbelsExe ? "" : " (empty: the default install folder)"}.</p>
         <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\\Program Files\\FribbelsE7Optimizer\\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit" title="Remember this path for Menu → Open Fribbels' optimizer">Save</button></form></div>
+      <div class="setting"><h3>Epic Seven</h3>
+        <p title="Reload gear closes the game and starts it again this way. The app finds the game in your Steam libraries by itself; set the path only if that fails.">${gameHow(ov.game)}</p>
+        <form id="gameExeForm" class="path-form"><input name="path" type="text" placeholder="Empty: find it in Steam" value="${esc((ov.game && ov.game.exe) || "")}" title="Shift + right-click the game's exe → Copy as path, and paste it here. Empty: find the game in Steam."><button type="submit" title="Remember this path for Reload gear (empty: find the game in Steam)">Save</button></form></div>
       <div class="setting"><h3>Optimizer save</h3>
         <p>The Fribbels save the builds come from${ov.saveError ? ` <span class="warn">(${esc(ov.saveError)})</span>` : ""}.</p>
         <form id="settingsSaveForm" class="path-form"><input name="path" type="text" value="${esc(ov.savePathSetting || ov.savePath || "")}"><button type="submit" title="Read builds from this file from now on">Use this file</button></form></div>
@@ -748,6 +751,11 @@ function renderSettings() {
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
+}
+function gameHow(game) {
+  if (!game || !game.how) return `<span class="warn">Not found in Steam.</span> Start the game once while the app is open, or paste the path to its exe.`;
+  if (game.how === "steam") return `Reload gear starts it through Steam (app ${esc(game.appId)}).`;
+  return `Reload gear starts <code>${esc(game.exe)}</code>.`;
 }
 const selectedHero = () => state.overview.heroes.find((h) => h.key === state.selected);
 
@@ -787,6 +795,10 @@ $("detail").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (e.target.id === "gameScreenForm") return saveGameSize(e.target.width.value, e.target.height.value);
   const path = e.target.path && e.target.path.value.trim();
+  if (e.target.id === "gameExeForm") {
+    try { setOverview(await call("/api/game/path", { path })); showNotice(path ? "Game location saved." : "The game will be found in Steam."); } catch (err) { showMessage(err.message); }
+    return;
+  }
   if (!path) return;
   if (e.target.id === "settingsExeForm") {
     try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }

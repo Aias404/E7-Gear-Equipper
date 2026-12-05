@@ -93,6 +93,8 @@ class AppState:
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         ov["moveCount"] = len(settings.get("moves") or [])
         ov["fribbelsExe"] = settings.get("fribbelsExe")
+        from e7ge.scanner.auto import game_launch
+        ov["game"] = game_launch(settings)
         ov["dataDir"] = str(appdata.data_dir())
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
@@ -126,7 +128,7 @@ class AppState:
 
     def auto_reload(self) -> dict:
         if not self.auto:
-            raise ValueError("Reload only works in the app started with run.bat.")
+            raise ValueError("Reload only works while the app listens for the game.")
         if self.auto.state == "off":
             self.auto_enable(True)
         self.auto.reload()
@@ -550,6 +552,19 @@ def _make_handler(state: AppState):
                     settings = appdata.load_settings()
                     exe = fribbels.validate_exe(fribbels.clean_path(self._body_json().get("path", "")))
                     settings["fribbelsExe"] = str(exe)
+                    appdata.save_settings(settings)
+                    self._json(state.overview())
+                elif path == "/api/game/path":
+                    settings = appdata.load_settings()
+                    text = str(self._body_json().get("path") or "").strip()
+                    if not text:  # empty: find it in Steam again
+                        settings.pop("gameExe", None)
+                    else:
+                        exe = fribbels.clean_path(text)
+                        if exe.suffix.lower() != ".exe" or not exe.is_file():
+                            raise ValueError(f"{exe} isn't an exe file.")
+                        settings["gameExe"] = str(exe)
+                    settings.pop("gameSteamAppId", None)
                     appdata.save_settings(settings)
                     self._json(state.overview())
                 elif path == "/api/export/fribbels-save":

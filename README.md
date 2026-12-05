@@ -10,26 +10,23 @@ For every hero it shows what the hero wears now, what the optimizer wants it to 
 
 ## What you need
 
-- Windows 11 with **Python 3.15** ([python.org](https://www.python.org/downloads/)).
+- Windows 11.
 - [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer), for the builds.
 - [Npcap](https://npcap.com/#download), the same driver Fribbels' auto importer uses, for loading your gear from the game.
-- A few Python packages. In PowerShell:
 
-  ```
-  py -3.15 -m pip install pywebview scapy numpy opencv-python-headless winrt-runtime winrt-Windows.Media.Ocr winrt-Windows.Graphics.Imaging winrt-Windows.Storage.Streams winrt-Windows.Globalization winrt-Windows.Foundation winrt-Windows.Foundation.Collections
-  ```
-
-  The first time the app reads the game screen, it also downloads a small text recognition model (about 21 MB).
+The first time the app reads the game screen, it downloads a small text recognition model (about 21 MB).
 
 ## Getting started
 
-1. **Start the app:** double-click **`run.bat`**. It opens in its own window. Run `run.bat shortcut` once for a desktop and Start menu shortcut.
+1. **Download** `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and put it in any folder. Nothing to install: double-click it. Windows may warn that it doesn't know the app: **More info → Run anyway**. Right-click it → **Pin to Start** or **Send to → Desktop** for a shortcut.
 2. **Load your gear:** keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself. Was the game already open? Use **☰ Menu → Reload gear**.
 3. **Load your builds:** in Fribbels' optimizer, click **Equip** on the builds you want. The app reads Fribbels' save by itself and picks up changes within a few seconds.
 4. **Pick a hero** on the left. Heroes with gear to put on show **"N to equip"**.
 5. **Equip it:** in the game, open that hero's **Manage Equipment** screen. In the app, press **Equip** and let go of the mouse. The app does the six slots and says *Finished: 6 of 6*.
 
 Not sure what a button does? **Hover over it**: every button has a short description.
+
+To update, download the new exe and replace the old one. Your gear, settings and nicknames stay, because they are kept outside the exe.
 
 ## Equipping
 
@@ -71,9 +68,8 @@ The app reads the game's network traffic the same way Fribbels' importer does, a
 - **Move a build to another hero:** on a hero's page, **Move build…**. This also works for a hero Fribbels doesn't have yet. Then **☰ Menu → Export to Fribbels** writes `e7ge-export.json` (replaced on every export) next to your Fribbels saves, which Fribbels can load (**Importer → Save / Load optimizer data → Load data**). The export also carries each item's current stats from your latest gear load, so reforges and substat changes made in the game reach Fribbels too.
 - **Duplicate heroes** show as *Aki #1* and *Aki #2*, and you can give each one a nickname. If the app links the wrong copy to a Fribbels build, change it in the hero's **Optimizer build** list.
 - **Find it** on each slot says which stat to sort the in-game list by (**Substat 1**), and the row and column where the item will be.
-- **☰ Menu → Settings:** items per row, where Fribbels is installed, which save file to read, and the game's screen size. The default 1493 × 840 window works well. Anything down to 1024 × 576 is read correctly.
+- **☰ Menu → Settings:** items per row, where Fribbels is installed, how Reload gear starts the game (found in your Steam libraries by itself), which save file to read, and the game's screen size. The default 1493 × 840 window works well. Anything down to 1024 × 576 is read correctly.
 - **Back and forward** with your mouse's side buttons or Alt + ← / →.
-- `run.bat --browser` opens the app in your browser instead of its own window.
 
 ### Fribbels' auto importer and Python
 
@@ -88,7 +84,7 @@ Check it with `py --version`.
 
 ### Where your data is kept
 
-Your gear, settings, nicknames, moved builds, icons and screenshots are all in `%LOCALAPPDATA%\E7GearEquipper`. Every equip run keeps the pictures it read in `screens\equip-…` or `screens\fleet-…` (the last 5 runs), so a problem can be looked at afterwards. If the app won't start from the shortcut, the reason is in `app.log` there.
+Your gear, settings, nicknames, moved builds, icons and screenshots are all in `%LOCALAPPDATA%\E7GearEquipper`. Every equip run keeps the pictures it read in `screens\equip-…` or `screens\fleet-…` (the last 5 runs), so a problem can be looked at afterwards. If the app won't start, the reason is in `app.log` there.
 
 ## Status
 
@@ -112,10 +108,16 @@ Problems on your game? Use **☰ Menu → Screenshot the game** and include the 
 
 ## For developers
 
+To run from the source code instead of the exe, you need **Python 3.15**:
+
 ```bash
-py -3.15 -m pip install -e ".[dev,scanner,reader]"
+py -3.15 -m pip install -e ".[dev,scanner,reader,desktop]"
 py -3.15 -m pytest
 ```
+
+Then start it with `run.bat` (`run.bat --browser` opens it in your browser instead of its own window; `run.bat shortcut` makes a shortcut).
+
+**Releases:** put the new version in `pyproject.toml` and `src/e7ge/__init__.py`, write `packaging/RELEASE_NOTES.md`, then push a tag such as `v1.0.1`. GitHub builds `E7GearEquipper.exe` (`packaging/build.py`, PyInstaller), checks that it loads every package (`E7GearEquipper.exe selftest`) and publishes the release. To build it yourself: `py -3.15 -m pip install pyinstaller` and `py -3.15 packaging/build.py`.
 
 The app uses only Python's standard library, plus the optional packages above. The code lives in `src/e7ge/`, and `CLAUDE.md` describes how it's built. `py -3.15 -m e7ge list` prints the plan in a terminal. `py -3.15 -m e7ge input-test --live` checks that clicks land in the right place: it clicks the six slot tabs, never Change.
 

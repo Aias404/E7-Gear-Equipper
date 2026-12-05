@@ -60,6 +60,85 @@ def steam_app_id(exe: str | Path) -> str | None:
     return None
 
 
+GAME_NAME = "Epic Seven"  # the "name" in its Steam appmanifest
+
+
+def steam_dirs() -> list:
+    """Steam's own folder: from the registry (where Steam keeps it), else the default install folders."""
+    found = []
+    try:
+        import winreg
+        for root, key, value in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+                                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+                                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath")):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    found.append(Path(winreg.QueryValueEx(k, value)[0]))
+            except OSError:
+                pass
+    except ImportError:  # not Windows
+        pass
+    for env in ("ProgramFiles(x86)", "ProgramFiles"):
+        if os.environ.get(env):
+            found.append(Path(os.environ[env]) / "Steam")
+    out = []
+    for d in found:
+        if d not in out:
+            out.append(d)
+    return out
+
+
+def steam_libraries(steam: Path) -> list:
+    """`steamapps` folders of every Steam library (libraryfolders.vdf lists the extra drives)."""
+    libs = [steam / "steamapps"]
+    try:
+        text = (steam / "steamapps" / "libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return libs
+    for m in re.finditer(r'"path"\s+"([^"]*)"', text):
+        lib = Path(m.group(1).replace("\\\\", "\\")) / "steamapps"
+        if lib not in libs:
+            libs.append(lib)
+    return libs
+
+
+def find_in_steam(dirs=None) -> dict | None:
+    """Epic Seven in the Steam libraries: {"appId", "folder"}, found by the name in its appmanifest.
+    Works on any PC with the game installed through Steam, before the app has seen the game run."""
+    for steam in (steam_dirs() if dirs is None else dirs):
+        for lib in steam_libraries(Path(steam)):
+            try:
+                manifests = sorted(lib.glob("appmanifest_*.acf"))
+            except OSError:
+                continue
+            for m in manifests:
+                try:
+                    text = m.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                name = re.search(r'"name"\s+"([^"]*)"', text)
+                app = re.search(r'"appid"\s+"(\d+)"', text)
+                folder = re.search(r'"installdir"\s+"([^"]*)"', text)
+                if name and app and name.group(1).strip().lower() == GAME_NAME.lower():
+                    return {"appId": app.group(1),
+                            "folder": str(lib / "common" / folder.group(1)) if folder else None}
+    return None
+
+
+def game_launch(settings: dict, finder=find_in_steam) -> dict:
+    """How Reload will start the game: {"how": "steam"|"exe"|None, "appId", "exe"}."""
+    exe = settings.get("gameExe")
+    app_id = settings.get("gameSteamAppId") or (steam_app_id(exe) if exe else None)
+    if not app_id and not (exe and Path(exe).is_file()):
+        found = finder()
+        app_id = found["appId"] if found else None
+    if app_id:
+        return {"how": "steam", "appId": app_id, "exe": exe}
+    if exe and Path(exe).is_file():
+        return {"how": "exe", "appId": None, "exe": exe}
+    return {"how": None, "appId": None, "exe": exe}
+
+
 def confirm_quit(game, grab=None, make_input=None) -> bool:
     """Closing the window makes the game ask "Are you sure you want to quit the game?". If that
     dialog shows, bring the game to the front and click its Confirm. False if it isn't there."""
@@ -88,20 +167,20 @@ def confirm_quit(game, grab=None, make_input=None) -> bool:
     return True
 
 
-def start_game(settings: dict, opener=None, popen=None) -> str:
+def start_game(settings: dict, opener=None, popen=None, finder=find_in_steam) -> str:
     """Start Epic Seven through Steam (or its exe if the Steam app ID is unknown). Returns how."""
     opener = opener or getattr(os, "startfile", None)
     popen = popen or subprocess.Popen
-    exe = settings.get("gameExe")
-    app_id = settings.get("gameSteamAppId") or (steam_app_id(exe) if exe else None)
-    if app_id and opener is not None:
-        opener(f"steam://rungameid/{app_id}")
+    way = game_launch(settings, finder)
+    if way["how"] == "steam" and opener is not None:
+        opener(f"steam://rungameid/{way['appId']}")
         return "steam"
+    exe = way["exe"]
     if exe and Path(exe).is_file():
         popen([exe], cwd=str(Path(exe).parent))
         return "exe"
-    raise RuntimeError("The app doesn't know where Epic Seven is yet. Start the game once yourself "
-                       "while the app is open, then Reload works.")
+    raise RuntimeError("The app can't find Epic Seven in Steam. Start the game once yourself while the app "
+                       "is open, or set its path in Settings, then Reload works.")
 
 
 class AutoScanner:

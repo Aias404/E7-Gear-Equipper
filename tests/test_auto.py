@@ -312,3 +312,48 @@ def test_reload_force_quits_first(save_dict, monkeypatch):
     a.starter, a.state = starter, auto.WAITING
     a._reload()
     assert game.killed == 1 and game.closed == 0 and a.reload_state == "starting"
+
+
+def test_finds_the_game_in_a_second_steam_library_on_a_new_pc(tmp_path):
+    steam = tmp_path / "Steam"
+    (steam / "steamapps").mkdir(parents=True)
+    lib = tmp_path / "D" / "SteamLibrary"
+    (lib / "steamapps").mkdir(parents=True)
+    (steam / "steamapps" / "libraryfolders.vdf").write_text(
+        '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}'
+        % (str(steam).replace("\\", "\\\\"), str(lib).replace("\\", "\\\\")))
+    (lib / "steamapps" / "appmanifest_2257330.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"2257330"\n\t"name"\t\t"Epic Seven"\n\t"installdir"\t\t"Epic Seven"\n}')
+    found = auto.find_in_steam([steam])
+    assert found == {"appId": "2257330", "folder": str(lib / "steamapps" / "common" / "Epic Seven")}
+    assert auto.game_launch({}, finder=lambda: found)["how"] == "steam"
+    opened = []
+    assert start_game({}, opener=opened.append, finder=lambda: found) == "steam"
+    assert opened == ["steam://rungameid/2257330"]
+    assert auto.find_in_steam([tmp_path / "nowhere"]) is None
+
+
+def test_settings_page_shows_how_the_game_starts(tmp_path):
+    from e7ge import appdata
+    from e7ge.server import make_server
+    import json, threading, urllib.request
+
+    server = make_server(tmp_path / "missing.json", port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        ov = json.load(urllib.request.urlopen(base + "/api/overview"))
+        assert ov["game"]["how"] is None
+        exe = tmp_path / "epicseven_steam.exe"
+        exe.write_bytes(b"MZ")
+        req = urllib.request.Request(base + "/api/game/path", data=json.dumps({"path": f'"{exe}"'}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        ov = json.load(urllib.request.urlopen(req))
+        assert ov["game"] == {"how": "exe", "appId": None, "exe": str(exe)}
+        assert appdata.load_settings()["gameExe"] == str(exe)
+        req = urllib.request.Request(base + "/api/game/path", data=b'{"path": ""}',
+                                     headers={"Content-Type": "application/json"})
+        assert json.load(urllib.request.urlopen(req))["game"]["how"] is None
+    finally:
+        server.shutdown()
+        server.server_close()

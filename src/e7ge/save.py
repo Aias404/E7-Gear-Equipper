@@ -97,10 +97,33 @@ class Save:
     items: list[Item]
 
 
+def documents_dir() -> Path:
+    """The user's Documents folder. On Windows it can be moved (OneDrive, another drive), so ask
+    Windows, like Fribbels' optimizer does; else ~/Documents."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            from uuid import UUID
+
+            guid = (ctypes.c_byte * 16).from_buffer_copy(UUID("FDD39AD0-238F-46AF-ADB4-6C85480369C7").bytes_le)
+            out = ctypes.c_wchar_p()
+            shell32 = ctypes.windll.shell32
+            shell32.SHGetKnownFolderPath.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE,
+                                                     ctypes.POINTER(ctypes.c_wchar_p)]
+            if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0:
+                try:
+                    return Path(out.value)
+                finally:
+                    ctypes.windll.ole32.CoTaskMemFree(out)
+        except (AttributeError, OSError, ValueError):
+            pass
+    return Path(os.environ.get("USERPROFILE") or Path.home()) / "Documents"
+
+
 def default_save_dir() -> Path:
     """Fribbels' default save folder: Documents/FribbelsOptimizerSaves."""
-    home = Path(os.environ.get("USERPROFILE") or Path.home())
-    return home / "Documents" / "FribbelsOptimizerSaves"
+    return documents_dir() / "FribbelsOptimizerSaves"
 
 
 def default_save_path() -> Path:
