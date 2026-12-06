@@ -184,3 +184,23 @@ def test_settings_round_trip():
     s["nicknames"]["1"] = "x"
     appdata.save_settings(s)
     assert appdata.load_settings()["nicknames"] == {"1": "x"}
+
+
+def test_an_unlevelled_copy_is_never_linked_nor_equipped(save_dict):
+    """The user (2026-12-06): of two Belians one was never levelled (plain stars, Lv. Max/50): skip it.
+    5 or 6 coloured stars are fine."""
+    from e7ge.overview import unlevelled
+    from e7ge.reader.navigate import heroes_to_change
+    assert unlevelled({"stars": 5, "awaken": None}) and unlevelled({"stars": 4, "awaken": 0})
+    assert not unlevelled({"stars": 6, "awaken": None}) and not unlevelled({"stars": 5, "awaken": 5})
+    assert not unlevelled({"stars": None, "awaken": None})
+    save_dict["heroes"].append({"id": "hero-aki", "name": "Aki", "stars": 6, "equipment": {}})  # no votes
+    units = [u for u in sample_scan.UNITS if u["id"] != 2001] + [{"id": 2001, "name": "Aki", "g": 5, "z": None}]
+    ov = build_overview(parse_save(save_dict), _scan(save_dict, units=units), {})
+    assert _hero(ov, "Aki #2")["heroId"] == "hero-aki" and not _hero(ov, "Aki #2")["spare"]
+    assert _hero(ov, "Aki #1")["heroId"] is None and _hero(ov, "Aki #1")["spare"]
+    ov = build_overview(parse_save(save_dict), _scan(save_dict), {})  # awakened 3 times: both count, no votes
+    assert _hero(ov, "Aki #1")["heroId"] is None and _hero(ov, "Aki #2")["heroId"] is None
+    six = [{"status": "in_inventory"}] * 6
+    assert heroes_to_change([{"key": "a", "unitId": "1", "slots": six, "spare": True},
+                             {"key": "b", "unitId": "2", "slots": six}]) == [{"key": "b", "unitId": "2", "slots": six}]

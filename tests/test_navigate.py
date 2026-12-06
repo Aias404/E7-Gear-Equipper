@@ -67,6 +67,21 @@ def test_duplicates_always_click_a_card():
     assert nav_step(shown, Goal("Zio", searched=True, twins=2, card_clicked=True)).what == "manage"
 
 
+def test_duplicates_in_a_filtered_list_count_by_card_not_by_name():
+    """Boss Arunka live 2026-12-06: the second card lies half under the first and its name reads as
+    garbage. In a list filtered by a name no other hero has, every card is one of them."""
+    shown = NavScreen(1493, 840, "hero", "< Boss Arunka", page=1, filtered=True,
+                      cards=[("Boss Arunka", 1272, 305), ("ouso hijunr,a", 1290, 380), ("Maxo", 1230, 417)])
+    goal = Goal("Boss Arunka", pick=1, searched=True, twins=2, alone=True)
+    step = nav_step(shown, goal)
+    assert (step.what, step.x, step.y) == ("card:1", 1290, 380 + navigate.CARD_DY)
+    assert nav_step(shown, Goal("Boss Arunka", pick=1, searched=True, twins=2)).kind == "stop"  # others hold it
+    shown.cards = [("Boss Arunka", 1272, 305), ("Maxo", 1230, 349)]  # the second name not read at all
+    step = nav_step(shown, goal)
+    assert (step.what, step.y) == ("card:1", 305 + navigate.CARD_PITCH + navigate.CARD_DY)
+    assert len(navigate.card_rows(shown, 5)) == 5 and navigate.card_rows(shown, 1) == shown.cards[:1]
+
+
 def test_after_the_card_the_gearing_page_then_manage_equipment():
     goal = Goal("Ran", searched=True, card_clicked=True)
     step = nav_step(_hero("Ran", page=2), goal)
@@ -194,7 +209,7 @@ class NavGame:
             self.page = navigate.PAGE_ICON_Y.index(y)
             return
         for n, k in enumerate(self.cards()[:6]):
-            if (x, y) == (1300, 310 + 70 * n):
+            if x == 1300 and y in (310 + 70 * n, 310 + 70 * n + navigate.CARD_DY):  # duplicates: lower
                 self.current = k
                 return
         raise AssertionError(f"click on nothing at {x}, {y}")
@@ -295,6 +310,35 @@ def test_goes_from_hero_to_hero_and_picks_the_right_duplicate():
     assert [h["state"] for h in st["heroes"]] == ["done", "done", "done"]
     assert ("type", "Ran") in inp.log and ("type", "Zio") in inp.log
     assert inp.log.count(("type", "Zio")) == 1  # the second Zio was still in the filtered list
+
+
+def test_a_duplicate_whose_card_name_reads_as_garbage_is_found():
+    heroes = [("Aki", "a1", SIG), ("Boss Arunka", "b1", _sig(Weapon=("Epic", "speed"))),
+              ("Boss Arunka", "b2", _sig(Weapon=("Heroic", "critical"))), ("Arunka", "c1", SIG)]
+    game = NavGame(heroes, at=0)
+    plain = game.read
+
+    def read(img=None):
+        shown = plain(img)
+        shown.cards = [(t if n == 0 else "ouso hijunr,a", x, y) for n, (t, x, y) in enumerate(shown.cards)]
+        return shown
+
+    game.read = read
+    fleet, inp = _fleet(game, ["u:b2", "u:b1"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:b2", "b2"), ("u:b1", "b1")]
+
+
+def test_an_unlevelled_copy_is_not_equipped():
+    heroes = [("Aki", "a1", SIG), ("Zio", "z1", SIG)]
+    game = NavGame(heroes)
+    fleet, inp = _fleet(game, ["u:z1"])
+    real = fleet._context
+    fleet._context = lambda key: (lambda c: (c.hero.update(spare=True), c)[1])(real(key))
+    fleet.run()
+    assert fleet.status()["heroes"][0]["state"] == "failed" and not game.equipped and not inp.log
 
 
 def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
