@@ -173,6 +173,14 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
         x0, y0, x1, y1 = where["box"]
         cy = (max(y0, sc(gearlist.GRID_TOP)) + y1) / 2
         if sc(gearlist.GRID_TOP + CLICK_MARGIN) <= cy <= sc(gearlist.GRID_BOTTOM - CLICK_MARGIN):
+            cx = (x0 + x1) / 2
+            square = next((c for c in shown.cells if c.box[0] <= cx <= c.box[2] and c.box[1] <= cy <= c.box[3]), None)
+            if clicked_item and d is None and square is not None and square.selected:
+                # Another click would unselect it (Aubade Ludwig's Epic weapon, live 2026-12-06): look
+                # again, and stop after a few looks; Change is never pressed without the stats check.
+                return Step("wait", f"The planned {noun} is selected, but its details panel can't be read, "
+                                    "so its stats can't be checked before Change. Select it yourself and try "
+                                    "again, or equip it by hand.", "read-selected")
             return Step("click", f"Click the planned {noun} (row {where['row']}, column {where['col']}).",
                         f"item:{target.ingame_id}", round((x0 + x1) / 2), round(cy), start=start)
         rows = 1 if cy > sc(gearlist.GRID_BOTTOM - CLICK_MARGIN) else -1

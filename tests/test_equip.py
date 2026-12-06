@@ -445,3 +445,43 @@ def test_server_keeps_the_first_before_and_undoes_it(save_file, setup, monkeypat
             i.ingame_equipped_id = ""
     st = run(undo=True)
     assert st["state"] == "finished" and "h1" not in state.overview()["undoHeroes"]
+
+
+def test_a_selected_square_without_readable_details_is_not_clicked_again(setup):
+    """Aubade Ludwig (live 2026-12-06): each click on the selected weapon unselected it again."""
+    items, ordered, target, ctx = setup
+    shown = _screen(_cells(ordered[5:15]))
+    click = equip.next_step(shown, ctx, "Weapon")
+    assert click.kind == "click"
+    square = next(c for c in shown.cells if c.box[0] <= click.x <= c.box[2] and c.box[1] <= click.y <= c.box[3])
+    square.selected = True
+    assert equip.next_step(shown, ctx, "Weapon").kind == "click"  # not clicked by the app yet: maybe an old pick
+    step = equip.next_step(shown, ctx, "Weapon", clicked_item=True)
+    assert step.kind == "wait" and step.what == "read-selected" and "can't be checked" in step.why
+    square.selected = False
+    assert equip.next_step(shown, ctx, "Weapon", clicked_item=True).kind == "click"
+
+
+def test_loop_stops_when_the_selected_item_cant_be_read(setup):
+    """The loop looks again a few times, then stops with the reason; it never presses Change."""
+    items, ordered, target, ctx = setup
+    clicks = []
+
+    class Inp:
+        def check(self): pass
+        def begin(self): pass
+        def click(self, x, y): clicks.append((x, y))
+
+    def read(_img):
+        s = _screen(_cells(ordered[5:15]))
+        if clicks:
+            for c in s.cells:
+                c.selected = c.box[0] <= clicks[0][0] <= c.box[2] and c.box[1] <= clicks[0][1] <= c.box[3]
+        return s
+
+    eq = equip.Equipper(lambda: ctx, mode="live", inp=Inp(), grab=lambda: (1493, 840, bytes(1493 * 840 * 4)),
+                        read=read, sleep=lambda s: None, one_change=False)
+    eq.run()
+    st = eq.status()
+    assert st["state"] == "stopped" and st["stoppedBy"] == "check" and "details panel can't be read" in st["message"]
+    assert len(clicks) == 1
