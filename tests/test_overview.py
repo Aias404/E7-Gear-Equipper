@@ -95,3 +95,30 @@ def test_write_json_retries_a_file_that_is_briefly_locked(monkeypatch):
     monkeypatch.setattr(appdata.time, "sleep", lambda t: None)
     appdata.write_json("x.json", {"a": 1})
     assert appdata.read_json("x.json") == {"a": 1} and len(calls) == 3
+
+
+def test_gear_to_reforge_follows_fribbels_rules(save_dict):
+    """Level 85 gear needs a reforge (Gaveleet's never); below +15 it needs enhancing too."""
+    ruele_id = next(h["id"] for h in save_dict["heroes"] if h["name"] == "Ruele of Light")
+    planned = {i["gear"]: i for i in save_dict["items"] if i.get("equippedById") == ruele_id}
+    planned["Weapon"]["level"] = 90  # reforged already
+    planned["Helmet"]["enhance"] = 12  # enhance to +15, then reforge
+    planned["Armor"]["name"] = "Gaveleet's Armor"  # can't be reforged
+    ruele = _hero(build_overview(parse_save(save_dict)), "Ruele of Light")
+    needs = {s["slot"]: s["item"]["needs"] for s in ruele["slots"] if s["item"]}
+    assert needs["Weapon"] == []
+    assert needs["Helmet"] == ["enhance", "reforge"]
+    assert needs["Armor"] == []
+    assert needs["Necklace"] == ["reforge"]
+    assert ruele["toReforge"] == len(needs) - 2
+    assert ruele["toEnhance"] == 1
+    assert ruele["upgrades"] == len(needs) - 2  # Fribbels' "Upg": reforge or enhance
+
+
+def test_upgrades_on_its_own():
+    from e7ge.overview import upgrades
+    from e7ge.save import Item
+    base = {"gear": "Ring", "level": 85, "enhance": 15, "name": "Ring"}
+    assert upgrades(Item.from_json(base)) == ["reforge"]
+    assert upgrades(Item.from_json({**base, "level": 88})) == []
+    assert upgrades(Item.from_json({**base, "level": 72, "enhance": 9})) == ["enhance"]
