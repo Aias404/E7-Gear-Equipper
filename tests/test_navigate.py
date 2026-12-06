@@ -681,3 +681,67 @@ def test_giving_up_on_a_hero_leaves_the_search_box_empty():
     assert [h["state"] for h in st["heroes"]] == ["failed", "done"], st
     assert ("type", "Ran") in inp.log and game.equipped == [("u:r1", "r1")]
     assert any(e["what"] == "search:clear" and "next hero" in e["why"] for e in st["log"])
+
+
+def _title_image(name: str):
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    img = _image(1)
+    img[:80] = (40, 25, 20)  # the dark top bar
+    cv2.line(img, (55, 22), (30, 40), (255, 255, 255), 6)  # the "<"
+    cv2.line(img, (30, 40), (55, 58), (255, 255, 255), 6)
+    cv2.putText(img, name, (81, 55), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3)
+    right = 81 + cv2.getTextSize(name, cv2.FONT_HERSHEY_SIMPLEX, 1.2, 3)[0][0]
+    cv2.circle(img, (right + 95, 40), 20, (255, 255, 255), 3)  # the ? icon
+    return img, right
+
+
+def test_a_short_title_is_read_again_cut_to_the_name(monkeypatch):
+    from e7ge.reader import ocr
+    img, right = _title_image("Lilias")
+    crop = navigate.title_crop(img, gearlist._Scale(1493, 840))
+    h, w = crop.shape[:2]
+    assert crop[0, 0].min() > 200 and crop.min() < 60  # dark text on light
+    assert (right - 81) < w < (right - 81) + 40 and h < 80  # no "<", no "?"
+    seen = []
+
+    def read(im, scale=1.0):  # Windows OCR finds nothing in the wide box, the name alone in the tight one
+        seen.append((im.shape[:2], scale))
+        return [ocr.Line("Lilias", (ocr.Word("Lilias", 5, 5, 60, 20),))] if im.shape[:2] == (h, w) else []
+    monkeypatch.setattr(ocr, "read", read)
+    shown = navigate.read_nav(img)
+    assert shown.title == "< Lilias" and name_is(shown.title, "Lilias")
+    assert seen[1] == ((h, w), 2.0)
+    # a title read the first time isn't read again
+    seen.clear()
+    word = ocr.Word("< Hecate", 5, 5, 60, 20)
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: seen.append(im.shape[:2]) or [ocr.Line("< Hecate", (word,))])
+    assert navigate.read_nav(img).title == "< Hecate" and (h, w) not in seen
+    assert navigate.title_crop(_image(1), gearlist._Scale(1493, 840)) is None  # nothing white
+
+
+def test_exact_title_among_longer_names_and_a_clean_stop_when_it_never_reads():
+    for other in ("Midnight Gala Lilias", "Conqueror Lilias", "< Midnight Gala Lilias"):
+        assert not name_is(other, "Lilias")
+    cards = ["Midnight Gala Lilias", "Conqueror Lilias", "Lilias"]
+    goal = Goal("Lilias", searched=True)
+    step = nav_step(_hero("Midnight Gala Lilias", filtered=True, cards=cards), goal)
+    assert (step.what, step.y) == ("card:0", 450)  # the "Lilias" card, the third one
+    goal.card_clicked = True
+    step = nav_step(_hero("", filtered=True, cards=cards), goal)
+    assert step.what == "card:0" and "again" in step.why and "nothing" in step.why
+    assert nav_step(_hero("Lilias", page=1, filtered=True, cards=cards), goal).what == "manage"
+
+
+def test_a_title_that_never_reads_stops_that_hero_after_a_few_clicks():
+    from e7ge.reader.equip import Stop
+    np = pytest.importorskip("numpy")
+    inp = SimpleNamespace(log=[], check=lambda: None, click=lambda x, y: inp.log.append((x, y)))
+    shown = NavScreen(1493, 840, "hero", "", page=1, filtered=True, cards=[("Lilias", 1300, 310)])
+    ctx = SimpleNamespace(hero={"name": "Lilias", "displayName": "Lilias", "unitId": "l1"})
+    now = [0.0]
+    fleet = navigate.Fleet([], lambda k: ctx, None, inp, grab=lambda: (1493, 840, np.zeros((840, 1493, 4), np.uint8).tobytes()),
+                           read=lambda img: shown, clock=lambda: now[0], sleep=lambda t: now.__setitem__(0, now[0] + t))
+    with pytest.raises(Stop, match="never read Lilias"):
+        fleet._go(0, ctx, {})
+    assert len(inp.log) == navigate.MAX_SAME

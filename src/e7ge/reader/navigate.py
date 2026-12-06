@@ -62,6 +62,8 @@ PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
 REREADS = 1  # the box reads empty right after typing (seen on Belian, 2026-12-06): look again this often, then press Search
 
 TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
+TITLE_NAME_X = 70  # the hero's name starts right of the "<" (27-59), at ~81
+TITLE_GAP = 25  # a wider gap of dark columns ends the name (the ? icon lies ~75 px after it)
 MAX_SAME = 3
 UNKNOWN_LOOKS, UNKNOWN_PAUSE = 10, 0.5  # an unknown screen for ~5 s (a transition is shorter) stops the run
 WAKE_AFTER = 3  # unknown looks in a row before the one tap in the middle (a quiet lobby hides its buttons)
@@ -168,6 +170,15 @@ def read_nav(img, read_gear=None) -> NavScreen:
     sc = gearlist._Scale(w, h)
     scale = max(1.0, 1.5 / sc.s)
     title = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(TITLE)), scale=scale))
+    if not any(len(w) > 1 for w in _words(title)):
+        # Windows OCR often finds nothing in the wide box when the name is one short word ("Lilias", live
+        # 2026-12-06): read the name alone again, cut to its white letters, dark on light and larger.
+        name = title_crop(img, sc)
+        for part in ([name, (name > 127).astype("uint8") * 255] if name is not None else []):  # grey, then black/white
+            again = " ".join(line.text for line in ocr.read(part, scale=scale + 0.5))
+            if any(len(w) > 1 for w in _words(again)):
+                title = f"< {again}"
+                break
     if "manage equipment" in title.lower():
         return NavScreen(w, h, "gear_list", title, gear=(read_gear or gearlist.read_screen)(img))
     page = lit_page(img, sc)
@@ -191,6 +202,30 @@ def read_nav(img, read_gear=None) -> NavScreen:
     shown.cards.sort(key=lambda c: c[2])
     shown.no_heroes = "noheroes" in match._norm(" ".join(c[0] for c in shown.cards))
     return shown
+
+
+def title_crop(img, sc):
+    """The hero's name top left, cut to the extent of its white letters (padded), as dark text on a
+    light background. None when nothing white lies right of the "<"."""
+    import numpy as np
+    x0, y0, _, _ = box = sc.box(TITLE)
+    part = gearlist._crop(img, box)
+    white = _white(part[:, :, 0].astype(int), part[:, :, 1].astype(int), part[:, :, 2].astype(int))
+    cols = np.nonzero(white.sum(axis=0) >= 2)[0]
+    cols = cols[cols >= sc(TITLE_NAME_X)]
+    if not len(cols):
+        return None
+    left = right = int(cols[0])
+    for x in cols[1:]:
+        if x - right > sc(TITLE_GAP):
+            break
+        right = int(x)
+    rows = np.nonzero(white[:, left:right + 1].any(axis=1))[0]
+    pad = sc(16)  # Windows OCR wants a margin round the text
+    top, bottom = max(0, int(rows[0]) - pad), int(rows[-1]) + pad + 1
+    name = part[top:bottom, max(0, left - pad):right + pad + 1]
+    gray = 255 - name.min(axis=2)  # white letters → dark, the dark bar → light
+    return np.repeat(gray[:, :, None], 3, axis=2)
 
 
 def read_filter_window(img, sc) -> list:
@@ -356,6 +391,10 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
     if len(cards) > goal.pick:
         _, x, y = cards[goal.pick]
         nth = f" (number {goal.pick + 1} of the heroes with that name)" if goal.pick or len(cards) > 1 else ""
+        if goal.card_clicked:  # clicked, yet the title doesn't name the hero (or wasn't read): once more
+            return Step("click", f"Click {goal.name}'s card again{nth}: the title top left doesn't read "
+                                 f"{goal.name} yet (read: {shown.title.strip('< ') or 'nothing'}).",
+                        f"card:{goal.pick}", x, y)
         return Step("click", f"Click {goal.name}'s card in the hero list{nth}.", f"card:{goal.pick}", x, y)
     if shown.no_heroes and (goal.searched or not shown.filtered):
         if shown.filter_on:
@@ -687,6 +726,9 @@ class Fleet:
             tries[key] += 1
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
             if tries[key] > limit:
+                if step.what.startswith("card:") and goal.card_clicked:
+                    raise Stop(f"Clicked {goal.name}'s card {limit} times, but the title top left never read "
+                               f"{goal.name} (read: {shown.title.strip('< ') or 'nothing'}). Skipped this hero.")
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
             if step.kind == "wait":
                 if step.what == "search:reread":
