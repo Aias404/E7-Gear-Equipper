@@ -29,6 +29,32 @@ EMPTY = "empty"  # the optimizer assigned nothing (or the hero has no optimizer 
 TODO_STATUSES = (ON_OTHER_HERO, IN_INVENTORY, IN_STORAGE, NOT_SCANNED, MISSING)
 
 
+# Reforging (like Fribbels' reforge.js): level 85 gear can be reforged once it is +15; it becomes
+# level 90. Gaveleet's (Specialty Change gear) can't. Fribbels' "Upg" column counts items that can
+# still be reforged or enhanced.
+REFORGE = "reforge"  # +15 and level 85: reforge it now
+ENHANCE = "enhance"  # below +15 (level 85 gear also needs a reforge after that)
+
+
+def _gaveleets(item: Item) -> bool:
+    return "gaveleet" in (item.name or "").lower()
+
+
+def reforgeable(item: Item) -> bool:
+    """Level 85 gear that isn't reforged yet (Fribbels' isReforgeable)."""
+    return item.level == 85 and not _gaveleets(item)
+
+
+def upgrades(item: Item) -> list[str]:
+    """What the item still needs before it is finished: [] or some of "enhance", "reforge"."""
+    needs = []
+    if item.enhance < 15:
+        needs.append(ENHANCE)
+    if reforgeable(item):
+        needs.append(REFORGE)
+    return needs
+
+
 def item_summary(item: Item) -> dict:
     main = item.main or {}
     set_key = item.set[:-3].lower() if item.set and item.set.endswith("Set") else None
@@ -46,6 +72,7 @@ def item_summary(item: Item) -> dict:
         "substats": [{"type": s["type"], "text": format_stat(s["type"], s.get("value"))}
                      for s in item.substats if s.get("type")],
         "locked": item.locked,
+        "needs": upgrades(item),
     }
 
 
@@ -237,6 +264,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
                     _locate(entry, locator.locate(fresh))
             slots.append(entry)
         counts = Counter(s["status"] for s in slots)
+        planned = [s["item"] for s in slots if s["item"]]
+        worn_now = [s["current"] for s in slots if s["current"]]
         link_options = []
         if scan and save:
             # Optimizer heroes this unit could be linked to: same name first, then all others.
@@ -267,6 +296,11 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "equipped": counts[EQUIPPED],
             "assigned": sum(1 for s in slots if s["status"] != EMPTY),
             "wearing": sum(1 for s in slots if s["current"]),
+            # Planned gear left to reforge / to enhance; "upgrades" is Fribbels' "Upg" (either one).
+            "toReforge": sum(REFORGE in i["needs"] for i in planned),
+            "toEnhance": sum(ENHANCE in i["needs"] for i in planned),
+            "upgrades": sum(bool(i["needs"]) for i in planned),
+            "wornToReforge": sum(REFORGE in i["needs"] for i in worn_now),
         })
 
     shown_as = {h["heroId"]: h["displayName"] for h in heroes_out if h["heroId"]}

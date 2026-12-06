@@ -5,7 +5,7 @@ const ROLES = [["warrior", "Warrior"], ["knight", "Knight"], ["assassin", "Thief
   ["mage", "Mage"], ["manauser", "Soul Weaver"]];
 const ROLE_LABEL = Object.fromEntries(ROLES);
 const ELEMENT_LABEL = Object.fromEntries(ELEMENTS);
-const SORT_LABEL = { spd: "Spd", atk: "Atk", hp: "HP", def: "Def", cd: "CD", stars: "★" };
+const SORT_LABEL = { spd: "Spd", atk: "Atk", hp: "HP", def: "Def", cd: "CD", stars: "★", reforge: "Reforge" };
 const rankClass = (rank) => rank === "Epic" ? "rank-epic" : rank === "Heroic" ? "rank-heroic" : "rank-low";
 const TODO = new Set(["on_other_hero", "in_inventory", "in_storage", "not_scanned", "missing"]);
 const BADGE_TIP = {
@@ -45,6 +45,7 @@ const state = {
   equip: null, // equipping one hero: { key, running, seq, frameSeq, st }
   fleet: null, // equipping several heroes: { running, seq, st }
   fleetOff: new Set(stored("fleetOff", [])), // heroes unticked on the "Equip several heroes" page
+  reforgeWorn: stored("reforgeWorn", false), // "Gear to reforge" page: gear worn now instead of the planned builds
 };
 
 const $ = (id) => document.getElementById(id);
@@ -124,6 +125,7 @@ function sortValue(hero) {
     case "name": return hero.displayName.toLowerCase();
     case "todo": return leftToDo(hero);
     case "stars": return hero.stars ?? null;
+    case "reforge": return hero.toReforge;
     default: return hero.stats ? hero.stats[state.sort] ?? null : null;
   }
 }
@@ -216,8 +218,15 @@ function findBox(hero, slot) {
 
 function itemBlock(item, sortBy) {
   const subs = item.substats.map((s) => `<li class="${s.type === sortBy ? "sort-stat" : ""}" ${s.type === sortBy ? `title="Sort the in-game list by this stat to find the item quickest"` : ""}>${esc(s.text)}</li>`).join("");
-  return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · <span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}</div>
+  return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · <span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}${reforgeTag(item)}</div>
     <div class="item-main" title="Main stat">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
+}
+
+function reforgeTag(item) {
+  if (!item.needs || !item.needs.includes("reforge")) return "";
+  return item.enhance >= 15
+    ? ` <span class="tag reforge" title="Level 85 gear at +15: reforge it in game to raise every stat (it becomes level 90)">Reforge</span>`
+    : ` <span class="tag reforge later" title="Level 85 gear: enhance it to +15 first, then reforge it">+15, then reforge</span>`;
 }
 
 function slotCard(hero, slot) {
@@ -524,13 +533,14 @@ function render() {
   if (!state.overview) return;
   if (state.route.page === "settings") renderSettings();
   else if (state.route.page === "several") renderFleet();
+  else if (state.route.page === "reforge") renderReforge();
   else if (state.route.page === "move") renderMove();
   else renderDetail();
 }
 
 // ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/settings, #/several) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|settings|several)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|settings|several|reforge)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
@@ -545,6 +555,43 @@ function applyRoute() {
 }
 const go = (hash) => { if (location.hash !== hash) location.hash = hash; else applyRoute(); };
 window.addEventListener("hashchange", applyRoute);
+
+// ---- gear to reforge (overview.py: item "needs", hero "toReforge") ----
+const needsReforge = (item) => !!(item && item.needs && item.needs.includes("reforge"));
+function reforgeCell(item) {
+  if (!needsReforge(item)) return `<td></td>`;
+  const ready = item.enhance >= 15;
+  const tip = `${item.set} ${item.gear} · ${item.rank || ""} +${item.enhance} · ${item.main}${item.locked ? " · locked" : ""}. `
+    + (ready ? "+15 and level 85: reforge it now." : "Enhance it to +15 first, then reforge it.");
+  return `<td class="rf-cell ${ready ? "" : "later"}" title="${esc(tip)}">${icon("set", item.setKey, item.set + " set")}<span class="rank ${rankClass(item.rank)}">+${esc(item.enhance)}</span><span class="rf-main">${esc(item.main)}</span></td>`;
+}
+function renderReforge() {
+  const ov = state.overview;
+  const worn = state.reforgeWorn;
+  const pick = (s) => worn ? s.current : s.item;
+  const left = (h) => h.slots.filter((s) => needsReforge(pick(s)));
+  const rows = ov.heroes.map((h) => [h, left(h)]).filter(([, l]) => l.length)
+    .sort((a, b) => b[1].length - a[1].length || a[0].displayName.localeCompare(b[0].displayName));
+  const items = rows.reduce((n, [, l]) => n + l.length, 0);
+  const notReady = rows.reduce((n, [, l]) => n + l.filter((s) => pick(s).enhance < 15).length, 0);
+  const toggle = (on, label, tip) => `<button type="button" data-reforge-worn="${on ? 1 : 0}" class="${worn === on ? "on" : ""}" title="${tip}">${label}</button>`;
+  const head = `<tr><th>Hero</th><th title="Items left to reforge on this hero">Left</th>${["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"].map((g) => `<th>${icon("gear", g.toLowerCase(), g)}${g}</th>`).join("")}</tr>`;
+  const body = rows.map(([h, l]) => `<tr data-hero="${esc(h.key)}" title="Open ${esc(h.displayName)}'s page">
+      <td><span class="rf-hero">${portrait(h)}<span class="name">${esc(h.displayName)}</span></span></td><td class="rf-count">${l.length}</td>
+      ${h.slots.map((s) => reforgeCell(pick(s))).join("")}</tr>`).join("");
+  const missing = !worn && !ov.savePath ? "No Fribbels save loaded, so there are no planned builds."
+    : worn && !ov.scan ? "No gear load from the game yet, so this is what Fribbels saw at its last import." : "";
+  $("detail").innerHTML = `
+    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Gear to reforge</h1></div>
+    <p class="muted">Level 85 gear that isn't reforged yet. Once reforged (level 90) it drops off the list the next time your gear loads.</p>
+    <div class="page-tools seg">
+      ${toggle(false, "Planned builds", "Gear the Fribbels builds put on each hero. Fribbels' Upg column counts these too, plus gear below +15.")}
+      ${toggle(true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}
+    </div>
+    <div class="progress">${rows.length ? `<b>${items}</b> item${items === 1 ? "" : "s"} to reforge on <b>${rows.length}</b> hero${rows.length === 1 ? "" : "es"}${notReady ? ` · ${notReady} not at +15 yet (faded)` : ""}` : "Nothing left to reforge."}</div>
+    ${rows.length ? `<div class="table-wrap"><table class="reforge-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>` : ""}
+    ${missing ? `<p class="note">${missing}</p>` : ""}`;
+}
 
 // ---- equipping several heroes (reader/navigate.py) ----
 const FLEET_MARK = { done: "✓", partly: "◐", failed: "✗", stopped: "■", going: "…", equipping: "…", queued: "·" };
@@ -896,6 +943,10 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "equipStop") return stopEquip();
   if (e.target.id === "equipResume") return resumeEquip();
   if (e.target.id === "fleetResume") return resumeFleet();
+  const rw = e.target.closest("button[data-reforge-worn]");
+  if (rw) { state.reforgeWorn = rw.dataset.reforgeWorn === "1"; store("reforgeWorn", state.reforgeWorn); return renderReforge(); }
+  const rh = e.target.closest("tr[data-hero]");
+  if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
   if (e.target.id === "fleetStart") return startFleet();
   if (e.target.id === "fleetStop") return stopFleet();
   if (e.target.id === "fleetAll" || e.target.id === "fleetNone") {
@@ -1088,6 +1139,7 @@ $("menu").addEventListener("click", (e) => {
     settings: () => go("#/settings"),
     checkUpdate,
     several: () => go("#/several"),
+    reforge: () => go("#/reforge"),
   })[b.dataset.action]();
 });
 $("updateBtn").addEventListener("click", applyUpdate);
