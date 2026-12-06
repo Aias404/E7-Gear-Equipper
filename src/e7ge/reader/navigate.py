@@ -52,6 +52,8 @@ FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button
     ("Grade", (520, 435, 580, 477), (550, 456)),
 )
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
+CARD_PITCH = 69  # name to name of two cards in the hero list (captures of 2026-12-06)
+CARD_DY = 20  # a duplicate's card is clicked this far below its name: a card half under the one above shows only its lower part
 # The lobby (captures of 2026-12-05). The menu button is four blue squares; with the menu open it's a blue ✖.
 MENU_ICON = (1395, 0, 1493, 80)  # where the button lies (the icon itself is ~39 px wide)
 MENU_AT = (1440, 37)
@@ -304,6 +306,7 @@ class Goal:
     filters_ok: bool = False  # the filter window was gone through: a white filter icon no longer counts
     typed: bool = False  # the app cleared the box and typed the name (and hasn't cleared or searched since)
     rereads: int = 0  # looks at a box that read empty since the name was typed
+    alone: bool = False  # no other hero owned has a name holding this one: a list filtered by it shows only these cards
 
 
 def _edits(a: str, b: str) -> int:
@@ -388,8 +391,12 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
     # In a list filtered by the whole name every card holds it, so the start of the name is enough there.
     cards = [c for c in shown.cards if name_is(c[0], goal.name) or
              (goal.searched and shown.filtered and name_starts(c[0], goal.name))]
+    if goal.twins > 1 and goal.alone and goal.searched and shown.filtered:
+        cards = card_rows(shown, goal.twins)  # every card is one of them, whatever OCR made of its name
     if len(cards) > goal.pick:
         _, x, y = cards[goal.pick]
+        if goal.twins > 1:
+            y += sc(CARD_DY)
         nth = f" (number {goal.pick + 1} of the heroes with that name)" if goal.pick or len(cards) > 1 else ""
         if goal.card_clicked:  # clicked, yet the title doesn't name the hero (or wasn't read): once more
             return Step("click", f"Click {goal.name}'s card again{nth}: the title top left doesn't read "
@@ -411,6 +418,27 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
                         sc(CARDS_SCROLL_AT[0]), sc(CARDS_SCROLL_AT[1]), notches=2)
         return click(SEARCH_AT, "search:cancel", "Clear the earlier search (Cancel).")
     return click(SEARCH_AT, "search:open", "Open Search.")
+
+
+def _level_line(text: str) -> bool:
+    """A card's lower line ("Max", "Lv. 50" with icons read as letters), or a stray bit of an icon."""
+    norm = match._norm(text)
+    return norm.startswith(("max", "lv")) or sum(ch.isalpha() for ch in norm) < 3
+
+
+def card_rows(shown: NavScreen, count: int) -> list:
+    """The cards of a list filtered by a name only `count` heroes have: one per name line, read or not.
+    A card half under the one above it reads as garbage (Boss Arunka live 2026-12-06: "ouso hijunr,a"),
+    so names aren't needed. Lines closer than a card's height to the last are the same card; a card
+    whose name wasn't read at all is put a card's height below the one above it."""
+    sc = gearlist._Scale(shown.width, shown.height)
+    rows = []
+    for c in shown.cards:
+        if not _level_line(c[0]) and (not rows or c[2] - rows[-1][2] >= sc(CARD_PITCH * 0.8)):
+            rows.append(c)
+    while rows and len(rows) < count and rows[-1][2] + sc(CARD_PITCH) < sc(CARDS[3]):
+        rows.append(("", rows[-1][1], rows[-1][2] + sc(CARD_PITCH)))
+    return rows[:count]
 
 
 def unit_signature(items: list, unit_id: str) -> dict:
@@ -455,14 +483,15 @@ def build_complete(hero: dict) -> bool:
 
 def heroes_to_change(heroes: list) -> list:
     """Overview heroes with a complete build (six planned pieces) and planned gear that can be put on
-    in the game now (in the inventory or on another hero), and who are in the scan."""
-    return [h for h in heroes if h.get("unitId") and build_complete(h)
+    in the game now (in the inventory or on another hero), and who are in the scan. An unlevelled
+    copy of a hero owned several times (`spare`) is never equipped (the user, 2026-12-06)."""
+    return [h for h in heroes if h.get("unitId") and build_complete(h) and not h.get("spare")
             and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
 
 
 def incomplete_to_change(heroes: list) -> list:
     """The heroes `heroes_to_change` leaves out only because their build has fewer than six pieces."""
-    return [h for h in heroes if h.get("unitId") and not build_complete(h)
+    return [h for h in heroes if h.get("unitId") and not build_complete(h) and not h.get("spare")
             and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
 
 
@@ -622,6 +651,9 @@ class Fleet:
         from e7ge.reader.equip import Stop
         ctx = self._context(key)
         name = ctx.hero["name"]
+        if ctx.hero.get("spare"):
+            self._hero(n, state="failed", message=f"{ctx.hero['displayName']} isn't levelled: another {name} is.")
+            return False
         twins = {u: unit_signature(ctx.items, u) for u, nm in ctx.unit_names.items()
                  if nm and match._norm(nm) == match._norm(name)}
         self._hero(n, state="going", message=f"Going to {ctx.hero['displayName']}.")
@@ -660,6 +692,10 @@ class Fleet:
         """Reach the hero's Manage Equipment screen (the right one of duplicates)."""
         from e7ge.reader.equip import Stop
         goal = Goal(ctx.hero["name"], twins=max(1, len(twins)), filters_ok=self._filters_ok)
+        # The game's search finds names holding the text: with no other such hero, every card found is one of these.
+        want = match._norm(goal.name)
+        holding = {match._norm(nm) for nm in ctx.unit_names.values() if nm and want in match._norm(nm)}
+        goal.alone = holding <= {want}
         if len(twins) > 1:  # start with the card this unit had last time, else one not known to be another's
             known = {u: p for u, p in self._picks.items() if u in twins}
             goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
