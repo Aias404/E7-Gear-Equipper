@@ -34,6 +34,27 @@ def _gear(hero, panel=None, covered=False):
     return NavScreen(1493, 840, "gear_list", "Manage Equipment", gear=g)
 
 
+def test_search_box_reading_allows_ocr_slips_once_the_app_typed_the_name():
+    assert navigate.search_holds("Ran", "Ran") and not navigate.search_holds("", "Ran")
+    assert not navigate.search_holds("crieren", "Frieren")  # maybe left over: only the exact name
+    assert navigate.search_holds("crieren", "Frieren", typed=True)  # seen live 2026-12-06
+    assert navigate.search_holds("i Notos", "Notos", typed=True) and navigate.search_holds("Notos|", "Notos", True)
+    assert not navigate.search_holds("BelianBelian", "Belian", typed=True)
+    assert not navigate.search_holds("BelianConqueror Lilias", "Conqueror Lilias", typed=True)
+    assert not navigate.search_holds("Zio", "Ran", typed=True)
+
+
+def test_a_typed_name_is_never_typed_again_on_top():
+    goal = Goal("Frieren", typed=True)
+    assert nav_step(_hero(popup=True, text="crieren"), goal).what == "search:go"
+    assert nav_step(_hero(popup=True, text="crieren"), Goal("Frieren")).what == "search:clear"
+    # the box reads empty right after typing (Belian, 2026-12-06): look again, then press Search anyway
+    step = nav_step(_hero(popup=True, text=""), goal)
+    assert (step.kind, step.what) == ("wait", "search:reread")
+    goal.rereads = navigate.REREADS
+    assert nav_step(_hero(popup=True, text=""), goal).what == "search:go"
+
+
 def test_from_manage_equipment_back_to_the_hero_screen_or_arrived():
     assert nav_step(_gear("Aki"), Goal("Ran")).what == "back"
     assert nav_step(_gear("Ran"), Goal("Ran")).kind == "arrived"
@@ -223,7 +244,7 @@ class NavInput:
     def type_text(self, text):
         assert self.game.popup and self.game.focused
         self.log.append(("type", text))
-        self.game.text = text
+        self.game.text += text  # the game adds to what the box holds
 
 
 class FakeEquipper:
@@ -612,3 +633,51 @@ def test_names_with_words_run_together():
     assert name_starts("Monarch ofthe", "Monarch of the Sword Iseria")
     assert not name_is("Taranor Guard", "Ran") and not name_is("Iseria", "Monarch of the Sword Iseria")
     assert not name_is("Monarch oftheSword Iseria", "Monarch of the Sword")
+
+
+FILLERS = [(f"Filler {n}", f"x{n}", SIG) for n in range(6)]  # the heroes wanted aren't on screen without a search
+
+
+def test_search_box_misread_and_leftover_text():
+    heroes = [("Aki", "a1", SIG)] + FILLERS + [("Belian", "b1", SIG), ("Frieren", "f1", SIG), ("Notos", "n1", SIG)]
+    game = NavGame(heroes)
+    game.text = "Leftover"  # an earlier hero's name the reader can't see
+    plain = game.read
+
+    def misread(img=None):
+        shown = plain(img)
+        if shown.popup and shown.text:
+            shown.text = {"Belian": "", "Frieren": "crieren", "Notos": "i Notos"}.get(shown.text, shown.text)
+        return shown
+
+    fleet, inp = _fleet(game, ["u:b1", "u:f1", "u:n1"])
+    fleet._read = misread
+    fleet.run()
+    st = fleet.status()
+    assert [h["state"] for h in st["heroes"]] == ["done", "done", "done"], st
+    assert game.equipped == [("u:b1", "b1"), ("u:f1", "f1"), ("u:n1", "n1")]
+    for name in ("Belian", "Frieren", "Notos"):
+        assert inp.log.count(("type", name)) == 1
+    # the box is cleared before each typing
+    types = [k for k, e in enumerate(inp.log) if e[0] == "type"]
+    assert all(inp.log[k - 2] == ("click", *navigate.CLEAR_AT) for k in types)
+
+
+def test_giving_up_on_a_hero_leaves_the_search_box_empty():
+    heroes = [("Aki", "a1", SIG)] + FILLERS + [("Belian", "b1", SIG), ("Ran", "r1", SIG)]
+    game = NavGame(heroes)
+    plain = game.read
+
+    def stuck(img=None):  # Belian's search never shows a result: the box is read as something else
+        shown = plain(img)
+        if shown.popup and "Belian" in game.text:
+            shown.text = "Bxxxxxx"
+        return shown
+
+    fleet, inp = _fleet(game, ["u:b1", "u:r1"])
+    fleet._read = stuck
+    fleet.run()
+    st = fleet.status()
+    assert [h["state"] for h in st["heroes"]] == ["failed", "done"], st
+    assert ("type", "Ran") in inp.log and game.equipped == [("u:r1", "r1")]
+    assert any(e["what"] == "search:clear" and "next hero" in e["why"] for e in st["log"])

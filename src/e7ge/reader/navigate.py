@@ -59,6 +59,7 @@ MENU_GRID = (1030, 110, 1475, 640)  # the open menu's icons with their names und
 MENU_ICON_ABOVE = 38  # an icon's middle lies this far above the middle of its name
 WAKE_AT = (746, 420)  # a lobby left alone hides its buttons until it's tapped once: the middle is fine (user)
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
+REREADS = 1  # the box reads empty right after typing (seen on Belian, 2026-12-06): look again this often, then press Search
 
 TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
 MAX_SAME = 3
@@ -266,6 +267,33 @@ class Goal:
     card_clicked: bool = False  # the card `pick` was clicked
     twins: int = 1  # units with this name (duplicates): then a card is always clicked
     filters_ok: bool = False  # the filter window was gone through: a white filter icon no longer counts
+    typed: bool = False  # the app cleared the box and typed the name (and hasn't cleared or searched since)
+    rereads: int = 0  # looks at a box that read empty since the name was typed
+
+
+def _edits(a: str, b: str) -> int:
+    """Levenshtein distance."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+def search_holds(read: str, name: str, typed: bool = False) -> bool:
+    """Whether the search box, as read, holds this name. Once the app typed it itself (`typed`), OCR's
+    slips are allowed: a stray letter or two before or after it (the cursor: "i Notos") and a misread
+    letter ("crieren" for Frieren, live 2026-12-06); the search's result is checked anyway."""
+    got, want = match._norm(read), match._norm(name)
+    if not got or not want:
+        return False
+    if got == want:
+        return True
+    if not typed:
+        return False
+    return any(_edits(got[i:len(got) - j], want) <= 1 + len(want) // 8 for i in range(3) for j in range(3)
+               if len(got) - i - j > 0)
 
 
 def nav_step(shown: NavScreen, goal: Goal) -> Step:
@@ -303,10 +331,15 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
 
     if shown.popup:
         if not shown.text:
+            if goal.typed:  # just typed, yet read empty: never type on top of it
+                if goal.rereads < REREADS:
+                    return Step("wait", "The search box reads empty right after typing: look again.", "search:reread")
+                return click(GO_AT, "search:go", f"Press Search (the box can't be read; it should say {goal.name}, "
+                                                 "the result is checked).")
             st = click(INPUT_AT, "search:type", f"Type {goal.name} into the search box.")
-            st.kind = "type"
+            st.kind = "type"  # the box is cleared first (it can hold text that reads empty)
             return st
-        if match._norm(shown.text) == match._norm(goal.name):
+        if search_holds(shown.text, goal.name, goal.typed):
             return click(GO_AT, "search:go", "Press Search.")
         return click(CLEAR_AT, "search:clear", f"Clear the search box (it says {shown.text}).")
 
@@ -426,6 +459,7 @@ class Fleet:
         self._filters_ok = False  # the filter window was set to show every hero during this run
         self._woke = False  # the middle of the screen was tapped once (a lobby left alone hides its buttons)
         self._img = None
+        self._shown = None  # the last reading
         self._frame = None
         heroes = []
         for key in self._keys:
@@ -558,6 +592,7 @@ class Fleet:
             if self._stop.is_set():  # the page's Stop: the whole run ends (finally marks the hero stopped)
                 raise
             self._hero(n, state="failed", message=str(e))
+            self._tidy()
             return False
         self._hero(n, state="equipping", message=None)
         self._runs[n] += 1
@@ -654,7 +689,9 @@ class Fleet:
             if tries[key] > limit:
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
             if step.kind == "wait":
-                self._wait(0.3)
+                if step.what == "search:reread":
+                    goal.rereads += 1
+                self._wait(0.3 if step.what != "search:reread" else 0.6)
                 continue
             self._act(step, goal)
             self._log(step, "app")
@@ -667,9 +704,15 @@ class Fleet:
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
         elif step.kind == "type":
+            sc = gearlist._Scale(self._img.shape[1], self._img.shape[0])  # the capture just read
+            self._inp.click(sc(CLEAR_AT[0]), sc(CLEAR_AT[1]))  # never type on top of text the reader missed
+            self._wait(0.2)
             self._inp.click(step.x, step.y)
             self._wait(0.3)
             self._inp.type_text(goal.name)
+            goal.typed, goal.rereads = True, 0
+        if step.what in ("search:clear", "search:go"):
+            goal.typed, goal.rereads = False, 0
         if step.what == "filter:close":
             goal.filters_ok = self._filters_ok = True
         if step.what == "search:go":
@@ -691,11 +734,26 @@ class Fleet:
             last = sig
             self._wait(0.1)
         self._img = img
-        shown = self._read(img)
+        shown = self._shown = self._read(img)
         step = nav_step(shown, goal)
         self._show(img, step)
         self._keep(img, shown, step)
         return shown, step
+
+    def _tidy(self) -> None:
+        """After giving up on a hero: leave the search box empty for the next one."""
+        shown = self._shown
+        if shown is None or not shown.popup or self._img is None:
+            return
+        try:
+            sc = gearlist._Scale(self._img.shape[1], self._img.shape[0])
+            step = Step("click", "Clear the search box for the next hero.", "search:clear", sc(CLEAR_AT[0]),
+                        sc(CLEAR_AT[1]))
+            self._act(step, Goal(""))
+            self._log(step, "app")
+            self._wait(0.3)
+        except Exception:  # noqa: BLE001  a user stop is latched and stops the run at the next look
+            pass
 
     def _keep(self, img, shown: NavScreen, step: Step) -> None:
         if self._save_dir is None or self._saved >= 400:
