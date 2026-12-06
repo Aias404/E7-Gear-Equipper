@@ -121,7 +121,7 @@ def _link_heroes(units: list[dict], save: Save | None, links: dict) -> dict:
     spare = spare_units(units)
     by_name: dict[str, list[str]] = defaultdict(list)
     for u in units:
-        if u["unitId"] not in spare:  # a manual link can still pick it
+        if u["unitId"] not in spare:  # left out of automatic linking; a run never equips it
             by_name[u["name"]].append(u["unitId"])
     votes = _vote_units(save)
     result: dict[str, str] = {}

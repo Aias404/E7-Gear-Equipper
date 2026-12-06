@@ -391,7 +391,7 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
     # In a list filtered by the whole name every card holds it, so the start of the name is enough there.
     cards = [c for c in shown.cards if name_is(c[0], goal.name) or
              (goal.searched and shown.filtered and name_starts(c[0], goal.name))]
-    if goal.twins > 1 and goal.alone and goal.searched and shown.filtered:
+    if goal.twins > 1 and goal.alone and goal.searched and shown.filtered and not shown.no_heroes:
         cards = card_rows(shown, goal.twins)  # every card is one of them, whatever OCR made of its name
     if len(cards) > goal.pick:
         _, x, y = cards[goal.pick]
