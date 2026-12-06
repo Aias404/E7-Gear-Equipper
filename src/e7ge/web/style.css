@@ -278,11 +278,11 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .tag { font-size: 11px; border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; font-weight: 600; }
 .tag.reforge { background: rgba(224,178,79,.18); color: var(--warn); }
 .tag.reforge.later { background: transparent; border: 1px solid rgba(224,178,79,.4); font-weight: 400; }
-.page-tools.seg { gap: 0; }
-.page-tools.seg button { border-radius: 0; }
-.page-tools.seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-.page-tools.seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-.page-tools.seg button.on { background: var(--accent); color: #1b1408; border-color: var(--accent); font-weight: 600; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; }
+.seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.seg button.on { background: var(--accent); color: #1b1408; border-color: var(--accent); font-weight: 600; }
 .reforge-table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .reforge-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .reforge-table th .icon { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
@@ -304,3 +304,11 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .empty-note { background: var(--panel); border: 1px dashed var(--border); border-radius: var(--radius); padding: 14px 16px; color: var(--muted); max-width: 640px; line-height: 1.5; }
 .empty-note b { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .tip { transition: none; } }
+.page-tools .seg + .seg { margin-left: 6px; }
+.reforge-table .rf-rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+.reforge-table tr.rf-off td { opacity: .45; }
+.reforge-table .rf-hide { font-size: 12px; padding: 2px 8px; opacity: 0; }
+.reforge-table tr:hover .rf-hide, .reforge-table tr.rf-off .rf-hide, .rf-hide:focus { opacity: 1; }
+button.link { background: none; border: none; padding: 0; color: var(--accent-2); cursor: pointer; font: inherit; }
+button.link:hover { text-decoration: underline; }
+.rf-more { margin-top: 10px; }

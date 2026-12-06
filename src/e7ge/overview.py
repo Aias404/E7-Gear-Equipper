@@ -184,6 +184,9 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         # No scan: units are only known through the optimizer's own import data.
         hero_to_unit = _greedy_match(_vote_units(save))
     unit_to_hero = {u: h for h, u in hero_to_unit.items()}
+    # Fribbels' hero "rank" is the hero's place in his Heroes list (Set rank moves it), which is
+    # the order of heroes in the save. 1 = top.
+    rank_of = {h.id: n for n, h in enumerate(opt_heroes, 1)}
 
     # Optimizer targets per optimizer hero.
     targets: dict[str, dict[str, Item]] = defaultdict(dict)
@@ -287,6 +290,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "iconCode": info.get("code") if info.get("icon") else None,
             "stats": hero.stats if hero else {},
             "hasBuild": hero is not None,
+            "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "linkOptions": link_options,
             "createdHere": e["heroId"] in created_ids,
             "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),

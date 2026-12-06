@@ -5,7 +5,8 @@ const ROLES = [["warrior", "Warrior"], ["knight", "Knight"], ["assassin", "Thief
   ["mage", "Mage"], ["manauser", "Soul Weaver"]];
 const ROLE_LABEL = Object.fromEntries(ROLES);
 const ELEMENT_LABEL = Object.fromEntries(ELEMENTS);
-const SORT_LABEL = { spd: "Spd", atk: "Atk", hp: "HP", def: "Def", cd: "CD", stars: "★", reforge: "Reforge" };
+const SORT_LABEL = { spd: "Spd", atk: "Atk", hp: "HP", def: "Def", cd: "CD", stars: "★", reforge: "Reforge", rank: "Rank" };
+const ASCENDING_SORTS = new Set(["name", "rank"]); // "↓" means A to Z / rank 1 first
 const rankClass = (rank) => rank === "Epic" ? "rank-epic" : rank === "Heroic" ? "rank-heroic" : "rank-low";
 const TODO = new Set(["on_other_hero", "in_inventory", "in_storage", "not_scanned", "missing"]);
 const BADGE_TIP = {
@@ -46,6 +47,11 @@ const state = {
   fleet: null, // equipping several heroes: { running, seq, st }
   fleetOff: new Set(stored("fleetOff", [])), // heroes unticked on the "Equip several heroes" page
   reforgeWorn: stored("reforgeWorn", false), // "Gear to reforge" page: gear worn now instead of the planned builds
+  reforgeSort: stored("reforgeSort", "rank"), // "rank" (Fribbels' hero rank) or "most"
+  reforgeReady: stored("reforgeReady", false), // only gear at +15
+  reforgeHidden: new Set(stored("reforgeHidden", [])), // heroes left off the reforge list
+  reforgeShowHidden: false,
+  reforgeLimit: 15, // rows shown; "Show more" adds REFORGE_PAGE
 };
 
 const $ = (id) => document.getElementById(id);
@@ -161,6 +167,7 @@ function sortValue(hero) {
     case "todo": return leftToDo(hero);
     case "stars": return hero.stars ?? null;
     case "reforge": return hero.toReforge;
+    case "rank": return hero.rank ?? null;
     default: return hero.stats ? hero.stats[state.sort] ?? null : null;
   }
 }
@@ -176,7 +183,7 @@ function visibleHeroes() {
     const va = sortValue(a), vb = sortValue(b);
     if (va === null && vb !== null) return 1;  // unknown values always last
     if (vb === null && va !== null) return -1;
-    if (va !== vb && va !== null) return (va < vb ? -1 : 1) * (state.sort === "name" ? -dir : dir);
+    if (va !== vb && va !== null) return (va < vb ? -1 : 1) * (ASCENDING_SORTS.has(state.sort) ? -dir : dir);
     return a.displayName.localeCompare(b.displayName);
   });
 }
@@ -193,6 +200,7 @@ function renderFilters() {
   $("sortDir").textContent = state.sortDesc ? "↓" : "↑";
   $("sortDir").title = state.sort === "name"
     ? (state.sortDesc ? "A to Z. Click for Z to A." : "Z to A. Click for A to Z.")
+    : state.sort === "rank" ? (state.sortDesc ? "Fribbels' rank 1 first. Click for the last rank first." : "Last rank first. Click for rank 1 first.")
     : (state.sortDesc ? "Highest first. Click for lowest first." : "Lowest first. Click for highest first.");
   $("onlyTodo").checked = state.onlyTodo;
 }
@@ -217,6 +225,7 @@ function renderList() {
     if (SORT_LABEL[state.sort]) {
       const v = sortValue(h);
       stat = state.sort === "stars" ? `<span class="sort-val">${v === null ? "–" : v + "★"}</span>`
+        : state.sort === "rank" ? `<span class="sort-val" title="Place in Fribbels' Heroes list">${v === null ? "–" : "#" + v}</span>`
         : `<span class="sort-val"><small>${SORT_LABEL[state.sort]}</small> ${v === null ? "–" : esc(v) + (state.sort === "cd" ? "%" : "")}</span>`;
     }
     return `<li data-key="${esc(h.key)}" class="${h.key === state.selected ? "active" : ""}">
@@ -607,31 +616,48 @@ function reforgeCell(item) {
     + (ready ? "+15 and level 85: reforge it now." : "Enhance it to +15 first, then reforge it.");
   return `<td class="rf-cell ${ready ? "" : "later"}" title="${esc(tip)}"><span class="rf-top">${icon("set", item.setKey, item.set + " set")}<span class="rank ${rankClass(item.rank)}">+${esc(item.enhance)}</span></span><span class="rf-main">${esc(item.main)}</span></td>`;
 }
+const REFORGE_PAGE = 15;
 function renderReforge() {
   const ov = state.overview;
-  const worn = state.reforgeWorn;
+  const worn = state.reforgeWorn, ready = state.reforgeReady;
   const pick = (s) => worn ? s.current : s.item;
-  const left = (h) => h.slots.filter((s) => needsReforge(pick(s)));
-  const rows = ov.heroes.map((h) => [h, left(h)]).filter(([, l]) => l.length)
-    .sort((a, b) => b[1].length - a[1].length || a[0].displayName.localeCompare(b[0].displayName));
+  const counts = (i) => needsReforge(i) && (!ready || i.enhance >= 15);
+  const left = (h) => h.slots.filter((s) => counts(pick(s)));
+  const all = ov.heroes.map((h) => [h, left(h)]).filter(([, l]) => l.length);
+  const byRank = (a, b) => (a[0].rank ?? Infinity) - (b[0].rank ?? Infinity);
+  all.sort((a, b) => (state.reforgeSort === "rank" ? byRank(a, b) || b[1].length - a[1].length
+    : b[1].length - a[1].length || byRank(a, b)) || a[0].displayName.localeCompare(b[0].displayName));
+  const hidden = all.filter(([h]) => state.reforgeHidden.has(h.key));
+  const rows = state.reforgeShowHidden ? all : all.filter(([h]) => !state.reforgeHidden.has(h.key));
+  const shown = rows.slice(0, state.reforgeLimit);
   const items = rows.reduce((n, [, l]) => n + l.length, 0);
   const notReady = rows.reduce((n, [, l]) => n + l.filter((s) => pick(s).enhance < 15).length, 0);
-  const toggle = (on, label, tip) => `<button type="button" data-reforge-worn="${on ? 1 : 0}" class="${worn === on ? "on" : ""}" title="${tip}">${label}</button>`;
-  const head = `<tr><th>Hero</th><th title="Items left to reforge on this hero">Left</th>${["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"].map((g) => `<th>${icon("gear", g.toLowerCase(), g)}${g}</th>`).join("")}</tr>`;
-  const body = rows.map(([h, l]) => `<tr data-hero="${esc(h.key)}" title="Open ${esc(h.displayName)}'s page">
+  const seg = (key, value, label, tip) => `<button type="button" data-rf="${key}" data-value="${value}" class="${state["reforge" + key] === value ? "on" : ""}" title="${tip}">${label}</button>`;
+  const head = `<tr><th title="Place in Fribbels' Heroes list (Heroes tab, Set rank)">Rank</th><th>Hero</th><th title="Items left to reforge on this hero">Left</th>${["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"].map((g) => `<th>${icon("gear", g.toLowerCase(), g)}${g}</th>`).join("")}<th></th></tr>`;
+  const body = shown.map(([h, l]) => {
+    const off = state.reforgeHidden.has(h.key);
+    return `<tr data-hero="${esc(h.key)}" class="${off ? "rf-off" : ""}" title="Open ${esc(h.displayName)}'s page">
+      <td class="rf-rank">${h.rank ? "#" + h.rank : "–"}</td>
       <td><span class="rf-hero">${portrait(h)}<span class="name">${esc(h.displayName)}</span></span></td><td class="rf-count">${l.length}</td>
-      ${h.slots.map((s) => reforgeCell(pick(s))).join("")}</tr>`).join("");
+      ${h.slots.map((s) => reforgeCell(counts(pick(s)) ? pick(s) : null)).join("")}
+      <td><button type="button" class="rf-hide" data-rf-hide="${esc(h.key)}" title="${off ? "Put this hero back on the list" : "Leave this hero off the list (for heroes where reforging doesn't matter much). Show hidden brings it back."}">${off ? "Show" : "Hide"}</button></td></tr>`;
+  }).join("");
+  const more = rows.length - shown.length;
   const missing = !worn && !ov.savePath ? "No Fribbels save loaded, so there are no planned builds."
     : worn && !ov.scan ? "No gear load from the game yet, so this is what Fribbels saw at its last import." : "";
   $("detail").innerHTML = `
     <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Gear to reforge</h1></div>
-    <p class="muted">Level 85 gear that isn't reforged yet. Once reforged (level 90) it drops off the list the next time your gear loads.</p>
-    <div class="page-tools seg">
-      ${toggle(false, "Planned builds", "Gear the Fribbels builds put on each hero. Fribbels' Upg column counts these too, plus gear below +15.")}
-      ${toggle(true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}
+    <p class="muted">Level 85 gear that isn't reforged yet, most important heroes first. Change the order with <b>Set rank</b> in Fribbels' Heroes tab.</p>
+    <div class="page-tools">
+      <span class="seg">${seg("Worn", false, "Planned builds", "Gear the Fribbels builds put on each hero")}${seg("Worn", true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}</span>
+      <span class="seg">${seg("Sort", "rank", "By rank", "Fribbels' hero rank: rank 1 on top. Heroes without a build go last.")}${seg("Sort", "most", "Most items", "Heroes with the most gear left to reforge on top")}</span>
+      <label class="toggle" title="Leave out gear that still has to be enhanced to +15 first"><input type="checkbox" id="rfReady" ${ready ? "checked" : ""}> Only +15 gear</label>
     </div>
-    <div class="progress">${rows.length ? `<b>${items}</b> item${items === 1 ? "" : "s"} to reforge on <b>${rows.length}</b> hero${rows.length === 1 ? "" : "es"}${notReady ? ` · ${notReady} not at +15 yet (faded)` : ""}` : "Nothing left to reforge."}</div>
-    ${rows.length ? `<div class="table-wrap"><table class="reforge-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>` : ""}
+    <div class="progress">${rows.length ? `<b>${items}</b> item${items === 1 ? "" : "s"} to reforge on <b>${rows.length}</b> hero${rows.length === 1 ? "" : "es"}${notReady ? ` · ${notReady} not at +15 yet (faded)` : ""}` : "Nothing left to reforge."}
+      ${hidden.length ? ` · <button type="button" class="link" id="rfShowHidden" title="${state.reforgeShowHidden ? "Leave hidden heroes out again" : "List the heroes you hid, greyed out"}">${state.reforgeShowHidden ? "Leave out" : "Show"} ${hidden.length} hidden</button>` : ""}</div>
+    ${shown.length ? `<div class="table-wrap"><table class="reforge-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>` : ""}
+    ${more > 0 ? `<div class="page-tools rf-more"><button type="button" id="rfMore" title="Show the next ${Math.min(more, REFORGE_PAGE)} heroes">Show ${Math.min(more, REFORGE_PAGE)} more</button>
+      <button type="button" id="rfAll" title="Show every hero on the list">Show all ${rows.length}</button></div>` : ""}
     ${missing ? `<p class="note">${missing}</p>` : ""}`;
 }
 
@@ -925,7 +951,7 @@ for (const id of ["elementFilter", "roleFilter"]) {
 }
 $("sortSelect").addEventListener("change", (e) => {
   state.sort = e.target.value;
-  state.sortDesc = state.sort !== "name";
+  state.sortDesc = true;
   store("sort", state.sort); store("sortDesc", state.sortDesc);
   renderFilters(); renderList();
 });
@@ -956,6 +982,7 @@ $("detail").addEventListener("submit", async (e) => {
 });
 $("detail").addEventListener("change", async (e) => {
   const hero = selectedHero();
+  if (e.target.id === "rfReady") { state.reforgeReady = e.target.checked; store("reforgeReady", state.reforgeReady); return renderReforge(); }
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
     store("fleetOff", [...state.fleetOff]);
@@ -987,8 +1014,23 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "equipStop") return stopEquip();
   if (e.target.id === "equipResume") return resumeEquip();
   if (e.target.id === "fleetResume") return resumeFleet();
-  const rw = e.target.closest("button[data-reforge-worn]");
-  if (rw) { state.reforgeWorn = rw.dataset.reforgeWorn === "1"; store("reforgeWorn", state.reforgeWorn); return renderReforge(); }
+  const rf = e.target.closest("button[data-rf]");
+  if (rf) {
+    const key = "reforge" + rf.dataset.rf;
+    state[key] = rf.dataset.rf === "Worn" ? rf.dataset.value === "true" : rf.dataset.value;
+    store(key, state[key]);
+    return renderReforge();
+  }
+  const rfHide = e.target.closest("button[data-rf-hide]");
+  if (rfHide) {
+    const k = rfHide.dataset.rfHide;
+    if (state.reforgeHidden.has(k)) state.reforgeHidden.delete(k); else state.reforgeHidden.add(k);
+    store("reforgeHidden", [...state.reforgeHidden]);
+    return renderReforge();
+  }
+  if (e.target.id === "rfShowHidden") { state.reforgeShowHidden = !state.reforgeShowHidden; return renderReforge(); }
+  if (e.target.id === "rfMore") { state.reforgeLimit += REFORGE_PAGE; return renderReforge(); }
+  if (e.target.id === "rfAll") { state.reforgeLimit = Infinity; return renderReforge(); }
   const rh = e.target.closest("tr[data-hero]");
   if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
   if (e.target.id === "fleetStart") return startFleet();

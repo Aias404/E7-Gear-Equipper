@@ -122,3 +122,9 @@ def test_upgrades_on_its_own():
     assert upgrades(Item.from_json(base)) == ["reforge"]
     assert upgrades(Item.from_json({**base, "level": 88})) == []
     assert upgrades(Item.from_json({**base, "level": 72, "enhance": 9})) == ["enhance"]
+
+
+def test_rank_is_the_place_in_fribbels_hero_list(save_dict):
+    ov = build_overview(parse_save(save_dict))
+    order = [h["name"] for h in save_dict["heroes"]]
+    assert {h["name"]: h["rank"] for h in ov["heroes"]} == {n: i for i, n in enumerate(order, 1)}
