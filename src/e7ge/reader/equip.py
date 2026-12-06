@@ -7,7 +7,8 @@ or that the slot is finished, or that it must stop. `Equipper` runs the loop in 
 One Change for all six (user, 2026-12-05): picks made on different tabs add up, the preview in
 the middle shows them, and one Change (and its confirm dialog) equips them all. So the loop first
 picks the planned item slot by slot (`next_step` up to its "change" step), then `change_step`
-presses Change once. If that Change does nothing, the slots go one at a time as before.
+presses Change once. If that Change does nothing (twice: a Steam notification can swallow a
+press), the slots go one at a time as before.
 
 Two modes:
 - "guide": nothing is clicked. Each step is shown (marked on the picture) and the loop waits
@@ -53,6 +54,12 @@ HANDS_OFF = 1.5  # seconds between the game coming to the front and the first st
 START_TIMEOUT = 30.0  # waiting this long for the user to bring the game to the front stops the run
 USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
 AFTER_CHANGE_LOOKS = 10  # readings after Change without the dialog or a result: Change did nothing
+CHANGE_PRESSES = 2  # Change pressed this often without an answer before it counts as "did nothing"
+# A Steam notification ("<friend> is playing …") pops up over the bottom-right corner, where Change is,
+# for a few seconds, and swallows a click there (Faithless Lidica, live 2026-12-06). So a button that
+# doesn't read Change is looked at again every COVERED_WAIT seconds, COVERED_LOOKS times, before stopping.
+COVERED_WAIT = 1.5
+COVERED_LOOKS = 6
 RESUMABLE = ("user", "game")  # who stopped a run that may go on from where it stopped
 SORT_UNKNOWN = "?"  # sort_now: the Substat 1 choice isn't known (None is "All")
 
@@ -566,6 +573,7 @@ class Equipper:
         clicked_item = False
         prev_scroll = None
         last_kind = None  # the app's last action in this slot
+        presses = covered = 0  # Change pressed by the app; looks at a button that didn't read Change
         while True:
             shown, step = self._look(slot, clicked_item)
             if prev_scroll is not None:
@@ -613,15 +621,22 @@ class Equipper:
                 if step.what.startswith("item:"):
                     clicked_item = True
                 continue
+            if step.kind == "change":  # never press a button that isn't Change (e.g. Unequip on a worn item)
+                label = (self._label(self._img) or "").strip()
+                if not any(w in label.lower() for w in ("change", "unequip", "remove")):
+                    covered += 1
+                    self._button_covered(label, covered)
+                    last_kind = None  # a press before this may have landed on what covers it: press again
+                    continue
             tries[step.key if step.kind != "scroll" else ("scroll",)] += 1
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
             if tries[step.key if step.kind != "scroll" else ("scroll",)] > limit:
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
-            if step.kind == "change":  # never press a button that isn't Change (e.g. Unequip on a worn item)
-                label = (self._label(self._img) or "").strip()
+            if step.kind == "change":
                 # The game ignores Change on an item the hero already wears (seen 2026-12-05): no dialog,
-                # the item stays selected. So Change pressed and still asked for means it's worn already.
-                worn = last_kind == "change"
+                # the item stays selected. So Change pressed and still asked for means it's worn already;
+                # but a press can also be swallowed (a Steam notification), so that takes CHANGE_PRESSES.
+                worn = last_kind == "change" and presses >= CHANGE_PRESSES
                 if worn or "unequip" in label.lower() or "remove" in label.lower():
                     why = "Change did nothing, so it's on this hero already" if worn else f"the button says {label}"
                     step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} already wears the planned "
@@ -632,8 +647,7 @@ class Equipper:
                         self._state["slots"][slot] = "done"
                     self._log(slot, step, "app")
                     return
-                if "change" not in label.lower():
-                    raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\", so it wasn't pressed.")
+                presses += 1
             if self._paused:  # take the mouse back from the user before the next click
                 self._paused = False
                 self._update(message="Hands off the mouse: the app goes on…")
@@ -659,7 +673,7 @@ class Equipper:
         self._context_now = self._context()
         self._update(slot=None)
         pressed = dialog_seen = False
-        waits, repicked, tries = 0, set(), Counter()
+        waits, presses, covered, repicked, tries = 0, 0, 0, set(), Counter()
 
         def decide(shown):
             return change_step(shown, self._context_now, picked, pressed)
@@ -697,6 +711,10 @@ class Equipper:
                 if pressed and waits > AFTER_CHANGE_LOOKS:
                     if dialog_seen:
                         raise Stop("The pieces are still picked after the Change dialog: was it cancelled?")
+                    if presses < CHANGE_PRESSES:  # the press may have been swallowed (a Steam notification)
+                        self._log("all", Step("wait", "No answer to Change: pressing it again."), "app")
+                        pressed, waits = False, 0
+                        continue
                     # Change did nothing (the game ignores it on an item the hero wears already):
                     # go through the slots one at a time, which tells those cases apart.
                     with self._lock:
@@ -710,6 +728,12 @@ class Equipper:
                 continue
             if step.kind == "confirm":
                 dialog_seen = pressed = True
+            if step.kind == "change" and self.mode == "live" and self._allow_change:
+                label = (self._label(self._img) or "").strip()
+                if "change" not in label.lower():  # never press a button that isn't Change
+                    covered += 1
+                    self._button_covered(label, covered)
+                    continue
             tries[step.key] += 1
             if tries[step.key] > MAX_SAME:
                 raise Stop(f"Tried this {MAX_SAME} times without the expected result: {step.why}")
@@ -723,10 +747,6 @@ class Equipper:
                 pressed, waits = True, 0
                 self._update(state="running")
                 continue
-            if step.kind == "change":  # never press a button that isn't Change
-                label = (self._label(self._img) or "").strip()
-                if "change" not in label.lower():
-                    raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\", so it wasn't pressed.")
             if self._paused:  # take the mouse back from the user before the next click
                 self._paused = False
                 self._update(message="Hands off the mouse: the app goes on…")
@@ -737,7 +757,19 @@ class Equipper:
             self._act(step)
             self._log("all", step, "app")
             pressed, waits = True, 0
+            if step.kind == "change":
+                presses += 1
             self._wait(SETTLE)
+
+    def _button_covered(self, label: str, n: int) -> None:
+        """The Change button doesn't read Change (`n`th look): something may lie over it, like a Steam
+        notification, which goes away by itself. Wait and look again; stop after COVERED_LOOKS."""
+        if n > COVERED_LOOKS:
+            raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\" (looked {n} times; "
+                       f"something over it, like a Steam notification?), so it wasn't pressed.")
+        self._update(message=f"The Change button reads \"{label or 'nothing'}\": something may lie over it "
+                             f"(a Steam notification?). Waiting for it to go…")
+        self._wait(COVERED_WAIT)
 
     def _record(self, slot: str) -> None:
         """Save the equip in the scan. A failure there is noted, not a reason to stop equipping."""

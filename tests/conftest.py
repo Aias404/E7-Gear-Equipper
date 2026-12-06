@@ -44,3 +44,10 @@ def save_file(tmp_path, save_dict):
     p = tmp_path / "autosave.json"
     p.write_text(json.dumps(save_dict), encoding="utf-8")
     return p
+
+
+@pytest.fixture(autouse=True)
+def no_covered_button_wait(monkeypatch):
+    """A Change button that doesn't read Change is looked at again after a pause: none in tests."""
+    from e7ge.reader import equip
+    monkeypatch.setattr(equip, "COVERED_WAIT", 0.0)

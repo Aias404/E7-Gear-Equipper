@@ -160,11 +160,11 @@ def test_change_that_does_nothing_goes_slot_by_slot(plan, monkeypatch):
     items, targets, ctx = plan
     game = PickGame(items, targets)
     real_click = game.click
-    state = {"ignored": False}
+    state = {"ignored": 0}
 
-    def click(x, y):  # the first Change is ignored by the game (as for an item the hero wears already)
-        if (x, y) == equip.CHANGE_AT and not state["ignored"]:
-            state["ignored"] = True
+    def click(x, y):  # Change is ignored by the game (as for an item the hero wears already), every press
+        if (x, y) == equip.CHANGE_AT and state["ignored"] < equip.CHANGE_PRESSES:
+            state["ignored"] += 1
             return None
         return real_click(x, y)
 
@@ -175,6 +175,43 @@ def test_change_that_does_nothing_goes_slot_by_slot(plan, monkeypatch):
     assert st["state"] == "finished", st["message"]
     assert any("one slot at a time" in x["why"] for x in st["log"])
     assert st["slots"]["Weapon"] == "done"
+
+
+def test_a_swallowed_change_is_pressed_again(plan):
+    """Faithless Lidica (live 2026-12-06): a Steam notification over Change took the press. No
+    dialog, the picks still there: press Change again rather than give up on the one Change."""
+    items, targets, ctx = plan
+    game = PickGame(items, targets)
+    real_click = game.click
+    state = {"swallowed": False}
+
+    def click(x, y):
+        if (x, y) == equip.CHANGE_AT and not state["swallowed"]:
+            state["swallowed"] = True
+            return None
+        return real_click(x, y)
+
+    game.click = click
+    e, inp = _equipper(game, ctx, allow_change=True, one_change=True)
+    e.run()
+    st = e.status()
+    assert st["state"] == "finished", st["message"]
+    assert game.changes == 1 and game.equipped_all == ["Helmet", "Weapon"]
+    assert inp.log.count(("click", *equip.CHANGE_AT)) == 2
+    assert not any("one slot at a time" in x["why"] for x in st["log"])
+    assert any(x["kind"] == "all_done" for x in st["log"])
+
+
+def test_one_change_waits_while_the_button_is_covered(plan):
+    items, targets, ctx = plan
+    game = PickGame(items, targets)
+    e, inp = _equipper(game, ctx, allow_change=True, one_change=True)
+    reads = []
+    e._label = lambda img: (reads.append(1), "Knek is playing" if len(reads) <= 2 else "Change")[1]
+    e.run()
+    st = e.status()
+    assert st["state"] == "finished", st["message"]
+    assert game.changes == 1 and inp.log.count(("click", *equip.CHANGE_AT)) == 1
 
 
 def test_guide_mode_asks_for_one_change(plan, monkeypatch):
