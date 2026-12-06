@@ -74,6 +74,34 @@ def test_picks_the_stat_its_direction_and_closes_the_list(setup):
     assert step.what == "sort:close" and (step.x, step.y) == equip.CLOSE_POPUP_AT
 
 
+def test_a_substat_choice_left_from_another_slot_is_changed(setup):
+    """Substat 1 stays on from tab to tab and hides items without that stat (Death Dealer Ray,
+    2026-12-06: Attack from the helmet left the armor list empty)."""
+    items, ordered, target, ctx = setup
+    fits = _screen(_cells(ordered[:10]))
+    assert equip.next_step(fits, ctx, "Weapon", sort_now="Speed").kind == "scroll"
+    step = equip.next_step(fits, ctx, "Weapon", sort_now="Attack")  # known to be another stat
+    assert step.what == "sort:open" and "Attack" in step.why
+    # an empty list ("No Equipment matching these conditions"): no squares, or squares read into
+    # the message's background (10 of them, live) that fit nothing
+    ghosts = [dict(c, rank=None, worn=False, set=None, main=None) for c in _cells(ordered[:10])]
+    for shown in (_screen([]), _screen(ghosts)):
+        assert equip.next_step(shown, ctx, "Weapon").what == "sort:open"  # choice not known: check it
+    step = equip.next_step(_screen(ghosts), ctx, "Weapon", sort_now="Speed")  # the right stat: a real mismatch
+    assert step.kind == "stop"
+
+
+def test_sort_seen_follows_the_substat_1_choice():
+    unknown = equip.SORT_UNKNOWN
+    popup = {"stat": "Attack", "picked": True, "descending": True}
+    assert equip.sort_seen(_screen([], sort_popup=popup), unknown) == "Attack"
+    assert equip.sort_seen(_screen([], sort_popup={"stat": None, "picked": True}), "Speed") is None
+    assert equip.sort_seen(_screen([], sorted_by_stat=False), "Speed") is None
+    assert equip.sort_seen(_screen([]), "Speed") == "Speed"  # a stat on the button: still that one
+    assert equip.sort_seen(_screen([]), None) == unknown  # was All, now a stat: changed by someone
+    assert equip.sort_seen(_screen([], covered=True), "Speed") == "Speed"
+
+
 def test_scrolls_to_the_item_then_clicks_it(setup):
     items, ordered, target, ctx = setup
     step = equip.next_step(_screen(_cells(ordered[:10])), ctx, "Weapon")  # target in row 3, rows 1-2 shown
@@ -196,6 +224,27 @@ def test_live_run_does_every_step_and_stops_before_change(setup, monkeypatch):
     assert ("click", equip.CHANGE_AT[0], equip.CHANGE_AT[1]) not in inp.log  # never pressed Change
     assert st["state"] == "stopped" and "Press Change" in st["log"][-1]["why"] and st["log"][-1]["by"] == "you"
     assert st["notchesPerRow"] == 2.0  # learned: this game scrolls half a row per notch
+
+
+def test_live_run_changes_a_substat_choice_that_empties_the_list(setup, monkeypatch):
+    items, ordered, target, ctx = setup
+    game = FakeGame(items, target)
+    game.tab, game.sort = "Weapon", "Attack"  # left on by another slot: no weapon has Attack
+    ghosts = [dict(c, rank=None, worn=False, set=None, main=None) for c in _cells(ordered[:10])]
+    screen = game.screen
+
+    def read(img=None):  # the empty list's message read as squares that fit nothing (live)
+        s = screen(img)
+        if not game.ordered() and not game.popup:
+            s.cells = _screen(ghosts).cells
+        return s
+
+    e, inp = _equipper(game, ctx)
+    e._read = read
+    monkeypatch.setattr(equip, "USER_TIMEOUT", 0.0)
+    e.run()
+    assert game.sort == "Speed" and game.selected is target and e._sort_now == "Speed"
+    assert e.status()["log"][-1]["kind"] == "change"
 
 
 def test_live_run_finishes_when_the_user_presses_change(setup):
