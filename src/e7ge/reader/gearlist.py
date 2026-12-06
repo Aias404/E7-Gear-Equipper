@@ -48,10 +48,12 @@ class Cell:
     set: str | None = None  # e.g. "SpeedSet"
     main: str | None = None  # the main stat value as written, e.g. "525" or "65%"
     empty: bool = False
+    selected: bool = False  # the pale yellow frame of the selected square
 
     def as_dict(self) -> dict:
         return {"row": self.row, "col": self.col, "box": [round(v) for v in self.box], "rank": self.rank,
-                "worn": self.worn, "set": self.set, "main": self.main, "empty": self.empty}
+                "worn": self.worn, "set": self.set, "main": self.main, "empty": self.empty,
+                "selected": self.selected}
 
 
 @dataclass
@@ -117,7 +119,8 @@ def read_screen(img) -> GearListScreen:
     if screen.sort_popup is None:  # the open list covers the top rows of the grid
         screen.cells = read_cells(img, sc)
     screen.picks = read_picks(img, sc)
-    screen.details = read_details(img, sc)
+    # A selected square is a sign, not read by OCR, that the left panel shows an item's details
+    screen.details = read_details(img, sc, selected=any(c.selected for c in screen.cells))
     if screen.details is None:  # the details panel takes the place of the hero's gear and stats
         screen.hero_panel = read_hero_panel(img, sc)
     return screen
@@ -416,7 +419,27 @@ def _read_cell(img, sc, cell: Cell) -> None:
     cell.rank = _rank(patches)
     cell.worn = _has_portrait(img, sc, x0, yb)
     cell.set = _set_of(_crop(img, (x1 - sc(38), yb - sc(72), x1 + sc(4), yb - sc(30))), sc)
+    cell.selected = _selected(img, sc, cell)
     del np
+
+
+SELECTED_MIN = 0.6  # share of rows with frame pixels, on both sides (seen: 0.8-0.96 selected, at most 0.1 not)
+
+
+def _selected(img, sc, cell: Cell) -> bool:
+    """The selected square has a thin pale yellow frame just outside its dark one (2-3 px, about
+    BGR 170 220 215; measured on Aubade Ludwig, Death Dealer Ray and Faithless Lidica, 2026-12-06).
+    Each side strip must show it on most rows."""
+    x0, _, x1, yb = cell.box
+    ya, yb2 = max(0, int(yb - sc(110))), int(yb - sc(20))
+    for xa, xb in ((x0 - sc(9), x0 - sc(1)), (x1 + sc(1), x1 + sc(9))):
+        part = img[ya:yb2, max(0, xa):max(0, xb)].astype(int)
+        if part.size == 0:
+            return False
+        b, g, r = part[:, :, 0], part[:, :, 1], part[:, :, 2]
+        if float(((g > 150) & (r > 150) & (r > b + 20)).any(axis=1).mean()) < SELECTED_MIN:
+            return False
+    return True
 
 
 def _background(part):
@@ -571,8 +594,9 @@ def _stat_label(label: str) -> str | None:
     return None
 
 
-def read_details(img, sc=None) -> dict | None:
+def read_details(img, sc=None, selected: bool = False) -> dict | None:
     """The selected item's details panel, or None when no item is selected.
+    `selected`: a square of the grid shows the selection frame (see parse_details).
 
     Windows' OCR finds the lines (labels, name, set, wearer); each stat value is then read again
     with the recognizer, because Windows' OCR misreads values with a % sign ("7%" as "70/0").
@@ -588,7 +612,7 @@ def read_details(img, sc=None) -> dict | None:
         text, conf = rec.read_line(piece)
         return text if conf >= 0.8 else None
 
-    return parse_details([(ln.text, ln.x, ln.cy, ln.right) for ln in lines], sc.s, value_at)
+    return parse_details([(ln.text, ln.x, ln.cy, ln.right) for ln in lines], sc.s, value_at, selected)
 
 
 def _number(text: str | None):
@@ -598,18 +622,20 @@ def _number(text: str | None):
     return (float(m.group(1)), bool(m.group(2))) if m else None
 
 
-def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
+def parse_details(lines: list, s: float = 1.0, value_at=None, selected: bool = False) -> dict | None:
     """Parse the details panel from OCR lines [(text, x, center y, right x)] in panel pixels.
 
     `s` is the capture's scale against 1493 × 840. `value_at(y)` re-reads the value on the
-    right at height y; without it the OCR's own value lines are used.
+    right at height y; without it the OCR's own value lines are used. `selected`: a grid square
+    shows the selection frame, so "Equipment Score" alone marks the panel when OCR missed both
+    the rank and the slot (rank, slot and name are then None; the stats are still read and checked).
     """
     def clean(t):
         return re.sub(r"[^a-z ]", "", t.lower()).strip()
 
     # The rank on its own line, or with the slot after it when both fit ("Epic Armor", seen on a
     # real capture); a stray mark from the item art may come before it ("a Heroic").
-    rank_re = re.compile(r"(?:^|\s)(" + "|".join(RANKS) + r")(?:\s+(?:" + "|".join(SLOTS) + r"))?$")
+    rank_re = re.compile(r"(?:^|[^A-Za-z])(" + "|".join(RANKS) + r")(?:\s+(?:" + "|".join(SLOTS) + r"))?$")
     rank_line = next(((m.group(1), x, y) for t, x, y, r in lines if (m := rank_re.search(t.strip()))), None)
     if rank_line is None:  # the red rank word over the red art can be missed ("Epic" over Yufine's
         # weapon, live 2026-12-05): the slot on a line of its own marks the place, the rank stays unknown
@@ -617,7 +643,7 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
         rank_line = next(((None, x, y) for t, x, y, r in lines
                           if clean(t) in {g.lower() for g in SLOTS} and x >= 120 * s and y < 150 * s), None)
     score_y = next((y for t, x, y, r in lines if "equipment score" in t.lower()), None)
-    if rank_line is None or score_y is None:
+    if score_y is None or (rank_line is None and not selected):
         return None
     gear = next((g for g in SLOTS for t, *_ in lines if clean(t).endswith(g.lower())), None)
     values = [(t, y) for t, x, y, r in lines if x >= 200 * s and _number(t)]
@@ -659,10 +685,11 @@ def parse_details(lines: list, s: float = 1.0, value_at=None) -> dict | None:
             names = [t.strip() for t, x, y, r in sorted(lines, key=lambda v: v[2])
                      if y > lv[1] + 8 * s and x > lv[0] - 20 * s]
             worn_by = " ".join(names) or None
-    name_lines = [t.strip() for t, x, y, r in sorted(lines, key=lambda v: v[2])
+    name_lines = [] if rank_line is None else [
+                  t.strip() for t, x, y, r in sorted(lines, key=lambda v: v[2])
                   if rank_line[2] < y < (min((v[2] for v in lines if clean(v[0]).endswith((gear or "?").lower())),
                                              default=rank_line[2]) + 70 * s)
                   and x >= rank_line[1] - 5 * s and not clean(t).endswith((gear or "?").lower())]
-    return {"rank": rank_line[0].strip() if rank_line[0] else None, "gear": gear, "name": " ".join(name_lines) or None,
+    return {"rank": rank_line[0].strip() if rank_line and rank_line[0] else None, "gear": gear, "name": " ".join(name_lines) or None,
             "main": stats[0] if stats else None, "substats": stats[1:5], "set": set_name,
             "wornBy": worn_by, "equipped": equipped}

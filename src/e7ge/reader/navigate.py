@@ -52,6 +52,8 @@ FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button
     ("Grade", (520, 435, 580, 477), (550, 456)),
 )
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
+CARD_PITCH = 69  # name to name of two cards in the hero list (captures of 2026-12-06)
+CARD_DY = 20  # a duplicate's card is clicked this far below its name: a card half under the one above shows only its lower part
 # The lobby (captures of 2026-12-05). The menu button is four blue squares; with the menu open it's a blue ✖.
 MENU_ICON = (1395, 0, 1493, 80)  # where the button lies (the icon itself is ~39 px wide)
 MENU_AT = (1440, 37)
@@ -59,8 +61,11 @@ MENU_GRID = (1030, 110, 1475, 640)  # the open menu's icons with their names und
 MENU_ICON_ABOVE = 38  # an icon's middle lies this far above the middle of its name
 WAKE_AT = (746, 420)  # a lobby left alone hides its buttons until it's tapped once: the middle is fine (user)
 PLACEHOLDER = "selecttoenter"  # the empty search box says "Select to enter"
+REREADS = 1  # the box reads empty right after typing (seen on Belian, 2026-12-06): look again this often, then press Search
 
 TITLE = (0, 0, 680, 80)  # wider than gearlist.TITLE: a long hero name runs past the ? icon
+TITLE_NAME_X = 70  # the hero's name starts right of the "<" (27-59), at ~81
+TITLE_GAP = 25  # a wider gap of dark columns ends the name (the ? icon lies ~75 px after it)
 MAX_SAME = 3
 UNKNOWN_LOOKS, UNKNOWN_PAUSE = 10, 0.5  # an unknown screen for ~5 s (a transition is shorter) stops the run
 WAKE_AFTER = 3  # unknown looks in a row before the one tap in the middle (a quiet lobby hides its buttons)
@@ -167,6 +172,15 @@ def read_nav(img, read_gear=None) -> NavScreen:
     sc = gearlist._Scale(w, h)
     scale = max(1.0, 1.5 / sc.s)
     title = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(TITLE)), scale=scale))
+    if not any(len(w) > 1 for w in _words(title)):
+        # Windows OCR often finds nothing in the wide box when the name is one short word ("Lilias", live
+        # 2026-12-06): read the name alone again, cut to its white letters, dark on light and larger.
+        name = title_crop(img, sc)
+        for part in ([name, (name > 127).astype("uint8") * 255] if name is not None else []):  # grey, then black/white
+            again = " ".join(line.text for line in ocr.read(part, scale=scale + 0.5))
+            if any(len(w) > 1 for w in _words(again)):
+                title = f"< {again}"
+                break
     if "manage equipment" in title.lower():
         return NavScreen(w, h, "gear_list", title, gear=(read_gear or gearlist.read_screen)(img))
     page = lit_page(img, sc)
@@ -190,6 +204,30 @@ def read_nav(img, read_gear=None) -> NavScreen:
     shown.cards.sort(key=lambda c: c[2])
     shown.no_heroes = "noheroes" in match._norm(" ".join(c[0] for c in shown.cards))
     return shown
+
+
+def title_crop(img, sc):
+    """The hero's name top left, cut to the extent of its white letters (padded), as dark text on a
+    light background. None when nothing white lies right of the "<"."""
+    import numpy as np
+    x0, y0, _, _ = box = sc.box(TITLE)
+    part = gearlist._crop(img, box)
+    white = _white(part[:, :, 0].astype(int), part[:, :, 1].astype(int), part[:, :, 2].astype(int))
+    cols = np.nonzero(white.sum(axis=0) >= 2)[0]
+    cols = cols[cols >= sc(TITLE_NAME_X)]
+    if not len(cols):
+        return None
+    left = right = int(cols[0])
+    for x in cols[1:]:
+        if x - right > sc(TITLE_GAP):
+            break
+        right = int(x)
+    rows = np.nonzero(white[:, left:right + 1].any(axis=1))[0]
+    pad = sc(16)  # Windows OCR wants a margin round the text
+    top, bottom = max(0, int(rows[0]) - pad), int(rows[-1]) + pad + 1
+    name = part[top:bottom, max(0, left - pad):right + pad + 1]
+    gray = 255 - name.min(axis=2)  # white letters → dark, the dark bar → light
+    return np.repeat(gray[:, :, None], 3, axis=2)
 
 
 def read_filter_window(img, sc) -> list:
@@ -266,6 +304,34 @@ class Goal:
     card_clicked: bool = False  # the card `pick` was clicked
     twins: int = 1  # units with this name (duplicates): then a card is always clicked
     filters_ok: bool = False  # the filter window was gone through: a white filter icon no longer counts
+    typed: bool = False  # the app cleared the box and typed the name (and hasn't cleared or searched since)
+    rereads: int = 0  # looks at a box that read empty since the name was typed
+    alone: bool = False  # no other hero owned has a name holding this one: a list filtered by it shows only these cards
+
+
+def _edits(a: str, b: str) -> int:
+    """Levenshtein distance."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+def search_holds(read: str, name: str, typed: bool = False) -> bool:
+    """Whether the search box, as read, holds this name. Once the app typed it itself (`typed`), OCR's
+    slips are allowed: a stray letter or two before or after it (the cursor: "i Notos") and a misread
+    letter ("crieren" for Frieren, live 2026-12-06); the search's result is checked anyway."""
+    got, want = match._norm(read), match._norm(name)
+    if not got or not want:
+        return False
+    if got == want:
+        return True
+    if not typed:
+        return False
+    return any(_edits(got[i:len(got) - j], want) <= 1 + len(want) // 8 for i in range(3) for j in range(3)
+               if len(got) - i - j > 0)
 
 
 def nav_step(shown: NavScreen, goal: Goal) -> Step:
@@ -303,10 +369,15 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
 
     if shown.popup:
         if not shown.text:
+            if goal.typed:  # just typed, yet read empty: never type on top of it
+                if goal.rereads < REREADS:
+                    return Step("wait", "The search box reads empty right after typing: look again.", "search:reread")
+                return click(GO_AT, "search:go", f"Press Search (the box can't be read; it should say {goal.name}, "
+                                                 "the result is checked).")
             st = click(INPUT_AT, "search:type", f"Type {goal.name} into the search box.")
-            st.kind = "type"
+            st.kind = "type"  # the box is cleared first (it can hold text that reads empty)
             return st
-        if match._norm(shown.text) == match._norm(goal.name):
+        if search_holds(shown.text, goal.name, goal.typed):
             return click(GO_AT, "search:go", "Press Search.")
         return click(CLEAR_AT, "search:clear", f"Clear the search box (it says {shown.text}).")
 
@@ -320,9 +391,17 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
     # In a list filtered by the whole name every card holds it, so the start of the name is enough there.
     cards = [c for c in shown.cards if name_is(c[0], goal.name) or
              (goal.searched and shown.filtered and name_starts(c[0], goal.name))]
+    if goal.twins > 1 and goal.alone and goal.searched and shown.filtered and not shown.no_heroes:
+        cards = card_rows(shown, goal.twins)  # every card is one of them, whatever OCR made of its name
     if len(cards) > goal.pick:
         _, x, y = cards[goal.pick]
+        if goal.twins > 1:
+            y += sc(CARD_DY)
         nth = f" (number {goal.pick + 1} of the heroes with that name)" if goal.pick or len(cards) > 1 else ""
+        if goal.card_clicked:  # clicked, yet the title doesn't name the hero (or wasn't read): once more
+            return Step("click", f"Click {goal.name}'s card again{nth}: the title top left doesn't read "
+                                 f"{goal.name} yet (read: {shown.title.strip('< ') or 'nothing'}).",
+                        f"card:{goal.pick}", x, y)
         return Step("click", f"Click {goal.name}'s card in the hero list{nth}.", f"card:{goal.pick}", x, y)
     if shown.no_heroes and (goal.searched or not shown.filtered):
         if shown.filter_on:
@@ -339,6 +418,27 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
                         sc(CARDS_SCROLL_AT[0]), sc(CARDS_SCROLL_AT[1]), notches=2)
         return click(SEARCH_AT, "search:cancel", "Clear the earlier search (Cancel).")
     return click(SEARCH_AT, "search:open", "Open Search.")
+
+
+def _level_line(text: str) -> bool:
+    """A card's lower line ("Max", "Lv. 50" with icons read as letters), or a stray bit of an icon."""
+    norm = match._norm(text)
+    return norm.startswith(("max", "lv")) or sum(ch.isalpha() for ch in norm) < 3
+
+
+def card_rows(shown: NavScreen, count: int) -> list:
+    """The cards of a list filtered by a name only `count` heroes have: one per name line, read or not.
+    A card half under the one above it reads as garbage (Boss Arunka live 2026-12-06: "ouso hijunr,a"),
+    so names aren't needed. Lines closer than a card's height to the last are the same card; a card
+    whose name wasn't read at all is put a card's height below the one above it."""
+    sc = gearlist._Scale(shown.width, shown.height)
+    rows = []
+    for c in shown.cards:
+        if not _level_line(c[0]) and (not rows or c[2] - rows[-1][2] >= sc(CARD_PITCH * 0.8)):
+            rows.append(c)
+    while rows and len(rows) < count and rows[-1][2] + sc(CARD_PITCH) < sc(CARDS[3]):
+        rows.append(("", rows[-1][1], rows[-1][2] + sc(CARD_PITCH)))
+    return rows[:count]
 
 
 def unit_signature(items: list, unit_id: str) -> dict:
@@ -383,14 +483,15 @@ def build_complete(hero: dict) -> bool:
 
 def heroes_to_change(heroes: list) -> list:
     """Overview heroes with a complete build (six planned pieces) and planned gear that can be put on
-    in the game now (in the inventory or on another hero), and who are in the scan."""
-    return [h for h in heroes if h.get("unitId") and build_complete(h)
+    in the game now (in the inventory or on another hero), and who are in the scan. An unlevelled
+    copy of a hero owned several times (`spare`) is never equipped (the user, 2026-12-06)."""
+    return [h for h in heroes if h.get("unitId") and build_complete(h) and not h.get("spare")
             and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
 
 
 def incomplete_to_change(heroes: list) -> list:
     """The heroes `heroes_to_change` leaves out only because their build has fewer than six pieces."""
-    return [h for h in heroes if h.get("unitId") and not build_complete(h)
+    return [h for h in heroes if h.get("unitId") and not build_complete(h) and not h.get("spare")
             and any(s.get("status") in ("on_other_hero", "in_inventory") for s in h.get("slots") or [])]
 
 
@@ -426,6 +527,7 @@ class Fleet:
         self._filters_ok = False  # the filter window was set to show every hero during this run
         self._woke = False  # the middle of the screen was tapped once (a lobby left alone hides its buttons)
         self._img = None
+        self._shown = None  # the last reading
         self._frame = None
         heroes = []
         for key in self._keys:
@@ -549,6 +651,9 @@ class Fleet:
         from e7ge.reader.equip import Stop
         ctx = self._context(key)
         name = ctx.hero["name"]
+        if ctx.hero.get("spare"):
+            self._hero(n, state="failed", message=f"{ctx.hero['displayName']} isn't levelled: another {name} is.")
+            return False
         twins = {u: unit_signature(ctx.items, u) for u, nm in ctx.unit_names.items()
                  if nm and match._norm(nm) == match._norm(name)}
         self._hero(n, state="going", message=f"Going to {ctx.hero['displayName']}.")
@@ -558,6 +663,7 @@ class Fleet:
             if self._stop.is_set():  # the page's Stop: the whole run ends (finally marks the hero stopped)
                 raise
             self._hero(n, state="failed", message=str(e))
+            self._tidy()
             return False
         self._hero(n, state="equipping", message=None)
         self._runs[n] += 1
@@ -586,6 +692,10 @@ class Fleet:
         """Reach the hero's Manage Equipment screen (the right one of duplicates)."""
         from e7ge.reader.equip import Stop
         goal = Goal(ctx.hero["name"], twins=max(1, len(twins)), filters_ok=self._filters_ok)
+        # The game's search finds names holding the text: with no other such hero, every card found is one of these.
+        want = match._norm(goal.name)
+        holding = {match._norm(nm) for nm in ctx.unit_names.values() if nm and want in match._norm(nm)}
+        goal.alone = holding <= {want}
         if len(twins) > 1:  # start with the card this unit had last time, else one not known to be another's
             known = {u: p for u, p in self._picks.items() if u in twins}
             goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
@@ -652,9 +762,14 @@ class Fleet:
             tries[key] += 1
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
             if tries[key] > limit:
+                if step.what.startswith("card:") and goal.card_clicked:
+                    raise Stop(f"Clicked {goal.name}'s card {limit} times, but the title top left never read "
+                               f"{goal.name} (read: {shown.title.strip('< ') or 'nothing'}). Skipped this hero.")
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
             if step.kind == "wait":
-                self._wait(0.3)
+                if step.what == "search:reread":
+                    goal.rereads += 1
+                self._wait(0.3 if step.what != "search:reread" else 0.6)
                 continue
             self._act(step, goal)
             self._log(step, "app")
@@ -667,9 +782,15 @@ class Fleet:
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
         elif step.kind == "type":
+            sc = gearlist._Scale(self._img.shape[1], self._img.shape[0])  # the capture just read
+            self._inp.click(sc(CLEAR_AT[0]), sc(CLEAR_AT[1]))  # never type on top of text the reader missed
+            self._wait(0.2)
             self._inp.click(step.x, step.y)
             self._wait(0.3)
             self._inp.type_text(goal.name)
+            goal.typed, goal.rereads = True, 0
+        if step.what in ("search:clear", "search:go"):
+            goal.typed, goal.rereads = False, 0
         if step.what == "filter:close":
             goal.filters_ok = self._filters_ok = True
         if step.what == "search:go":
@@ -691,11 +812,26 @@ class Fleet:
             last = sig
             self._wait(0.1)
         self._img = img
-        shown = self._read(img)
+        shown = self._shown = self._read(img)
         step = nav_step(shown, goal)
         self._show(img, step)
         self._keep(img, shown, step)
         return shown, step
+
+    def _tidy(self) -> None:
+        """After giving up on a hero: leave the search box empty for the next one."""
+        shown = self._shown
+        if shown is None or not shown.popup or self._img is None:
+            return
+        try:
+            sc = gearlist._Scale(self._img.shape[1], self._img.shape[0])
+            step = Step("click", "Clear the search box for the next hero.", "search:clear", sc(CLEAR_AT[0]),
+                        sc(CLEAR_AT[1]))
+            self._act(step, Goal(""))
+            self._log(step, "app")
+            self._wait(0.3)
+        except Exception:  # noqa: BLE001  a user stop is latched and stops the run at the next look
+            pass
 
     def _keep(self, img, shown: NavScreen, step: Step) -> None:
         if self._save_dir is None or self._saved >= 400:

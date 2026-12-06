@@ -456,3 +456,30 @@ def test_parse_details_when_the_rank_word_is_missed():
 def test_a_slot_word_elsewhere_is_not_a_details_panel():
     lines = [("Weapon", 30, 400, 100), ("Equipment Score", 33, 373, 201)]  # not beside the item's picture
     assert gearlist.parse_details(lines) is None
+
+
+def test_parse_details_with_nothing_but_the_score_when_a_square_is_selected():
+    """Aubade Ludwig's Epic weapon (live 2026-12-06): red "Epic" and "Weapon" over red art, both missed.
+    With a grid square showing the selection frame, "Equipment Score" marks the panel; stats still read."""
+    lines = [ln for ln in PANEL if ln[0] not in ("Epic", "Weapon")]
+    assert gearlist.parse_details(lines) is None  # without the frame: not enough to call it a panel
+    d = gearlist.parse_details(lines, selected=True)
+    assert d["rank"] is None and d["gear"] is None and d["name"] is None
+    assert d["main"] == {"type": "Attack", "value": 525.0} and len(d["substats"]) == 4
+    assert gearlist.parse_details([("Attack", 30, 183, 140), ("525", 290, 183, 345)], selected=True) is None
+    # "+15" and the rank run together on one OCR line
+    assert gearlist.parse_details([("+15Epic", 110, 30, 185)] + PANEL[1:])["rank"] == "Epic"
+
+
+def test_selected_square_is_seen_by_its_frame():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    img = np.full((840, 1493, 3), (60, 30, 20), np.uint8)
+    sc = gearlist._Scale(1493, 840)
+    cell = gearlist.Cell(0, 2, (1098, 499, 1201, 631))
+    assert not gearlist._selected(img, sc, cell)
+    img[495:635, 1092:1094] = (168, 218, 217)  # pale yellow frame, left and right
+    assert not gearlist._selected(img, sc, cell)  # one side isn't enough
+    img[495:635, 1204:1206] = (168, 218, 217)
+    assert gearlist._selected(img, sc, cell)
+    assert gearlist.Cell(0, 2, (1098, 499, 1201, 631), selected=True).as_dict()["selected"] is True

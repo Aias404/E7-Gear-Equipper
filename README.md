@@ -45,7 +45,7 @@ On a hero's page, the **Equip in game** box has these buttons:
 
 ### Many heroes at once
 
-**☰ Menu → Equip several heroes…** lists every hero with gear to put on. Untick the ones to leave alone, open the game on the lobby, the hero screen or any Manage Equipment screen, and press **Start**. The app finds each hero with the game's Search, equips it and goes on to the next. If two heroes have the same name, it tells them apart by the gear they wear. If a filter is on in the game's hero list, it sets Element, Class and Grade back to *All*. Builds with fewer than 6 pieces in Fribbels are left out; use **Equip** on the hero's page for those.
+**☰ Menu → Equip several heroes…** lists every hero with gear to put on. Untick the ones to leave alone, open the game on the lobby, the hero screen or any Manage Equipment screen, and press **Start**. The app finds each hero with the game's Search, equips it and goes on to the next. If two heroes have the same name, it tells them apart by the gear they wear. A spare copy that was never levelled (plain stars, max level 50) is skipped when you have a levelled one. If a filter is on in the game's hero list, it sets Element, Class and Grade back to *All*. Builds with fewer than 6 pieces in Fribbels are left out; use **Equip** on the hero's page for those.
 
 ![The Equip several heroes page](docs/images/several-heroes.png)
 

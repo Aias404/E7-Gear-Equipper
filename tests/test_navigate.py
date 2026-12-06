@@ -34,6 +34,27 @@ def _gear(hero, panel=None, covered=False):
     return NavScreen(1493, 840, "gear_list", "Manage Equipment", gear=g)
 
 
+def test_search_box_reading_allows_ocr_slips_once_the_app_typed_the_name():
+    assert navigate.search_holds("Ran", "Ran") and not navigate.search_holds("", "Ran")
+    assert not navigate.search_holds("crieren", "Frieren")  # maybe left over: only the exact name
+    assert navigate.search_holds("crieren", "Frieren", typed=True)  # seen live 2026-12-06
+    assert navigate.search_holds("i Notos", "Notos", typed=True) and navigate.search_holds("Notos|", "Notos", True)
+    assert not navigate.search_holds("BelianBelian", "Belian", typed=True)
+    assert not navigate.search_holds("BelianConqueror Lilias", "Conqueror Lilias", typed=True)
+    assert not navigate.search_holds("Zio", "Ran", typed=True)
+
+
+def test_a_typed_name_is_never_typed_again_on_top():
+    goal = Goal("Frieren", typed=True)
+    assert nav_step(_hero(popup=True, text="crieren"), goal).what == "search:go"
+    assert nav_step(_hero(popup=True, text="crieren"), Goal("Frieren")).what == "search:clear"
+    # the box reads empty right after typing (Belian, 2026-12-06): look again, then press Search anyway
+    step = nav_step(_hero(popup=True, text=""), goal)
+    assert (step.kind, step.what) == ("wait", "search:reread")
+    goal.rereads = navigate.REREADS
+    assert nav_step(_hero(popup=True, text=""), goal).what == "search:go"
+
+
 def test_from_manage_equipment_back_to_the_hero_screen_or_arrived():
     assert nav_step(_gear("Aki"), Goal("Ran")).what == "back"
     assert nav_step(_gear("Ran"), Goal("Ran")).kind == "arrived"
@@ -65,6 +86,21 @@ def test_duplicates_always_click_a_card():
     shown = _hero("Zio", filtered=True, cards=["Zio", "Zio"])
     assert nav_step(shown, Goal("Zio", searched=True, twins=2)).what == "card:0"
     assert nav_step(shown, Goal("Zio", searched=True, twins=2, card_clicked=True)).what == "manage"
+
+
+def test_duplicates_in_a_filtered_list_count_by_card_not_by_name():
+    """Boss Arunka live 2026-12-06: the second card lies half under the first and its name reads as
+    garbage. In a list filtered by a name no other hero has, every card is one of them."""
+    shown = NavScreen(1493, 840, "hero", "< Boss Arunka", page=1, filtered=True,
+                      cards=[("Boss Arunka", 1272, 305), ("ouso hijunr,a", 1290, 380), ("Maxo", 1230, 417)])
+    goal = Goal("Boss Arunka", pick=1, searched=True, twins=2, alone=True)
+    step = nav_step(shown, goal)
+    assert (step.what, step.x, step.y) == ("card:1", 1290, 380 + navigate.CARD_DY)
+    assert nav_step(shown, Goal("Boss Arunka", pick=1, searched=True, twins=2)).kind == "stop"  # others hold it
+    shown.cards = [("Boss Arunka", 1272, 305), ("Maxo", 1230, 349)]  # the second name not read at all
+    step = nav_step(shown, goal)
+    assert (step.what, step.y) == ("card:1", 305 + navigate.CARD_PITCH + navigate.CARD_DY)
+    assert len(navigate.card_rows(shown, 5)) == 5 and navigate.card_rows(shown, 1) == shown.cards[:1]
 
 
 def test_after_the_card_the_gearing_page_then_manage_equipment():
@@ -194,7 +230,7 @@ class NavGame:
             self.page = navigate.PAGE_ICON_Y.index(y)
             return
         for n, k in enumerate(self.cards()[:6]):
-            if (x, y) == (1300, 310 + 70 * n):
+            if x == 1300 and y in (310 + 70 * n, 310 + 70 * n + navigate.CARD_DY):  # duplicates: lower
                 self.current = k
                 return
         raise AssertionError(f"click on nothing at {x}, {y}")
@@ -223,7 +259,7 @@ class NavInput:
     def type_text(self, text):
         assert self.game.popup and self.game.focused
         self.log.append(("type", text))
-        self.game.text = text
+        self.game.text += text  # the game adds to what the box holds
 
 
 class FakeEquipper:
@@ -295,6 +331,35 @@ def test_goes_from_hero_to_hero_and_picks_the_right_duplicate():
     assert [h["state"] for h in st["heroes"]] == ["done", "done", "done"]
     assert ("type", "Ran") in inp.log and ("type", "Zio") in inp.log
     assert inp.log.count(("type", "Zio")) == 1  # the second Zio was still in the filtered list
+
+
+def test_a_duplicate_whose_card_name_reads_as_garbage_is_found():
+    heroes = [("Aki", "a1", SIG), ("Boss Arunka", "b1", _sig(Weapon=("Epic", "speed"))),
+              ("Boss Arunka", "b2", _sig(Weapon=("Heroic", "critical"))), ("Arunka", "c1", SIG)]
+    game = NavGame(heroes, at=0)
+    plain = game.read
+
+    def read(img=None):
+        shown = plain(img)
+        shown.cards = [(t if n == 0 else "ouso hijunr,a", x, y) for n, (t, x, y) in enumerate(shown.cards)]
+        return shown
+
+    game.read = read
+    fleet, inp = _fleet(game, ["u:b2", "u:b1"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:b2", "b2"), ("u:b1", "b1")]
+
+
+def test_an_unlevelled_copy_is_not_equipped():
+    heroes = [("Aki", "a1", SIG), ("Zio", "z1", SIG)]
+    game = NavGame(heroes)
+    fleet, inp = _fleet(game, ["u:z1"])
+    real = fleet._context
+    fleet._context = lambda key: (lambda c: (c.hero.update(spare=True), c)[1])(real(key))
+    fleet.run()
+    assert fleet.status()["heroes"][0]["state"] == "failed" and not game.equipped and not inp.log
 
 
 def test_an_unknown_screen_stops_the_run_and_a_failed_hero_doesnt():
@@ -612,3 +677,115 @@ def test_names_with_words_run_together():
     assert name_starts("Monarch ofthe", "Monarch of the Sword Iseria")
     assert not name_is("Taranor Guard", "Ran") and not name_is("Iseria", "Monarch of the Sword Iseria")
     assert not name_is("Monarch oftheSword Iseria", "Monarch of the Sword")
+
+
+FILLERS = [(f"Filler {n}", f"x{n}", SIG) for n in range(6)]  # the heroes wanted aren't on screen without a search
+
+
+def test_search_box_misread_and_leftover_text():
+    heroes = [("Aki", "a1", SIG)] + FILLERS + [("Belian", "b1", SIG), ("Frieren", "f1", SIG), ("Notos", "n1", SIG)]
+    game = NavGame(heroes)
+    game.text = "Leftover"  # an earlier hero's name the reader can't see
+    plain = game.read
+
+    def misread(img=None):
+        shown = plain(img)
+        if shown.popup and shown.text:
+            shown.text = {"Belian": "", "Frieren": "crieren", "Notos": "i Notos"}.get(shown.text, shown.text)
+        return shown
+
+    fleet, inp = _fleet(game, ["u:b1", "u:f1", "u:n1"])
+    fleet._read = misread
+    fleet.run()
+    st = fleet.status()
+    assert [h["state"] for h in st["heroes"]] == ["done", "done", "done"], st
+    assert game.equipped == [("u:b1", "b1"), ("u:f1", "f1"), ("u:n1", "n1")]
+    for name in ("Belian", "Frieren", "Notos"):
+        assert inp.log.count(("type", name)) == 1
+    # the box is cleared before each typing
+    types = [k for k, e in enumerate(inp.log) if e[0] == "type"]
+    assert all(inp.log[k - 2] == ("click", *navigate.CLEAR_AT) for k in types)
+
+
+def test_giving_up_on_a_hero_leaves_the_search_box_empty():
+    heroes = [("Aki", "a1", SIG)] + FILLERS + [("Belian", "b1", SIG), ("Ran", "r1", SIG)]
+    game = NavGame(heroes)
+    plain = game.read
+
+    def stuck(img=None):  # Belian's search never shows a result: the box is read as something else
+        shown = plain(img)
+        if shown.popup and "Belian" in game.text:
+            shown.text = "Bxxxxxx"
+        return shown
+
+    fleet, inp = _fleet(game, ["u:b1", "u:r1"])
+    fleet._read = stuck
+    fleet.run()
+    st = fleet.status()
+    assert [h["state"] for h in st["heroes"]] == ["failed", "done"], st
+    assert ("type", "Ran") in inp.log and game.equipped == [("u:r1", "r1")]
+    assert any(e["what"] == "search:clear" and "next hero" in e["why"] for e in st["log"])
+
+
+def _title_image(name: str):
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    img = _image(1)
+    img[:80] = (40, 25, 20)  # the dark top bar
+    cv2.line(img, (55, 22), (30, 40), (255, 255, 255), 6)  # the "<"
+    cv2.line(img, (30, 40), (55, 58), (255, 255, 255), 6)
+    cv2.putText(img, name, (81, 55), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3)
+    right = 81 + cv2.getTextSize(name, cv2.FONT_HERSHEY_SIMPLEX, 1.2, 3)[0][0]
+    cv2.circle(img, (right + 95, 40), 20, (255, 255, 255), 3)  # the ? icon
+    return img, right
+
+
+def test_a_short_title_is_read_again_cut_to_the_name(monkeypatch):
+    from e7ge.reader import ocr
+    img, right = _title_image("Lilias")
+    crop = navigate.title_crop(img, gearlist._Scale(1493, 840))
+    h, w = crop.shape[:2]
+    assert crop[0, 0].min() > 200 and crop.min() < 60  # dark text on light
+    assert (right - 81) < w < (right - 81) + 40 and h < 80  # no "<", no "?"
+    seen = []
+
+    def read(im, scale=1.0):  # Windows OCR finds nothing in the wide box, the name alone in the tight one
+        seen.append((im.shape[:2], scale))
+        return [ocr.Line("Lilias", (ocr.Word("Lilias", 5, 5, 60, 20),))] if im.shape[:2] == (h, w) else []
+    monkeypatch.setattr(ocr, "read", read)
+    shown = navigate.read_nav(img)
+    assert shown.title == "< Lilias" and name_is(shown.title, "Lilias")
+    assert seen[1] == ((h, w), 2.0)
+    # a title read the first time isn't read again
+    seen.clear()
+    word = ocr.Word("< Hecate", 5, 5, 60, 20)
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: seen.append(im.shape[:2]) or [ocr.Line("< Hecate", (word,))])
+    assert navigate.read_nav(img).title == "< Hecate" and (h, w) not in seen
+    assert navigate.title_crop(_image(1), gearlist._Scale(1493, 840)) is None  # nothing white
+
+
+def test_exact_title_among_longer_names_and_a_clean_stop_when_it_never_reads():
+    for other in ("Midnight Gala Lilias", "Conqueror Lilias", "< Midnight Gala Lilias"):
+        assert not name_is(other, "Lilias")
+    cards = ["Midnight Gala Lilias", "Conqueror Lilias", "Lilias"]
+    goal = Goal("Lilias", searched=True)
+    step = nav_step(_hero("Midnight Gala Lilias", filtered=True, cards=cards), goal)
+    assert (step.what, step.y) == ("card:0", 450)  # the "Lilias" card, the third one
+    goal.card_clicked = True
+    step = nav_step(_hero("", filtered=True, cards=cards), goal)
+    assert step.what == "card:0" and "again" in step.why and "nothing" in step.why
+    assert nav_step(_hero("Lilias", page=1, filtered=True, cards=cards), goal).what == "manage"
+
+
+def test_a_title_that_never_reads_stops_that_hero_after_a_few_clicks():
+    from e7ge.reader.equip import Stop
+    np = pytest.importorskip("numpy")
+    inp = SimpleNamespace(log=[], check=lambda: None, click=lambda x, y: inp.log.append((x, y)))
+    shown = NavScreen(1493, 840, "hero", "", page=1, filtered=True, cards=[("Lilias", 1300, 310)])
+    ctx = SimpleNamespace(hero={"name": "Lilias", "displayName": "Lilias", "unitId": "l1"}, unit_names={"l1": "Lilias"})
+    now = [0.0]
+    fleet = navigate.Fleet([], lambda k: ctx, None, inp, grab=lambda: (1493, 840, np.zeros((840, 1493, 4), np.uint8).tobytes()),
+                           read=lambda img: shown, clock=lambda: now[0], sleep=lambda t: now.__setitem__(0, now[0] + t))
+    with pytest.raises(Stop, match="never read Lilias"):
+        fleet._go(0, ctx, {})
+    assert len(inp.log) == navigate.MAX_SAME

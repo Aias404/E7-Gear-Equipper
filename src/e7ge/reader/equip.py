@@ -7,7 +7,8 @@ or that the slot is finished, or that it must stop. `Equipper` runs the loop in 
 One Change for all six (user, 2026-12-05): picks made on different tabs add up, the preview in
 the middle shows them, and one Change (and its confirm dialog) equips them all. So the loop first
 picks the planned item slot by slot (`next_step` up to its "change" step), then `change_step`
-presses Change once. If that Change does nothing, the slots go one at a time as before.
+presses Change once. If that Change does nothing (twice: a Steam notification can swallow a
+press), the slots go one at a time as before.
 
 Two modes:
 - "guide": nothing is clicked. Each step is shown (marked on the picture) and the loop waits
@@ -53,7 +54,14 @@ HANDS_OFF = 1.5  # seconds between the game coming to the front and the first st
 START_TIMEOUT = 30.0  # waiting this long for the user to bring the game to the front stops the run
 USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
 AFTER_CHANGE_LOOKS = 10  # readings after Change without the dialog or a result: Change did nothing
+CHANGE_PRESSES = 2  # Change pressed this often without an answer before it counts as "did nothing"
+# A Steam notification ("<friend> is playing …") pops up over the bottom-right corner, where Change is,
+# for a few seconds, and swallows a click there (Faithless Lidica, live 2026-12-06). So a button that
+# doesn't read Change is looked at again every COVERED_WAIT seconds, COVERED_LOOKS times, before stopping.
+COVERED_WAIT = 1.5
+COVERED_LOOKS = 6
 RESUMABLE = ("user", "game")  # who stopped a run that may go on from where it stopped
+SORT_UNKNOWN = "?"  # sort_now: the Substat 1 choice isn't known (None is "All")
 
 
 @dataclass
@@ -83,10 +91,13 @@ def _click(sc, at, what, why, **kw) -> Step:
 
 
 def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str,
-              notches_per_row: float = NOTCHES_PER_ROW, clicked_item: bool = False) -> Step:
+              notches_per_row: float = NOTCHES_PER_ROW, clicked_item: bool = False,
+              sort_now: str | None = SORT_UNKNOWN) -> Step:
     """The one next step for `slot`, from one reading of the screen.
     `clicked_item`: the planned item's square was clicked already (so a different item in the
-    details panel is a ✗, not just the previous selection)."""
+    details panel is a ✗, not just the previous selection).
+    `sort_now`: the Substat 1 choice last seen or picked (`sort_seen`); it stays on when the tab
+    changes, and it hides items without that stat, so another slot's choice can empty the list."""
     sc = gearlist._Scale(shown.width, shown.height)
     hero = ctx.hero
     if not shown.is_gear_list:
@@ -154,14 +165,22 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
 
     if want is not None and shown.sorted_by_stat is False:
         return _click(sc, SUBSTAT1_AT, "sort:open", f"Open Substat 1 to sort by {label}.")
+    # Substat 1 on a stat, but maybe not this slot's one (Death Dealer Ray, live 2026-12-06: Attack
+    # left from the helmet emptied the armor list, "No Equipment matching these conditions").
+    sort_unsure = shown.sorted_by_stat is True and sort_now != want
+    if sort_unsure and sort_now != SORT_UNKNOWN:
+        return _click(sc, SUBSTAT1_AT, "sort:open", f"Substat 1 is still on {stat_label(sort_now) if sort_now else 'All'}"
+                                                    f" from before: open it to sort by {label}.")
     cells = [c.as_dict() for c in shown.cells]
     if not cells:
+        if sort_unsure:  # an empty list: maybe a stat the planned item doesn't have
+            return _click(sc, SUBSTAT1_AT, "sort:open", f"The gear list looks empty: open Substat 1 to sort by {label}.")
         return Step("wait", "No squares read in the gear list yet.", "read-grid")
     ordered = match.orders(ctx.items, slot)[(want or match.NEWEST, True)]
     score, start = match.fit(cells, ordered)
     best = match.find_order(cells, ctx.items, slot, shown.sorted_by_stat)
     if score < 0.5 or (best.get("found") and best["score"] > score + 0.1):
-        if best.get("found") or (want is None) != (shown.sorted_by_stat is False):
+        if best.get("found") or (want is None) != (shown.sorted_by_stat is False) or sort_unsure:
             return _click(sc, SUBSTAT1_AT, "sort:open", f"The list isn't sorted by {label}, highest first: "
                                                         "open Substat 1.")
         return Step("stop", "The squares on screen don't match the scan, so the list can't be followed. "
@@ -173,6 +192,14 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
         x0, y0, x1, y1 = where["box"]
         cy = (max(y0, sc(gearlist.GRID_TOP)) + y1) / 2
         if sc(gearlist.GRID_TOP + CLICK_MARGIN) <= cy <= sc(gearlist.GRID_BOTTOM - CLICK_MARGIN):
+            cx = (x0 + x1) / 2
+            square = next((c for c in shown.cells if c.box[0] <= cx <= c.box[2] and c.box[1] <= cy <= c.box[3]), None)
+            if clicked_item and d is None and square is not None and square.selected:
+                # Another click would unselect it (Aubade Ludwig's Epic weapon, live 2026-12-06): look
+                # again, and stop after a few looks; Change is never pressed without the stats check.
+                return Step("wait", f"The planned {noun} is selected, but its details panel can't be read, "
+                                    "so its stats can't be checked before Change. Select it yourself and try "
+                                    "again, or equip it by hand.", "read-selected")
             return Step("click", f"Click the planned {noun} (row {where['row']}, column {where['col']}).",
                         f"item:{target.ingame_id}", round((x0 + x1) / 2), round(cy), start=start)
         rows = 1 if cy > sc(gearlist.GRID_BOTTOM - CLICK_MARGIN) else -1
@@ -182,6 +209,20 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
     return Step("scroll", f"Scroll {'down' if rows > 0 else 'up'} {abs(rows)} row{'s' if abs(rows) != 1 else ''} "
                           f"to the planned {noun} (row {where['row']}).", "scroll",
                 sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), notches=notches, start=start)
+
+
+def sort_seen(shown: gearlist.GearListScreen, before: str | None) -> str | None:
+    """The Substat 1 choice after this reading, from the one known `before` (SORT_UNKNOWN if not
+    known): the open list shows it; "All" on the button means None; a stat on the button when
+    "All" was known means someone else changed it."""
+    popup = shown.sort_popup
+    if popup is not None:
+        return popup.get("stat") if popup.get("picked") else before
+    if not shown.is_gear_list or shown.covered or shown.sorted_by_stat is None:
+        return before
+    if shown.sorted_by_stat is False:
+        return None
+    return SORT_UNKNOWN if before is None else before
 
 
 def change_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, picked: list,
@@ -300,6 +341,7 @@ class Equipper:
         self.notches_per_row = NOTCHES_PER_ROW
         self._learned = False
         self._unmoved = 0
+        self._sort_now = SORT_UNKNOWN  # the Substat 1 choice: it stays on from tab to tab (`sort_seen`)
         self._paused = False  # live mode: the mouse is the user's (their turn) until the next click
         self._state = {"running": False, "mode": mode, "state": "starting", "slot": None, "step": None,
                        "message": None, "slots": {}, "log": [], "seq": 0, "error": None,
@@ -337,6 +379,7 @@ class Equipper:
         if self._inp is not None:
             self._inp.reset()
         self._paused = False
+        self._sort_now = SORT_UNKNOWN  # the user may have changed it meanwhile
         with self._lock:
             self._state["resumes"] = self._state.get("resumes", 0) + 1
             self._state["log"].append({"kind": "resume", "why": "Resumed.", "slot": self._state.get("slot"),
@@ -459,12 +502,13 @@ class Equipper:
             self._wait(0.1)
         self._img = img
         shown = self._read(img)
+        self._sort_now = sort_seen(shown, self._sort_now)
         if decide is not None:
             step = decide(shown)
             self._show(img, step)
             self._keep(img, shown, step, slot or "all")
             return shown, step
-        step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
+        step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item, self._sort_now)
         done = self._tracker.feed(shown, self._context_now)
         if done is not None and done["slot"] == slot:
             self._equipped_slot = slot
@@ -529,6 +573,7 @@ class Equipper:
         clicked_item = False
         prev_scroll = None
         last_kind = None  # the app's last action in this slot
+        presses = covered = 0  # Change pressed by the app; looks at a button that didn't read Change
         while True:
             shown, step = self._look(slot, clicked_item)
             if prev_scroll is not None:
@@ -569,21 +614,29 @@ class Equipper:
                     self._inp.hand_over()  # the user's turn: their mouse mustn't stop the run
                     self._paused = True
                 self._await_user(slot, step, clicked_item)
+                self._sort_picked(step)
                 if step.kind in ("change", "confirm"):
                     self._changed = slot
                 self._update(state="running")
                 if step.what.startswith("item:"):
                     clicked_item = True
                 continue
+            if step.kind == "change":  # never press a button that isn't Change (e.g. Unequip on a worn item)
+                label = (self._label(self._img) or "").strip()
+                if not any(w in label.lower() for w in ("change", "unequip", "remove")):
+                    covered += 1
+                    self._button_covered(label, covered)
+                    last_kind = None  # a press before this may have landed on what covers it: press again
+                    continue
             tries[step.key if step.kind != "scroll" else ("scroll",)] += 1
             limit = MAX_SCROLLS if step.kind == "scroll" else MAX_SAME
             if tries[step.key if step.kind != "scroll" else ("scroll",)] > limit:
                 raise Stop(f"Tried this {limit} times without the expected result: {step.why}")
-            if step.kind == "change":  # never press a button that isn't Change (e.g. Unequip on a worn item)
-                label = (self._label(self._img) or "").strip()
+            if step.kind == "change":
                 # The game ignores Change on an item the hero already wears (seen 2026-12-05): no dialog,
-                # the item stays selected. So Change pressed and still asked for means it's worn already.
-                worn = last_kind == "change"
+                # the item stays selected. So Change pressed and still asked for means it's worn already;
+                # but a press can also be swallowed (a Steam notification), so that takes CHANGE_PRESSES.
+                worn = last_kind == "change" and presses >= CHANGE_PRESSES
                 if worn or "unequip" in label.lower() or "remove" in label.lower():
                     why = "Change did nothing, so it's on this hero already" if worn else f"the button says {label}"
                     step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} already wears the planned "
@@ -594,8 +647,7 @@ class Equipper:
                         self._state["slots"][slot] = "done"
                     self._log(slot, step, "app")
                     return
-                if "change" not in label.lower():
-                    raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\", so it wasn't pressed.")
+                presses += 1
             if self._paused:  # take the mouse back from the user before the next click
                 self._paused = False
                 self._update(message="Hands off the mouse: the app goes on…")
@@ -604,6 +656,7 @@ class Equipper:
                 self._wait_for_game()
                 continue  # read again: the screen may have changed meanwhile
             self._act(step)
+            self._sort_picked(step)
             last_kind = step.kind
             self._log(slot, step, "app")
             if step.kind in ("change", "confirm"):
@@ -620,7 +673,7 @@ class Equipper:
         self._context_now = self._context()
         self._update(slot=None)
         pressed = dialog_seen = False
-        waits, repicked, tries = 0, set(), Counter()
+        waits, presses, covered, repicked, tries = 0, 0, 0, set(), Counter()
 
         def decide(shown):
             return change_step(shown, self._context_now, picked, pressed)
@@ -658,6 +711,10 @@ class Equipper:
                 if pressed and waits > AFTER_CHANGE_LOOKS:
                     if dialog_seen:
                         raise Stop("The pieces are still picked after the Change dialog: was it cancelled?")
+                    if presses < CHANGE_PRESSES:  # the press may have been swallowed (a Steam notification)
+                        self._log("all", Step("wait", "No answer to Change: pressing it again."), "app")
+                        pressed, waits = False, 0
+                        continue
                     # Change did nothing (the game ignores it on an item the hero wears already):
                     # go through the slots one at a time, which tells those cases apart.
                     with self._lock:
@@ -671,6 +728,12 @@ class Equipper:
                 continue
             if step.kind == "confirm":
                 dialog_seen = pressed = True
+            if step.kind == "change" and self.mode == "live" and self._allow_change:
+                label = (self._label(self._img) or "").strip()
+                if "change" not in label.lower():  # never press a button that isn't Change
+                    covered += 1
+                    self._button_covered(label, covered)
+                    continue
             tries[step.key] += 1
             if tries[step.key] > MAX_SAME:
                 raise Stop(f"Tried this {MAX_SAME} times without the expected result: {step.why}")
@@ -684,10 +747,6 @@ class Equipper:
                 pressed, waits = True, 0
                 self._update(state="running")
                 continue
-            if step.kind == "change":  # never press a button that isn't Change
-                label = (self._label(self._img) or "").strip()
-                if "change" not in label.lower():
-                    raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\", so it wasn't pressed.")
             if self._paused:  # take the mouse back from the user before the next click
                 self._paused = False
                 self._update(message="Hands off the mouse: the app goes on…")
@@ -698,7 +757,19 @@ class Equipper:
             self._act(step)
             self._log("all", step, "app")
             pressed, waits = True, 0
+            if step.kind == "change":
+                presses += 1
             self._wait(SETTLE)
+
+    def _button_covered(self, label: str, n: int) -> None:
+        """The Change button doesn't read Change (`n`th look): something may lie over it, like a Steam
+        notification, which goes away by itself. Wait and look again; stop after COVERED_LOOKS."""
+        if n > COVERED_LOOKS:
+            raise Stop(f"The button where Change should be reads \"{label or 'nothing'}\" (looked {n} times; "
+                       f"something over it, like a Steam notification?), so it wasn't pressed.")
+        self._update(message=f"The Change button reads \"{label or 'nothing'}\": something may lie over it "
+                             f"(a Steam notification?). Waiting for it to go…")
+        self._wait(COVERED_WAIT)
 
     def _record(self, slot: str) -> None:
         """Save the equip in the scan. A failure there is noted, not a reason to stop equipping."""
@@ -707,6 +778,12 @@ class Equipper:
         except Exception as e:  # noqa: BLE001
             with self._lock:
                 self._state["error"] = f"Equipped in the game, but couldn't save it in the scan: {e}"
+
+    def _sort_picked(self, step: Step) -> None:
+        """A Substat 1 option was clicked: the list closes, so remember the choice from the step."""
+        stat = step.what.removeprefix("sort:") if step.what.startswith("sort:") else "open"
+        if stat not in ("open", "close", "down"):
+            self._sort_now = None if stat == "All" else stat
 
     def _act(self, step: Step) -> None:
         if step.kind in ("click", "change", "confirm"):

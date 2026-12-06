@@ -98,14 +98,31 @@ def _greedy_match(votes: dict, allowed=None) -> dict:
     return result
 
 
+def unlevelled(unit: dict) -> bool:
+    """A copy never levelled (user, 2026-12-06: all stars plain and "Lv. Max/50", not 60): no awakening
+    and under 6 stars. The scan has no level, so stars and awakening tell it."""
+    stars = unit.get("stars")
+    return isinstance(stars, int) and stars < 6 and not unit.get("awaken")
+
+
+def spare_units(units: list[dict]) -> set:
+    """Unlevelled copies of a hero owned several times, with a levelled copy of the same name: never
+    linked to the optimizer's hero by itself and never equipped (the user, 2026-12-06)."""
+    levelled = {u["name"] for u in units if not unlevelled(u)}
+    by_name = Counter(u["name"] for u in units)
+    return {u["unitId"] for u in units if by_name[u["name"]] > 1 and u["name"] in levelled and unlevelled(u)}
+
+
 def _link_heroes(units: list[dict], save: Save | None, links: dict) -> dict:
     """optimizer hero ID -> unit ID."""
     if not save:
         return {}
     unit_ids = {u["unitId"] for u in units}
+    spare = spare_units(units)
     by_name: dict[str, list[str]] = defaultdict(list)
     for u in units:
-        by_name[u["name"]].append(u["unitId"])
+        if u["unitId"] not in spare:  # left out of automatic linking; a run never equips it
+            by_name[u["name"]].append(u["unitId"])
     votes = _vote_units(save)
     result: dict[str, str] = {}
     taken: set[str] = set()
@@ -232,6 +249,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     same_name_units = defaultdict(list)
     for u in units:
         same_name_units[u["name"]].append(u["unitId"])
+    spare = spare_units(units)
 
     heroes_out = []
     for e in entries:
@@ -281,6 +299,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "displayName": e["displayName"],
             "nickname": e["nickname"],
             "duplicate": len(same_name_units.get(e["name"], [])) > 1,
+            "spare": uid in spare,  # an unlevelled copy of a hero owned several times: never equipped
             "notScanned": e.get("notScanned", False),
             "stars": e["stars"],
             "awaken": e["awaken"],

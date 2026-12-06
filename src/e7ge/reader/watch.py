@@ -95,7 +95,7 @@ class LiveReader:
             screen.cells = cells
 
         def left():
-            details = gearlist.read_details(img, sc)
+            details = gearlist.read_details(img, sc, selected=any(c.selected for c in screen.cells))
             return details, (gearlist.read_hero_panel(img, sc) if details is None else None)
 
         value, _, pending = self._region("left", img, LEFT, sc, left, True)
