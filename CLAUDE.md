@@ -100,6 +100,8 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - **Every button, badge and setting has a `title`** describing it (user asked 2026-12-05: buttons self-explanatory, more detail on hover). `app.js` turns any `title` into a quick tooltip (`.tip`, a popover so it shows above open dialogs; follows the page's redraws). Give new buttons a title too.
   - Hero page box **Equip in game**: **Equip** (primary, live mode), **Guide me**, **↩ Undo**, **Read screen**. User 2026-12-05: keep the UI short, details go in titles; the Watch button was removed (Guide me covers it; `watch.py` and its API remain).
   - Hero list: search, element/class filters, and sorting; the sorted stat is shown in each row.
+  - Six-slot squares (`slotPips`, 2×3 like the game) on each hero row and in the hero header: green on, brass to equip, green ring ticked done, orange ring storage/missing/not scanned, empty = nothing planned. Builds under 6 pieces show only the squares (no "incomplete" pill); the squares' title explains it.
+  - Look (2026-12-06 polish): ink-navy and brass palette, sentence-case labels (no all-caps), one-line top bar (save file name only, full path in the title), initials under portraits that fail to load, visible focus rings.
   - Gear is laid out like the game: 2 columns × 3 rows, with Weapon/Helmet/Armor on the left and Necklace/Ring/Boots on the right.
   - Rank colours: Epic red, Heroic purple, lower ranks blue.
   - "Done in game" ticks are kept in localStorage.

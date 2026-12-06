@@ -21,7 +21,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 1. **Download** `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and put it in any folder. Nothing to install: double-click it. Windows may warn that it doesn't know the app: **More info → Run anyway**. Right-click it → **Pin to Start** or **Send to → Desktop** for a shortcut.
 2. **Load your gear:** keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself. Was the game already open? Use **☰ Menu → Reload gear**.
 3. **Load your builds:** in Fribbels' optimizer, click **Equip** on the builds you want. The app reads Fribbels' save by itself and picks up changes within a few seconds.
-4. **Pick a hero** on the left. Heroes with gear to put on show **"N to equip"**.
+4. **Pick a hero** on the left. Heroes with gear to put on show **"N to equip"**. The six small squares next to each hero are its gear slots, laid out like in the game: green is on, gold is still to equip, an orange ring can't be equipped yet (storage or not in your gear), an empty square has nothing planned.
 5. **Equip it:** in the game, open that hero's **Manage Equipment** screen. In the app, press **Equip** and let go of the mouse. The app does the six slots and says *Finished: 6 of 6*.
 
 Not sure what a button does? **Hover over it**: every button has a short description.
