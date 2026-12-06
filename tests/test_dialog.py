@@ -221,7 +221,8 @@ def test_another_button_text_stops_before_pressing(setup):
 
 
 def test_change_doing_nothing_means_the_hero_wears_it(setup):
-    """The game ignores Change on an item the hero already wears: no dialog, still selected."""
+    """The game ignores Change on an item the hero already wears: no dialog, still selected.
+    A press can also be swallowed (a Steam notification over Change), so it takes CHANGE_PRESSES."""
     items, ordered, target, ctx = setup
     game = ClickableDialogGame(items, target)
     game.press_change = lambda: None
@@ -231,7 +232,54 @@ def test_change_doing_nothing_means_the_hero_wears_it(setup):
     e.run()
     st = e.status()
     assert st["slots"]["Weapon"] == "done" and recorded == [target] and st["state"] == "finished"
-    assert inp.log.count(("click", *equip.CHANGE_AT)) == 1
+    assert inp.log.count(("click", *equip.CHANGE_AT)) == equip.CHANGE_PRESSES
+
+
+# --- a Steam notification over Change (Faithless Lidica, live 2026-12-06) ---
+
+TOAST = "Knek is playing R.E.P.O."
+
+
+def test_a_swallowed_change_is_pressed_again_not_taken_as_worn(setup):
+    """The first press lands on a notification: nothing happens. That is no proof the hero wears it."""
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    real_press = game.press_change
+    swallowed = []
+    game.press_change = lambda: swallowed.append(1) if not swallowed else real_press()
+    e, inp = _equipper(game, ctx, allow_change=True)
+    recorded = []
+    e._on_equipped = recorded.append
+    e.run()
+    st = e.status()
+    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target]
+    assert inp.log.count(("click", *equip.CHANGE_AT)) == 2 and ("click", *DIALOG["change"]) in inp.log
+    assert not any("already wears" in x["why"] for x in st["log"])
+
+
+def test_waits_while_something_covers_the_change_button(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    reads = []
+    e, inp = _equipper(game, ctx, allow_change=True)
+    e._label = lambda img: (reads.append(1), TOAST if len(reads) <= 2 else "Change")[1]
+    recorded = []
+    e._on_equipped = recorded.append
+    e.run()
+    st = e.status()
+    assert st["state"] == "finished" and st["slots"]["Weapon"] == "done" and recorded == [target]
+    assert inp.log.count(("click", *equip.CHANGE_AT)) == 1 and len(reads) == 3
+
+
+def test_a_change_button_covered_for_good_stops_without_pressing(setup):
+    items, ordered, target, ctx = setup
+    game = ClickableDialogGame(items, target)
+    game.button = TOAST
+    e, inp = _equipper(game, ctx, allow_change=True)
+    e.run()
+    st = e.status()
+    assert st["state"] == "stopped" and st["stoppedBy"] == "check" and "Steam notification" in st["message"]
+    assert ("click", *equip.CHANGE_AT) not in inp.log
 
 
 # --- resuming after a stop (user 2026-12-05: "in case the equipping gets stopped cuz of moving the mouse") ---
