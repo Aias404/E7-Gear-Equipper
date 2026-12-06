@@ -782,7 +782,7 @@ def test_a_title_that_never_reads_stops_that_hero_after_a_few_clicks():
     np = pytest.importorskip("numpy")
     inp = SimpleNamespace(log=[], check=lambda: None, click=lambda x, y: inp.log.append((x, y)))
     shown = NavScreen(1493, 840, "hero", "", page=1, filtered=True, cards=[("Lilias", 1300, 310)])
-    ctx = SimpleNamespace(hero={"name": "Lilias", "displayName": "Lilias", "unitId": "l1"})
+    ctx = SimpleNamespace(hero={"name": "Lilias", "displayName": "Lilias", "unitId": "l1"}, unit_names={"l1": "Lilias"})
     now = [0.0]
     fleet = navigate.Fleet([], lambda k: ctx, None, inp, grab=lambda: (1493, 840, np.zeros((840, 1493, 4), np.uint8).tobytes()),
                            read=lambda img: shown, clock=lambda: now[0], sleep=lambda t: now.__setitem__(0, now[0] + t))
