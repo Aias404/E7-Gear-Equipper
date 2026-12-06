@@ -54,6 +54,7 @@ START_TIMEOUT = 30.0  # waiting this long for the user to bring the game to the 
 USER_TIMEOUT = 180.0  # waiting this long for the user to do a step stops the run
 AFTER_CHANGE_LOOKS = 10  # readings after Change without the dialog or a result: Change did nothing
 RESUMABLE = ("user", "game")  # who stopped a run that may go on from where it stopped
+SORT_UNKNOWN = "?"  # sort_now: the Substat 1 choice isn't known (None is "All")
 
 
 @dataclass
@@ -83,10 +84,13 @@ def _click(sc, at, what, why, **kw) -> Step:
 
 
 def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str,
-              notches_per_row: float = NOTCHES_PER_ROW, clicked_item: bool = False) -> Step:
+              notches_per_row: float = NOTCHES_PER_ROW, clicked_item: bool = False,
+              sort_now: str | None = SORT_UNKNOWN) -> Step:
     """The one next step for `slot`, from one reading of the screen.
     `clicked_item`: the planned item's square was clicked already (so a different item in the
-    details panel is a ✗, not just the previous selection)."""
+    details panel is a ✗, not just the previous selection).
+    `sort_now`: the Substat 1 choice last seen or picked (`sort_seen`); it stays on when the tab
+    changes, and it hides items without that stat, so another slot's choice can empty the list."""
     sc = gearlist._Scale(shown.width, shown.height)
     hero = ctx.hero
     if not shown.is_gear_list:
@@ -154,14 +158,22 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
 
     if want is not None and shown.sorted_by_stat is False:
         return _click(sc, SUBSTAT1_AT, "sort:open", f"Open Substat 1 to sort by {label}.")
+    # Substat 1 on a stat, but maybe not this slot's one (Death Dealer Ray, live 2026-12-06: Attack
+    # left from the helmet emptied the armor list, "No Equipment matching these conditions").
+    sort_unsure = shown.sorted_by_stat is True and sort_now != want
+    if sort_unsure and sort_now != SORT_UNKNOWN:
+        return _click(sc, SUBSTAT1_AT, "sort:open", f"Substat 1 is still on {stat_label(sort_now) if sort_now else 'All'}"
+                                                    f" from before: open it to sort by {label}.")
     cells = [c.as_dict() for c in shown.cells]
     if not cells:
+        if sort_unsure:  # an empty list: maybe a stat the planned item doesn't have
+            return _click(sc, SUBSTAT1_AT, "sort:open", f"The gear list looks empty: open Substat 1 to sort by {label}.")
         return Step("wait", "No squares read in the gear list yet.", "read-grid")
     ordered = match.orders(ctx.items, slot)[(want or match.NEWEST, True)]
     score, start = match.fit(cells, ordered)
     best = match.find_order(cells, ctx.items, slot, shown.sorted_by_stat)
     if score < 0.5 or (best.get("found") and best["score"] > score + 0.1):
-        if best.get("found") or (want is None) != (shown.sorted_by_stat is False):
+        if best.get("found") or (want is None) != (shown.sorted_by_stat is False) or sort_unsure:
             return _click(sc, SUBSTAT1_AT, "sort:open", f"The list isn't sorted by {label}, highest first: "
                                                         "open Substat 1.")
         return Step("stop", "The squares on screen don't match the scan, so the list can't be followed. "
@@ -182,6 +194,20 @@ def next_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, slot: str
     return Step("scroll", f"Scroll {'down' if rows > 0 else 'up'} {abs(rows)} row{'s' if abs(rows) != 1 else ''} "
                           f"to the planned {noun} (row {where['row']}).", "scroll",
                 sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), notches=notches, start=start)
+
+
+def sort_seen(shown: gearlist.GearListScreen, before: str | None) -> str | None:
+    """The Substat 1 choice after this reading, from the one known `before` (SORT_UNKNOWN if not
+    known): the open list shows it; "All" on the button means None; a stat on the button when
+    "All" was known means someone else changed it."""
+    popup = shown.sort_popup
+    if popup is not None:
+        return popup.get("stat") if popup.get("picked") else before
+    if not shown.is_gear_list or shown.covered or shown.sorted_by_stat is None:
+        return before
+    if shown.sorted_by_stat is False:
+        return None
+    return SORT_UNKNOWN if before is None else before
 
 
 def change_step(shown: gearlist.GearListScreen, ctx: assist.HeroContext, picked: list,
@@ -300,6 +326,7 @@ class Equipper:
         self.notches_per_row = NOTCHES_PER_ROW
         self._learned = False
         self._unmoved = 0
+        self._sort_now = SORT_UNKNOWN  # the Substat 1 choice: it stays on from tab to tab (`sort_seen`)
         self._paused = False  # live mode: the mouse is the user's (their turn) until the next click
         self._state = {"running": False, "mode": mode, "state": "starting", "slot": None, "step": None,
                        "message": None, "slots": {}, "log": [], "seq": 0, "error": None,
@@ -337,6 +364,7 @@ class Equipper:
         if self._inp is not None:
             self._inp.reset()
         self._paused = False
+        self._sort_now = SORT_UNKNOWN  # the user may have changed it meanwhile
         with self._lock:
             self._state["resumes"] = self._state.get("resumes", 0) + 1
             self._state["log"].append({"kind": "resume", "why": "Resumed.", "slot": self._state.get("slot"),
@@ -459,12 +487,13 @@ class Equipper:
             self._wait(0.1)
         self._img = img
         shown = self._read(img)
+        self._sort_now = sort_seen(shown, self._sort_now)
         if decide is not None:
             step = decide(shown)
             self._show(img, step)
             self._keep(img, shown, step, slot or "all")
             return shown, step
-        step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item)
+        step = next_step(shown, self._context_now, slot, self.notches_per_row, clicked_item, self._sort_now)
         done = self._tracker.feed(shown, self._context_now)
         if done is not None and done["slot"] == slot:
             self._equipped_slot = slot
@@ -569,6 +598,7 @@ class Equipper:
                     self._inp.hand_over()  # the user's turn: their mouse mustn't stop the run
                     self._paused = True
                 self._await_user(slot, step, clicked_item)
+                self._sort_picked(step)
                 if step.kind in ("change", "confirm"):
                     self._changed = slot
                 self._update(state="running")
@@ -604,6 +634,7 @@ class Equipper:
                 self._wait_for_game()
                 continue  # read again: the screen may have changed meanwhile
             self._act(step)
+            self._sort_picked(step)
             last_kind = step.kind
             self._log(slot, step, "app")
             if step.kind in ("change", "confirm"):
@@ -707,6 +738,12 @@ class Equipper:
         except Exception as e:  # noqa: BLE001
             with self._lock:
                 self._state["error"] = f"Equipped in the game, but couldn't save it in the scan: {e}"
+
+    def _sort_picked(self, step: Step) -> None:
+        """A Substat 1 option was clicked: the list closes, so remember the choice from the step."""
+        stat = step.what.removeprefix("sort:") if step.what.startswith("sort:") else "open"
+        if stat not in ("open", "close", "down"):
+            self._sort_now = None if stat == "All" else stat
 
     def _act(self, step: Step) -> None:
         if step.kind in ("click", "change", "confirm"):
