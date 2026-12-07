@@ -146,11 +146,18 @@ def menu_icon(img, sc) -> str | None:
     return None
 
 
-def _read_menu(img, sc, scale, title, w, h) -> NavScreen:
-    """The lobby, or its open menu, or (when neither) an unknown screen."""
+def _read_menu(img, sc, scale, title, w, h, back: bool = False) -> NavScreen:
+    """The lobby, or its open menu, or (when neither) an unknown screen.
+
+    The four blue squares also show on Manage Equipment and the hero screen (dimmed, but lit for a moment
+    while the game goes from one to the other: Elvira 2026-12-06, Commander Pavel 2026-12-07, each read
+    as the lobby and the menu clicked). The lobby has no "<" back arrow and no slot tabs, so a frame with
+    either is never the lobby: it's unknown, which waits for the next look."""
     from e7ge.reader import ocr
     icon = menu_icon(img, sc)
     if icon == "menu":
+        if back or gearlist._active_tab(img, sc) is not None:
+            return NavScreen(w, h, "unknown", title)
         return NavScreen(w, h, "lobby", title)
     if icon == "close":  # a ✖ alone could be any popup's: the menu's "Hero" must show too
         x0, y0 = sc.box(MENU_GRID)[:2]
@@ -172,6 +179,7 @@ def read_nav(img, read_gear=None) -> NavScreen:
     sc = gearlist._Scale(w, h)
     scale = max(1.0, 1.5 / sc.s)
     title = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(TITLE)), scale=scale))
+    back = title.lstrip().startswith("<")  # the "<" back arrow, read by OCR (title_crop below skips it)
     if not any(len(w) > 1 for w in _words(title)):
         # Windows OCR often finds nothing in the wide box when the name is one short word ("Lilias", live
         # 2026-12-06): read the name alone again, cut to its white letters, dark on light and larger.
@@ -188,7 +196,7 @@ def read_nav(img, read_gear=None) -> NavScreen:
     if page is None:  # the filter window dims the screen behind it, the lit page icon too (seen 2026-12-05)
         label = " ".join(line.text for line in ocr.read(gearlist._crop(img, sc.box(FILTER_LABEL)), scale=scale))
         if "element" not in label.lower():
-            return _read_menu(img, sc, scale, title, w, h)
+            return _read_menu(img, sc, scale, title, w, h, back=back)
         return NavScreen(w, h, "hero", title, filter_on=filter_on, filter_window=read_filter_window(img, sc))
     shown = NavScreen(w, h, "hero", title, page=page, filter_on=filter_on)
     shown.popup = _frac(img, sc, INPUT, _white) >= 0.5 and \

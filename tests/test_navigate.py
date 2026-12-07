@@ -608,6 +608,37 @@ def test_reads_the_lobby_and_its_menu(monkeypatch):
     assert navigate.read_nav(_lobby_icon(dark(), "close")).kind == "unknown"
 
 
+def test_the_menu_button_on_manage_equipment_is_not_the_lobby(monkeypatch):
+    """Going back from Manage Equipment, the four blue squares top right light up for a moment while the
+    gear list still shows, under the hero's name ("< Tidal Rift Elvira" 2026-12-06, "< Commander Pavel"
+    2026-12-07): read as the lobby, the app clicked the menu. A "<" or the slot tabs mean it isn't."""
+    from e7ge.reader import ocr
+    np = pytest.importorskip("numpy")
+    tx0, ty0, tx1, ty1 = navigate.TITLE
+    title = {"text": "< Commander Pavel", "crop": ""}
+
+    def read(im, scale=1.0):
+        if im.shape[:2] == (ty1 - ty0, tx1 - tx0):
+            return [ocr.Line(title["text"], ())] if title["text"] else []
+        if title["crop"] and im.shape[0] < ty1 - ty0 + 40 and im.shape[1] < tx1 - tx0:  # title_crop's cut-out
+            return [ocr.Line(title["crop"], ())]
+        return []
+    monkeypatch.setattr(ocr, "read", read)
+    dark = lambda: np.full((840, 1493, 3), (60, 45, 40), np.uint8)
+    assert navigate.read_nav(_lobby_icon(dark(), "menu")).kind == "unknown"  # the "<"
+    title["text"] = ""
+    tabs = _lobby_icon(dark(), "menu")
+    x = gearlist.TAB_X[0]
+    tabs[gearlist.TAB_Y[0]:gearlist.TAB_Y[1], x - 30:x + 30] = (230, 132, 67)  # the open Weapon tab
+    assert navigate.read_nav(tabs).kind == "unknown"
+    assert navigate.read_nav(_lobby_icon(dark(), "menu")).kind == "lobby"  # neither: the lobby
+    lobby = _lobby_icon(dark(), "menu")  # white letters top left, read again by title_crop ("< " added)
+    lobby[25:50, 200:300] = 255
+    title["crop"] = "Aias"
+    shown = navigate.read_nav(lobby)
+    assert shown.title == "< Aias" and shown.kind == "lobby"
+
+
 def test_from_the_lobby_the_menu_then_hero():
     step = nav_step(NavScreen(1493, 840, "lobby", ""), Goal("Ran"))
     assert (step.kind, step.what, step.x, step.y) == ("click", "lobby:menu", *navigate.MENU_AT)
