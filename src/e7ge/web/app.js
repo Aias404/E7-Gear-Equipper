@@ -263,8 +263,19 @@ function findBox(hero, slot) {
     ${miniGrid(loc.index, state.width)}${owner}`);
 }
 
+// Two curved arrows, like the game's mark on a substat changed with a Modification (drawn here, not Fribbels' icon).
+const MODIFIED_ICON = `<svg class="mod-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 6.5A5.6 5.6 0 0 0 3.2 4.6M2.5 9.5a5.6 5.6 0 0 0 10.3 1.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.9 1.4 2.9 5.3l3.9.6M12.1 14.6l1-3.9-3.9-.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const MODIFIED_TIP = "Changed in game with a Modification. Only one substat per item can be changed, so this item can't get another one.";
+const SORT_TIP = "Sort the in-game list by this stat to find the item quickest";
+
+function substatLine(s, sortBy) {
+  const cls = [s.type === sortBy ? "sort-stat" : "", s.modified ? "modified" : ""].filter(Boolean).join(" ");
+  const tip = [s.modified ? MODIFIED_TIP : "", s.type === sortBy ? SORT_TIP : ""].filter(Boolean).join(" ");
+  return `<li${cls ? ` class="${cls}"` : ""}${tip ? ` title="${esc(tip)}"` : ""}>${esc(s.text)}${s.modified ? MODIFIED_ICON : ""}</li>`;
+}
+
 function itemBlock(item, sortBy) {
-  const subs = item.substats.map((s) => `<li class="${s.type === sortBy ? "sort-stat" : ""}" ${s.type === sortBy ? `title="Sort the in-game list by this stat to find the item quickest"` : ""}>${esc(s.text)}</li>`).join("");
+  const subs = item.substats.map((s) => substatLine(s, sortBy)).join("");
   return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · <span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}${reforgeTag(item)}</div>
     <div class="item-main" title="Main stat">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
 }

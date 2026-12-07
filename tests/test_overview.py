@@ -128,3 +128,13 @@ def test_rank_is_the_place_in_fribbels_hero_list(save_dict):
     ov = build_overview(parse_save(save_dict))
     order = [h["name"] for h in save_dict["heroes"]]
     assert {h["name"]: h["rank"] for h in ov["heroes"]} == {n: i for i, n in enumerate(order, 1)}
+
+
+def test_the_substat_changed_in_game_is_marked(save_dict):
+    """Like Fribbels, the one substat changed in game (a Modification) is marked on the item."""
+    ruele_id = next(h["id"] for h in save_dict["heroes"] if h["name"] == "Ruele of Light")
+    weapon = next(i for i in save_dict["items"] if i.get("equippedById") == ruele_id and i["gear"] == "Weapon")
+    weapon["substats"][1]["modified"] = True
+    ruele = _hero(build_overview(parse_save(save_dict)), "Ruele of Light")
+    subs = _slot(ruele, "Weapon")["item"]["substats"]
+    assert [s.get("modified", False) for s in subs] == [i == 1 for i in range(len(subs))]

@@ -69,7 +69,9 @@ def item_summary(item: Item) -> dict:
         "enhance": item.enhance,
         "name": item.name,
         "main": format_stat(main.get("type", ""), main.get("value")) if main.get("type") else "",
-        "substats": [{"type": s["type"], "text": format_stat(s["type"], s.get("value"))}
+        # "modified": the one substat changed in game with a Modification (Fribbels marks it too).
+        "substats": [{"type": s["type"], "text": format_stat(s["type"], s.get("value")),
+                      **({"modified": True} if s.get("modified") else {})}
                      for s in item.substats if s.get("type")],
         "locked": item.locked,
         "needs": upgrades(item),
