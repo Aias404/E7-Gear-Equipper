@@ -284,7 +284,6 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 /* Gear to reforge */
 .tag { font-size: 11px; border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; font-weight: 600; }
 .tag.reforge { background: rgba(224,178,79,.18); color: var(--warn); }
-.tag.reforge.later { background: transparent; border: 1px solid rgba(224,178,79,.4); font-weight: 400; }
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; }
 .seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
