@@ -53,6 +53,8 @@ FILTER_ALL = (  # (what, box that's white when "All" is picked, the "All" button
 )
 CARDS_SCROLL_AT = (1320, 560)  # GUESS: the mouse wheel scrolls the hero list here
 CARD_PITCH = 69  # name to name of two cards in the hero list (captures of 2026-12-06)
+LEVEL_DY = 40  # a card's level line ("Max", "Lv. 50") lies this far below its name (36-44 px seen)
+FIRST_CARD_Y = 305  # the first card's name in a list that isn't scrolled (a searched list starts at the top)
 CARD_DY = 20  # a duplicate's card is clicked this far below its name: a card half under the one above shows only its lower part
 # The lobby (captures of 2026-12-05). The menu button is four blue squares; with the menu open it's a blue ✖.
 MENU_ICON = (1395, 0, 1493, 80)  # where the button lies (the icon itself is ~39 px wide)
@@ -444,6 +446,8 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
         rows = card_rows(shown, goal.holders)
         if goal.card_clicked and goal.walk and not any(len(w) > 1 for w in _words(shown.title)):
             return Step("wait", "The title top left can't be read yet: look again before the next card.", "read-title")
+        if not rows and not goal.walk:  # nothing in the list read yet (still drawing?): never "none found"
+            return Step("wait", "The cards the search found can't be read yet: look again.", "read-cards")
         if goal.walk < len(rows):
             _, x, y = rows[goal.walk]
             return Step("click", f"Try card {goal.walk + 1} of {len(rows)}: the names on the cards can't be read, "
@@ -472,12 +476,26 @@ def card_rows(shown: NavScreen, count: int) -> list:
     """The cards of a list filtered by a name only `count` heroes have: one per name line, read or not.
     A card half under the one above it reads as garbage (Boss Arunka live 2026-12-06: "ouso hijunr,a"),
     so names aren't needed. Lines closer than a card's height to the last are the same card; a card
-    whose name wasn't read at all is put a card's height below the one above it."""
+    whose name wasn't read at all is found by its level line, else put a card's height below the one
+    above it (or above the first one read, which would leave a gap at the list's top)."""
     sc = gearlist._Scale(shown.width, shown.height)
+    near = sc(CARD_PITCH * 0.8)
     rows = []
     for c in shown.cards:
-        if not _level_line(c[0]) and (not rows or c[2] - rows[-1][2] >= sc(CARD_PITCH * 0.8)):
+        if not _level_line(c[0]) and (not rows or c[2] - rows[-1][2] >= near):
             rows.append(c)
+    # A short name can be missed altogether (both Zio cards, live 2026-12-07: only "Max..." read): the
+    # level line under it still shows where its card is.
+    for text, x, y in shown.cards:
+        if match._norm(text).startswith(("max", "lv")):
+            y -= sc(LEVEL_DY)
+            if all(abs(y - r[2]) >= near for r in rows):
+                rows.append(("", x, y))
+    rows.sort(key=lambda r: r[2])
+    # A searched list starts at the top: a first row read a card's height lower means the card above
+    # it wasn't read (the good Zio run only read the second card's "Liu" and took it for the first).
+    while rows and rows[0][2] - sc(CARD_PITCH) >= sc(FIRST_CARD_Y - CARD_PITCH * 0.3):
+        rows.insert(0, ("", rows[0][1], rows[0][2] - sc(CARD_PITCH)))
     while rows and len(rows) < count and rows[-1][2] + sc(CARD_PITCH) < sc(CARDS[3]):
         rows.append(("", rows[-1][1], rows[-1][2] + sc(CARD_PITCH)))
     return rows[:count]
@@ -825,7 +843,7 @@ class Fleet:
             if step.kind == "wait":
                 if step.what == "search:reread":
                     goal.rereads += 1
-                self._wait(0.3 if step.what != "search:reread" else 0.6)
+                self._wait(0.6 if step.what in ("search:reread", "read-cards") else 0.3)
                 continue
             self._act(step, goal)
             self._log(step, "app")
