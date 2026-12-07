@@ -45,6 +45,11 @@ def reforgeable(item: Item) -> bool:
     return item.level == 85 and not _gaveleets(item)
 
 
+def reforge_now(needs: list[str]) -> bool:
+    """Can be reforged right away: the game only reforges level 85 gear at +15 (user 2026-12-07)."""
+    return REFORGE in needs and ENHANCE not in needs
+
+
 def upgrades(item: Item) -> list[str]:
     """What the item still needs before it is finished: [] or some of "enhance", "reforge"."""
     needs = []
@@ -323,11 +328,11 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "equipped": counts[EQUIPPED],
             "assigned": sum(1 for s in slots if s["status"] != EMPTY),
             "wearing": sum(1 for s in slots if s["current"]),
-            # Planned gear left to reforge / to enhance; "upgrades" is Fribbels' "Upg" (either one).
-            "toReforge": sum(REFORGE in i["needs"] for i in planned),
+            # Planned gear to reforge now (at +15) / to enhance; "upgrades" is Fribbels' "Upg" (either one).
+            "toReforge": sum(reforge_now(i["needs"]) for i in planned),
             "toEnhance": sum(ENHANCE in i["needs"] for i in planned),
             "upgrades": sum(bool(i["needs"]) for i in planned),
-            "wornToReforge": sum(REFORGE in i["needs"] for i in worn_now),
+            "wornToReforge": sum(reforge_now(i["needs"]) for i in worn_now),
         })
 
     shown_as = {h["heroId"]: h["displayName"] for h in heroes_out if h["heroId"]}

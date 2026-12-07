@@ -110,7 +110,7 @@ def test_gear_to_reforge_follows_fribbels_rules(save_dict):
     assert needs["Helmet"] == ["enhance", "reforge"]
     assert needs["Armor"] == []
     assert needs["Necklace"] == ["reforge"]
-    assert ruele["toReforge"] == len(needs) - 2
+    assert ruele["toReforge"] == len(needs) - 3  # the +12 helmet can't be reforged yet
     assert ruele["toEnhance"] == 1
     assert ruele["upgrades"] == len(needs) - 2  # Fribbels' "Upg": reforge or enhance
 
