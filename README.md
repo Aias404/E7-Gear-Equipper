@@ -53,7 +53,7 @@ Both Fribbels builds show with the same name in that list. Pick one and look at 
 **I added a hero in Fribbels and the app doesn't use its build.** Fribbels' importer keeps one hero per name, so a second copy you add by hand in Fribbels isn't tied to anything in the game. The app shows it as a separate hero marked **not in scan**, while the copy you own in the game has no build. To fix it:
 
 1. Type the hero's name in the search box at the top left and open the copy that should get the build (here *Zio #2*).
-2. In its **Optimizer build** list, pick the hero you added in Fribbels.
+2. In its **Optimizer build** list, pick the hero you added in Fribbels. Both Fribbels builds have the same name there (*Zio (optimizer)*): if the planned gear is the other copy's build, pick the other entry.
 
 ![The hero added in Fribbels shows as "not in scan"; Zio #2 has no build yet. Its Optimizer build list holds both Fribbels builds](docs/images/link-build.png)
 
