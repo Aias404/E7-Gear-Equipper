@@ -26,7 +26,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 
 Not sure what a button does? **Hover over it**: every button has a short description.
 
-**Updates come by themselves.** The app checks GitHub when it starts and every 6 hours. Small fixes download in the background and are used from the next start (or press **Restart to update** at the top). A bigger update, a new version of the exe, shows an **Update to v…** button: it downloads the new exe, swaps it in and restarts the app. Your gear, settings and nicknames stay, because they are kept outside the exe. Turn it off or check by hand in **Settings → Updates**.
+**Updates come by themselves.** The app checks GitHub when it starts and every 6 hours. Small fixes download in the background and are used from the next start (or press **Restart to update** at the top). A bigger update, a new version of the exe, shows an **Update to v…** button: it downloads the new exe, swaps it in and restarts the app. Your gear, settings and nicknames stay, because they are kept outside the exe. **App** in the top bar shows your version and what the updater is doing: checking, downloading, update ready, or up to date. Turn it off or check by hand in **Settings → Updates**.
 
 ## Equipping
 

@@ -893,7 +893,33 @@ function updateAction(u) {
   if (u.state === "restarting") return { label: "Restarting…", tip: "The app opens again in a moment", busy: true };
   return null;
 }
+// The "App" item in the top bar: which build runs and what the updater is doing, so "still checking" and
+// "nothing new" look different.
+function updateInfo(u) {
+  if (!u) return { text: "–", tip: "" };
+  if (!u.enabled) return { text: "from source", tip: "Running from source: update with git pull. The app from the GitHub release updates itself." };
+  const build = `v${u.version}${u.build ? ` build ${u.build}` : ""}`;
+  const checked = u.checkedAt ? ` Last checked ${new Date(u.checkedAt * 1000).toLocaleString()}.` : "";
+  const more = " Details and Check now in Menu → Settings → Updates.";
+  const pct = u.progress != null ? ` ${Math.round(u.progress * 100)} %` : "";
+  switch (u.state) {
+    case "checking": return { text: `${build} · checking for updates…`, tip: `Asking GitHub for a newer version.${more}` };
+    case "downloading": return { text: `${build} · downloading update${pct}…`, tip: `${u.message}${more}` };
+    case "ready": return { text: `${build} · update ready`, tip: `${u.message}${checked}${more}` };
+    case "available": return { text: `${build} · v${u.offer.version} available`, tip: `${u.message}${checked}${more}` };
+    case "restarting": return { text: `${build} · restarting…`, tip: "The app opens again in a moment." };
+    case "uptodate": return { text: `${build} · up to date`, tip: `${u.message}${checked} The app checks again every 6 hours.${more}` };
+    case "error": return { text: `${build} · update check failed`, warn: true, tip: `${u.message}${checked}${more}` };
+    default: return u.auto
+      ? { text: `${build} · checks for updates shortly`, tip: `The first check runs 10 seconds after the app starts.${more}` }
+      : { text: `${build} · updates off`, tip: `"Update by itself" is off.${more}` };
+  }
+}
 function renderUpdateButton(u) {
+  const info = updateInfo(u);
+  $("updateInfo").innerHTML = info.warn ? `<span class="warn">${esc(info.text)}</span>` : esc(info.text);
+  $("updateSource").title = info.tip || "The app's version and whether an update is on its way.";
+  if (u && ["checking", "downloading"].includes(u.state) && !state.updatePoll) pollUpdateInfo();
   const a = updateAction(u), b = $("updateBtn");
   b.hidden = !a;
   if (!a) return;
@@ -915,6 +941,18 @@ async function checkUpdate() {
     if (state.route.page === "settings") renderSettings();
     showNotice(esc(u.message || "Checked."));
   } catch (err) { showMessage(err.message); }
+}
+// While the updater works, follow it every second instead of waiting for the page's 5 s refresh.
+function pollUpdateInfo() {
+  state.updatePoll = setTimeout(async () => {
+    state.updatePoll = null;
+    try {
+      const was = state.overview.update && state.overview.update.state;
+      const u = await call("/api/update/status");
+      state.overview.update = u; renderUpdateButton(u);
+      if (state.route.page === "settings" && u.state !== was) renderSettings();
+    } catch {}
+  }, 1000);
 }
 function pollUpdate() {
   setTimeout(async () => {
