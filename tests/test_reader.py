@@ -483,3 +483,20 @@ def test_selected_square_is_seen_by_its_frame():
     img[495:635, 1204:1206] = (168, 218, 217)
     assert gearlist._selected(img, sc, cell)
     assert gearlist.Cell(0, 2, (1098, 499, 1201, 631), selected=True).as_dict()["selected"] is True
+
+
+def test_row_bottoms_ignore_the_list_border_under_the_last_row():
+    """Live 2026-12-07 (Eternal Wanderer Ludwig): with the last row just above the list's bottom border,
+    that border was taken for the row's frame (13 px too low), so the row's numbers were read from the
+    wrong place and the list "didn't match the scan". All rows move together, so they share one shift."""
+    np = pytest.importorskip("numpy")
+    img = np.full((840, 1493, 3), (130, 70, 30), np.uint8)  # the list's blue background (BGR)
+    bottoms = [402, 561, 720]  # the first row is cut by the list's top
+    for yb in bottoms:
+        for x0, x1 in gearlist._columns(gearlist._Scale(1493, 840)):
+            img[max(0, yb - gearlist.CELL_H - 14):yb, x0:x1] = (40, 30, 120)  # a dark red square, badges above
+            img[yb - 4:yb, x0:x1] = (60, 35, 25)  # its frame, between the square and the background
+    img[728:734, 850:1450] = (220, 200, 190)  # the bright border under the list
+    found = gearlist.row_bottoms(img)
+    assert len(found) == 3
+    assert all(abs(f - b) <= 2 for f, b in zip(found, bottoms)), found
