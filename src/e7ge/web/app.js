@@ -28,6 +28,7 @@ const store = (k, v) => localStorage.setItem("e7ge:" + k, JSON.stringify(v));
 
 const state = {
   overview: null,
+  starting: false, // a Start/Equip/Resume request is on its way (preparing can take seconds)
   selected: stored("selectedKey", null),
   width: stored("width", 5),
   search: "",
@@ -394,6 +395,23 @@ function resultBlock(res, hero) {
       ${d.main ? `· ${esc(d.main.value)}${d.main.type.endsWith("Percent") ? "%" : ""}` : ""}${d.wornBy ? ` · worn by ${esc(d.wornBy)}` : ""}</div>`;
   }
   return `<ul class="read-msgs">${res.messages.map((m) => `<li class="${m.startsWith("✓") ? "ok" : m.startsWith("✗") ? "bad" : ""}">${esc(m)}</li>`).join("")}</ul>${check}${heroPanelBlock(res.heroPanel, hero)}`;
+}
+
+// ---- starting a run: one request at a time ----
+// Preparing a run can take seconds; a second press used to start a second run (live, 2026-12-07).
+// While a start is on its way every start button is greyed out (the .starting class survives the
+// page's redraws) and further presses are ignored; the server refuses a second start as well.
+const START_BUTTONS = ["watchStart", "equipLive", "equipGuide", "equipUndo", "equipResume", "fleetStart", "fleetResume"];
+async function starting(button, fn) {
+  if (state.starting) return;
+  state.starting = true;
+  $("detail").classList.add("starting");
+  if (button) { button.dataset.label = button.textContent; button.textContent = "Starting…"; }
+  try { await fn(); } finally {
+    state.starting = false;
+    $("detail").classList.remove("starting");
+    if (button && button.isConnected && button.dataset.label) button.textContent = button.dataset.label;
+  }
 }
 
 // ---- watch mode: the server reads the game every 0.2 s; the page asks for the latest result as often ----
@@ -1040,18 +1058,23 @@ $("detail").addEventListener("change", async (e) => {
   }
 });
 $("detail").addEventListener("click", (e) => {
+  if (START_BUTTONS.includes(e.target.id)) {
+    if (state.starting) return;
+    const t = e.target;
+    return starting(t, () => t.id === "watchStart" ? startWatch()
+      : t.id === "equipLive" ? startEquip("live")
+      : t.id === "equipGuide" ? startEquip("guide")
+      : t.id === "equipUndo" ? startEquip("live", true)
+      : t.id === "equipResume" ? resumeEquip()
+      : t.id === "fleetStart" ? startFleet()
+      : resumeFleet());
+  }
   if (e.target.id === "detectGameSize") return detectGameSize();
   if (e.target.id === "updateCheck") return checkUpdate();
   if (e.target.id === "updateApply") return applyUpdate();
   if (e.target.id === "readGearList") return readGearList();
-  if (e.target.id === "watchStart") return startWatch();
   if (e.target.id === "watchStop") return stopWatch();
-  if (e.target.id === "equipGuide") return startEquip("guide");
-  if (e.target.id === "equipLive") return startEquip("live");
-  if (e.target.id === "equipUndo") return startEquip("live", true);
   if (e.target.id === "equipStop") return stopEquip();
-  if (e.target.id === "equipResume") return resumeEquip();
-  if (e.target.id === "fleetResume") return resumeFleet();
   const rf = e.target.closest("button[data-rf]");
   if (rf) {
     const key = "reforge" + rf.dataset.rf;
@@ -1071,7 +1094,6 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "rfAll") { state.reforgeLimit = Infinity; return renderReforge(); }
   const rh = e.target.closest("tr[data-hero]");
   if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
-  if (e.target.id === "fleetStart") return startFleet();
   if (e.target.id === "fleetStop") return stopFleet();
   if (e.target.id === "fleetAll" || e.target.id === "fleetNone") {
     state.fleetOff = new Set(e.target.id === "fleetAll" ? [] : state.overview.toChange);

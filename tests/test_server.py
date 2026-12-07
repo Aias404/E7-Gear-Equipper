@@ -241,3 +241,118 @@ def test_hero_added_in_fribbels_before_export_is_used_not_copied(server, save_di
 
     _write_save(save_path, exported, 10)
     assert json.loads(_get(base + "/api/overview")[1])["moveCount"] == 0
+
+
+class _FakeRun:
+    """Stands in for an Equipper: running from start() until stop(), or `stopping` for a while."""
+
+    def __init__(self, *args, **kwargs):
+        self.started = self.stopped = 0
+        self._running = False
+        self.stopping = False
+
+    @property
+    def running(self):
+        return self._running or self.stopping
+
+    def start(self):
+        self.started += 1
+        self._running = True
+
+    def stop(self):
+        self.stopped += 1
+        self._running = False
+
+    def status(self):
+        return {"running": self.running, "seq": 0, "state": "running" if self.running else "stopped"}
+
+
+@pytest.fixture
+def slow_state(save_file, monkeypatch, tmp_path):
+    """An AppState whose equip start takes until `go` is set (like the real ~9 s of preparing)."""
+    from e7ge.reader import equip
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    gate, go = threading.Event(), threading.Event()
+
+    def parts(key, undo=False):
+        gate.set()
+        assert go.wait(5)
+        return None, None, None
+
+    monkeypatch.setattr(equip, "Equipper", _FakeRun)
+    monkeypatch.setattr(state, "_equip_parts", parts)
+    monkeypatch.setattr(state, "_run_dir", lambda kind: tmp_path / kind)
+    return state, gate, go
+
+
+def _start_in_thread(state):
+    out = {}
+
+    def run():
+        try:
+            out["status"] = state.equip_start("h1", "guide", read=lambda img: None)
+        except Exception as e:  # noqa: BLE001
+            out["error"] = e
+    t = threading.Thread(target=run)
+    t.start()
+    return t, out
+
+
+def test_a_second_start_while_the_first_is_being_prepared_is_refused(slow_state):
+    """Live 2026-12-07: Start pressed twice started two runs side by side."""
+    state, gate, go = slow_state
+    t, out = _start_in_thread(state)
+    assert gate.wait(5)
+    with pytest.raises(RuntimeError, match="already starting"):
+        state.equip_start("h1", "live", read=lambda img: None, inp=object())
+    with pytest.raises(RuntimeError, match="already starting"):
+        state.fleet_start(["h1"], read=lambda img: None, inp=object())
+    with pytest.raises(RuntimeError, match="already starting"):
+        state.watch_start("h1")
+    go.set()
+    t.join(5)
+    assert "error" not in out and state.equipper.started == 1 and state.equipper.running
+    # once it runs, a new start is refused too, and the run keeps going
+    first = state.equipper
+    with pytest.raises(RuntimeError, match="already running"):
+        state.equip_start("h1", "guide", read=lambda img: None)
+    with pytest.raises(RuntimeError, match="already running"):
+        state.fleet_start(["h1"], read=lambda img: None, inp=object())
+    assert state.equipper is first and first.running and first.stopped == 0
+    # the page's Stop reaches it; while it is still winding down a start waits
+    first.stopping = True
+    state.equip_stop()
+    with pytest.raises(RuntimeError, match="still stopping"):
+        state.equip_start("h1", "guide", read=lambda img: None)
+    first.stopping = False
+    go.clear()
+    t, out = _start_in_thread(state)
+    go.set()
+    t.join(5)
+    assert "error" not in out and state.equipper is not first and state.equipper.running
+
+
+def test_stop_while_a_start_is_being_prepared_cancels_it(slow_state):
+    state, gate, go = slow_state
+    t, out = _start_in_thread(state)
+    assert gate.wait(5)
+    state.fleet_stop()  # F12 / the page's Stop
+    go.set()
+    t.join(5)
+    assert "Stopped before" in str(out.get("error")) and state.equipper is None
+    # the next start goes ahead
+    t, out = _start_in_thread(state)
+    t.join(5)
+    assert "error" not in out and state.equipper.running
+
+
+def test_a_refused_start_answers_409(server, monkeypatch):
+    from e7ge.server import AppState
+    monkeypatch.setattr(AppState, "_busy", lambda self: "Equip several heroes is already running. Stop it first.")
+    base, _ = server
+    req = urllib.request.Request(base + "/api/fleet/start", data=b'{"heroKeys": ["h1"]}',
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req)
+    assert e.value.code == 409 and b"already running" in e.value.read()

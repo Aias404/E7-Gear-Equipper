@@ -95,6 +95,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
   - `screens/` (game screen captures);
   - `cache/` (herodata, icons).
 - `server.py`: stdlib `ThreadingHTTPServer` on 127.0.0.1. It serves `web/` and a JSON API under `/api/...` and `/icons/<kind>/<key>.png`. POSTs with a foreign `Origin` are refused.
+  - **One run at a time** (live 2026-12-07: Start pressed twice during the ~9 s of preparing started two several-heroes runs, the first one out of the page's reach): every watch/equip/fleet start and resume holds `AppState._starting` (a second start meanwhile → 409 "already starting"), is refused while a one-hero or several-heroes run goes (or is still stopping), and swaps the run in `_launch`; a Stop pressed while a start is prepared cancels it ("Stopped before the run began"). The page greys out every start button (`.starting`, `START_BUTTONS` in app.js) and shows "Starting…" until the answer.
 - `web/`: one-page app in plain JS, with no build step.
   - Hash routes: `#/hero/<key>`, `#/move/<key>`, `#/settings`, so browser and mouse back/forward work.
   - One **☰ Menu**, in sections: Equip several heroes; Load gear…, Reload gear (restarts game), Screenshot the game; Export to Fribbels, Open Fribbels, Open save file…; Refresh, Settings.
