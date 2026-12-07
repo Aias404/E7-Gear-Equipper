@@ -44,7 +44,7 @@ The app updates itself. **App** in the top bar shows your version and whether an
 
 ## Troubleshooting
 
-**I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. Give each one a **Nickname** on its page so you can tell them apart. If a build landed on the wrong copy, open the copy that should have it and pick the right Fribbels hero in its **Optimizer build** list. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you link it to a build yourself this way.
+**I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. You can rename each one to whatever you like: type a name in the **Nickname** box on its page and press Enter (for example *Aki speed* and *Aki tank*). The nickname shows everywhere in the app instead of *#1* / *#2*; clear the box to go back. If a build landed on the wrong copy, open the copy that should have it and pick the right Fribbels hero in its **Optimizer build** list. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you link it to a build yourself this way.
 
 Both Fribbels builds show with the same name in that list. Pick one and look at the planned gear: if it's the other build, pick the other entry. Then open the other copy and check it still has its build; if not, pick it there too.
 
