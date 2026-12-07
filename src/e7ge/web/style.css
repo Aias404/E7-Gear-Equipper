@@ -3,6 +3,7 @@
   --bg: #0f1320; --panel: #171c2c; --panel-2: #20263a; --border: #2c344d;
   --text: #e8e9f1; --muted: #98a0b8; --accent: #deb055; --accent-2: #7fb0ff;
   --pip-off: #2c344d;
+  --mod: #4fd1c5;
   --ok: #4fbf7f; --warn: #e0b24f; --bad: #e46a6a; --info: #6fa8ff;
   --radius: 8px;
   --rank-epic: #e5484d; --rank-heroic: #a970ff; --rank-low: #4c9aff;
@@ -207,6 +208,9 @@ img.icon { width: 18px; height: 18px; vertical-align: middle; }
 .item-main { color: var(--accent-2); }
 .subs { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
 .subs li.sort-stat { color: var(--accent); font-weight: 600; }
+.subs li.modified { color: var(--mod); }
+.subs li.modified.sort-stat { color: var(--accent); }
+.mod-icon { width: 12px; height: 12px; margin-left: 4px; vertical-align: -1px; color: var(--mod); }
 .now { color: var(--muted); font-size: 12px; border-top: 1px dashed var(--border); padding-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .now img.icon { width: 16px; height: 16px; }
 .find { background: var(--panel-2); border-radius: 6px; padding: 10px 12px; line-height: 1.5; }

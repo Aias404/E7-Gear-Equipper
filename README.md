@@ -26,6 +26,8 @@ The first time the app reads the game screen, it downloads a small text recognit
 
 Not sure what a button does? Hover over it: every button has a short description.
 
+A substat in teal with a ⟳ mark was changed in game with a Modification. Each item can have only one.
+
 ### Many heroes at once
 
 **☰ Menu → Equip several heroes…** lists every hero with gear to put on. Untick the ones to leave alone, open the game on the lobby, the hero screen or a Manage Equipment screen, and press **Start**. The app finds each hero with the game's Search, equips it and goes on to the next.
