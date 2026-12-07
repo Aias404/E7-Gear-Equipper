@@ -40,6 +40,8 @@ Not sure what a button does? Hover over it: every button has a short description
 - **Move build…** (hero page): gives a build to another hero. Then **☰ Menu → Export to Fribbels** and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
 - Every gear load also writes a `gear.txt` in `Documents\FribbelsOptimizerSaves`, for Fribbels' **Importer → Merge**.
 
+![The menu](docs/images/menu.png)
+
 The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
 
 ## Troubleshooting
@@ -48,12 +50,16 @@ The app updates itself. **App** in the top bar shows your version and whether an
 
 Both Fribbels builds show with the same name in that list. Pick one and look at the planned gear: if it's the other build, pick the other entry. Then open the other copy and check it still has its build; if not, pick it there too.
 
-**I added a hero in Fribbels and the app doesn't use its build.** Fribbels' importer keeps one hero per name, so a second copy you add by hand in Fribbels isn't tied to anything in the game. The app shows it as a separate hero marked **not in scan**. To fix it:
+**I added a hero in Fribbels and the app doesn't use its build.** Fribbels' importer keeps one hero per name, so a second copy you add by hand in Fribbels isn't tied to anything in the game. The app shows it as a separate hero marked **not in scan**, while the copy you own in the game has no build. To fix it:
 
-1. Open the hero as it is in the game (for example *Zio #2*, or its nickname).
-2. In its **Optimizer build** list, pick the hero you added in Fribbels.
+1. Type the hero's name in the search box at the top left and open the copy that should get the build (here *Zio #2*).
+2. In its **Optimizer build** list, pick the hero you added in Fribbels. Both Fribbels builds have the same name there (*Zio (optimizer)*): if the planned gear is the other copy's build, pick the other entry.
 
-The build now shows on that copy, and **Equip** puts it on.
+![The hero added in Fribbels shows as "not in scan"; Zio #2 has no build yet. Its Optimizer build list holds both Fribbels builds](docs/images/link-build.png)
+
+The build now shows on that copy, the **not in scan** entry is gone, and **Equip** puts it on. Give the copy a **Nickname** too, so you can tell the two apart:
+
+![After linking: Zio #2, renamed "Zio speed", has the build added in Fribbels](docs/images/nickname.png)
 
 **A hero has no build, or the build is on the wrong hero.** Same fix: pick the right Fribbels hero in that hero's **Optimizer build** list. Pick *no optimizer build* to unlink it.
 
@@ -66,6 +72,8 @@ The build now shows on that copy, and **Equip** puts it on.
 **A piece shows "in storage" or "not in your gear".** Move it from storage to the inventory in the game, then Reload gear. To load storage with everything else, open your storage within three minutes of reaching the lobby.
 
 **A piece says "No in-game ID".** Fribbels doesn't know where it is in the game. Re-import your gear into Fribbels (**Importer → Merge** with the app's `gear.txt`).
+
+<img src="docs/images/not-equippable.png" width="420" alt="Two pieces the app can't equip yet: one not in your gear (in storage?), one with no in-game ID">
 
 **A run stops by itself.** It stops when something unexpected shows up: another screen, a popup, or an item that isn't the planned one. It never guesses. A Steam notification over the Change button can do this too, so turn off Steam's in-game notifications while it runs.
 
