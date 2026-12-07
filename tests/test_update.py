@@ -269,7 +269,10 @@ def test_boot_start_runs_the_downloaded_code(tmp_path):
     import subprocess
 
     data = data_dir(tmp_path)
-    manifest, blob = packed(tmp_path)
+    # Newer than the source tree's own build: CI stamps src/e7ge/_build.json with the commit count, so a fixed
+    # number stops being "newer" once main has that many commits (it broke at 105).
+    build = (boot.bundled_info().get("build") or 0) + 1
+    manifest, blob = packed(tmp_path, build=build)
     folder = update.install_code(data, manifest, blob, find=lambda n: True)
     script = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from e7ge import boot; "
               "used = boot.start(Path(sys.argv[2])); import e7ge.app, e7ge; print(used['build'], e7ge.__file__)")
@@ -277,5 +280,5 @@ def test_boot_start_runs_the_downloaded_code(tmp_path):
                          text=True)
     assert out.returncode == 0, out.stderr
     out = out.stdout.split()
-    assert out[0] == "105" and Path(out[1]).parent == folder / "e7ge"
+    assert out[0] == str(build) and Path(out[1]).parent == folder / "e7ge"
     assert (data / "code" / "starting.json").is_file()  # until the app calls boot.started()
