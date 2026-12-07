@@ -302,7 +302,6 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .reforge-table .rf-cell .rank { font-weight: 600; margin-right: 6px; }
 .table-wrap { overflow-x: auto; border-radius: var(--radius); }
 .reforge-table .rf-cell .rf-main { color: var(--muted); }
-.reforge-table .rf-cell.later { opacity: .55; }
 
 .empty-note { background: var(--panel); border: 1px dashed var(--border); border-radius: var(--radius); padding: 14px 16px; color: var(--muted); max-width: 640px; line-height: 1.5; }
 .empty-note b { color: var(--text); }
