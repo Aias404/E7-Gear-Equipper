@@ -10,6 +10,7 @@ import socket
 import shutil
 import threading
 import time
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -46,6 +47,11 @@ class AppState:
         self.equipper = None  # reader.equip.Equipper while one hero is being equipped
         self.equip_key = None
         self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
+        # One start at a time (see `_starting`); `_runs_lock` guards swapping the runs and the
+        # "Stop pressed while a start was being prepared" flag.
+        self._start_lock = threading.Lock()
+        self._runs_lock = threading.Lock()
+        self._start_cancelled = False
         self.updater = updater  # update.Updater: updates the release exe from GitHub
 
     # --- optimizer save ---
@@ -197,25 +203,73 @@ class AppState:
         result["image"] = assist.save_marked(assist.mark(img, result), screen.screens_dir())
         return result
 
+    # --- one run at a time ---
+    @contextmanager
+    def _starting(self):
+        """Held while a run (watch mode, one hero, several heroes) is prepared and started, or resumed.
+        Preparing can take seconds (the plan of every hero) and the server answers requests side by
+        side, so a second press of Start used to start a second run next to the first, which the
+        page's Stop couldn't reach (live, 2026-12-07). Now a start is refused while another one is
+        being prepared or while a run goes; a Stop pressed meanwhile cancels the start (`_launch`)."""
+        if not self._start_lock.acquire(blocking=False):
+            raise RuntimeError("A run is already starting. Wait a moment.")
+        try:
+            with self._runs_lock:
+                self._start_cancelled = False
+            busy = self._busy()
+            if busy:
+                raise RuntimeError(busy)
+            yield
+        finally:
+            self._start_lock.release()
+
+    def _busy(self) -> str | None:
+        """Why a new run can't start now, or None. Watch mode only reads, so a run may replace it."""
+        for run, what in ((self.fleet, "Equip several heroes"), (self.equipper, "Equipping a hero")):
+            if run is not None and run.running:
+                if getattr(run, "stopping", False):
+                    return f"{what} is still stopping. Try again in a moment."
+                return f"{what} is already running. Stop it first."
+        return None
+
+    @contextmanager
+    def _launch(self, keep=None):
+        """Inside `_starting`, right before the new run's thread starts: the other runs are stopped
+        (`keep`: the one being resumed), unless Stop was pressed while this start was being prepared
+        (then nothing starts)."""
+        with self._runs_lock:
+            if self._start_cancelled:
+                raise RuntimeError("Stopped before the run began.")
+            for run in (self.watcher, self.equipper, self.fleet):
+                if run is not None and run is not keep:
+                    run.stop()
+            yield
+
+    def _stop_run(self, name: str) -> None:
+        with self._runs_lock:
+            if self._start_lock.locked():
+                self._start_cancelled = True
+            run = getattr(self, name)
+        if run is not None:
+            run.stop()
+
     # --- watch mode: read the game every 0.2 s (reader/watch.py) ---
     def watch_start(self, hero_key: str | None, grab=None) -> dict:
-        from e7ge import reader
-        reader.require()
-        from e7ge.reader import rec, watch
-        explain = _Explainer(self, hero_key)
-        rec.ensure_model()
-        self.watch_stop()
-        self.equip_stop()
-        self.fleet_stop()
-        from e7ge.reader import record
-        self.watcher = watch.Watcher(explain, grab=grab, recorder=record.Recorder(screen.screens_dir()))
-        self.watch_key = hero_key
-        self.watcher.start()
+        with self._starting():
+            from e7ge import reader
+            reader.require()
+            from e7ge.reader import rec, watch
+            explain = _Explainer(self, hero_key)
+            rec.ensure_model()
+            from e7ge.reader import record
+            watcher = watch.Watcher(explain, grab=grab, recorder=record.Recorder(screen.screens_dir()))
+            with self._launch():
+                self.watcher, self.watch_key = watcher, hero_key
+                watcher.start()
         return self.watch_status()
 
     def watch_stop(self) -> dict:
-        if self.watcher is not None:
-            self.watcher.stop()
+        self._stop_run("watcher")
         return self.watch_status()
 
     def watch_status(self) -> dict:
@@ -229,29 +283,28 @@ class AppState:
         """Guide mode shows each step for the user to do; live mode clicks (with the input layer).
         The gear the hero wears before its first run is kept; `undo` equips that gear again
         (and forgets it once every slot is back)."""
-        from e7ge import reader
-        if read is None:
-            reader.require()
-        from e7ge.reader import rec
-        if read is None:
-            rec.ensure_model()
-        if mode == "live" and inp is None:
-            try:
-                from e7ge import inputs
-            except ImportError as e:
-                raise RuntimeError("Clicking for you needs the input layer, which isn't installed yet. "
-                                   "Use Guide instead.") from e
-            inp = inputs.Input(dry_run=False)
-        context, equipped, finished = self._equip_parts(hero_key, undo)
-        self.watch_stop()
-        self.equip_stop()
-        self.fleet_stop()
-        from e7ge.reader import equip
-        self.equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
-                                       save_dir=self._run_dir("equip"), on_finished=finished)
-        self.equipper.undo = undo
-        self.equip_key = hero_key
-        self.equipper.start()
+        with self._starting():
+            from e7ge import reader
+            if read is None:
+                reader.require()
+            from e7ge.reader import rec
+            if read is None:
+                rec.ensure_model()
+            if mode == "live" and inp is None:
+                try:
+                    from e7ge import inputs
+                except ImportError as e:
+                    raise RuntimeError("Clicking for you needs the input layer, which isn't installed yet. "
+                                       "Use Guide instead.") from e
+                inp = inputs.Input(dry_run=False)
+            context, equipped, finished = self._equip_parts(hero_key, undo)
+            from e7ge.reader import equip
+            equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
+                                      save_dir=self._run_dir("equip"), on_finished=finished)
+            equipper.undo = undo
+            with self._launch():
+                self.equipper, self.equip_key = equipper, hero_key
+                equipper.start()
         return self.equip_status()
 
     def _run_dir(self, kind: str) -> Path:
@@ -294,17 +347,16 @@ class AppState:
         return context, equipped, finished
 
     def equip_stop(self) -> dict:
-        if self.equipper is not None:
-            self.equipper.stop()
+        self._stop_run("equipper")
         return self.equip_status()
 
     def equip_resume(self) -> dict:
         """Go on with the last one-hero run after F12, a mouse move or the game leaving the front."""
-        if self.equipper is None:
-            raise ValueError("There's no stopped run to resume.")
-        self.watch_stop()
-        self.fleet_stop()
-        self.equipper.resume()
+        with self._starting():
+            if self.equipper is None:
+                raise ValueError("There's no stopped run to resume.")
+            with self._launch(keep=self.equipper):
+                self.equipper.resume()
         return self.equip_status()
 
     def equip_status(self) -> dict:
@@ -315,6 +367,10 @@ class AppState:
     # --- equipping several heroes in a row (reader/navigate.py) ---
     def fleet_start(self, hero_keys: list | None, grab=None, read=None, read_gear=None, inp=None) -> dict:
         """Go to each hero in turn and equip it, live. `hero_keys` None: every hero with gear to change."""
+        with self._starting():
+            return self._fleet_start(hero_keys, grab, read, read_gear, inp)
+
+    def _fleet_start(self, hero_keys, grab, read, read_gear, inp) -> dict:
         from e7ge import reader
         if read is None:
             reader.require()
@@ -335,9 +391,6 @@ class AppState:
             except ImportError as e:
                 raise RuntimeError("Equipping several heroes needs the input layer, which isn't installed.") from e
             inp = inputs.Input(dry_run=False)
-        self.watch_stop()
-        self.equip_stop()
-        self.fleet_stop()
 
         def make(key, save_dir):
             context, equipped, finished = self._equip_parts(key)
@@ -345,23 +398,24 @@ class AppState:
                                   save_dir=save_dir, on_finished=finished)
 
         nav_read = read or (lambda img: navigate.read_nav(img, read_gear))
-        self.fleet = navigate.Fleet(hero_keys, self.hero_context, make, inp, grab=grab, read=nav_read,
-                                    save_dir=self._run_dir("fleet"))
-        self.fleet.start()
+        fleet = navigate.Fleet(hero_keys, self.hero_context, make, inp, grab=grab, read=nav_read,
+                               save_dir=self._run_dir("fleet"))
+        with self._launch():
+            self.fleet = fleet
+            fleet.start()
         return self.fleet_status()
 
     def fleet_stop(self) -> dict:
-        if self.fleet is not None:
-            self.fleet.stop()
+        self._stop_run("fleet")
         return self.fleet_status()
 
     def fleet_resume(self) -> dict:
         """Go on with the last several-heroes run, from the hero it stopped on."""
-        if self.fleet is None:
-            raise ValueError("There's no stopped run to resume.")
-        self.watch_stop()
-        self.equip_stop()
-        self.fleet.resume()
+        with self._starting():
+            if self.fleet is None:
+                raise ValueError("There's no stopped run to resume.")
+            with self._launch(keep=self.fleet):
+                self.fleet.resume()
         return self.fleet_status()
 
     def fleet_status(self) -> dict:

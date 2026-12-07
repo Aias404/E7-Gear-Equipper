@@ -362,6 +362,11 @@ class Equipper:
         return self._thread is not None and self._thread.is_alive()
 
     @property
+    def stopping(self) -> bool:
+        """Told to stop, but its thread hasn't ended yet."""
+        return self.running and self._stop.is_set()
+
+    @property
     def resumable(self) -> bool:
         """Stopped by the user (F12, the mouse, the page) or the game (not in front, window gone),
         not by a failed check or an error: going on from where it stopped is safe."""

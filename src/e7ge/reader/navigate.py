@@ -597,6 +597,11 @@ class Fleet:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def stopping(self) -> bool:
+        """Told to stop, but its thread hasn't ended yet."""
+        return self.running and self._stop.is_set()
+
     def _can_resume(self) -> bool:
         st = self._state
         return (not self.running and st["state"] == "stopped" and st["stoppedBy"] in ("user", "game")
