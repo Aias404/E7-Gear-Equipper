@@ -199,6 +199,8 @@ def test_an_unlevelled_copy_is_never_linked_nor_equipped(save_dict):
     ov = build_overview(parse_save(save_dict), _scan(save_dict, units=units), {})
     assert _hero(ov, "Aki #2")["heroId"] == "hero-aki" and not _hero(ov, "Aki #2")["spare"]
     assert _hero(ov, "Aki #1")["heroId"] is None and _hero(ov, "Aki #1")["spare"]
+    linked = build_overview(parse_save(save_dict), _scan(save_dict, units=units), {"links": {"hero-aki": "2001"}})
+    assert _hero(linked, "Aki #1")["heroId"] == "hero-aki" and not _hero(linked, "Aki #1")["spare"]  # linked by hand
     ov = build_overview(parse_save(save_dict), _scan(save_dict), {})  # awakened 3 times: both count, no votes
     assert _hero(ov, "Aki #1")["heroId"] is None and _hero(ov, "Aki #2")["heroId"] is None
     six = [{"status": "in_inventory"}] * 6

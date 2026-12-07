@@ -249,7 +249,9 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     same_name_units = defaultdict(list)
     for u in units:
         same_name_units[u["name"]].append(u["unitId"])
-    spare = spare_units(units)
+    # A copy the user linked to a build by hand is meant to be geared (Henwei, 2026-12-07: "High atk zio",
+    # 5 plain stars, gets Fribbels' second Zio build), so it's no longer left out.
+    spare = spare_units(units) - {u for h, u in links.items() if u and h in hero_to_unit and hero_to_unit[h] == u}
 
     heroes_out = []
     for e in entries:
