@@ -183,6 +183,7 @@ class NavGame:
         self.filter, self.popup, self.text, self.focused = None, False, "", False
         self.equipped = []
         self.lost = False
+        self.card_text, self.title_text = {}, {}  # how OCR reads a name on a card / in the title, if not right
 
     def cards(self):
         return [k for k, h in enumerate(self.heroes) if self.filter is None or self.filter.lower() in h[0].lower()]
@@ -193,9 +194,10 @@ class NavGame:
         name = self.heroes[self.current][0]
         if self.where == "gear":
             return _gear(name, _panel(self.heroes[self.current][2]))
-        return NavScreen(1493, 840, "hero", f"< {name}", page=self.page, filtered=self.filter is not None,
-                         popup=self.popup, text=self.text if self.popup else None,
-                         cards=[] if self.popup else [(self.heroes[k][0], 1300, 310 + 70 * n)
+        return NavScreen(1493, 840, "hero", f"< {self.title_text.get(name, name)}", page=self.page,
+                         filtered=self.filter is not None, popup=self.popup, text=self.text if self.popup else None,
+                         cards=[] if self.popup else [(self.card_text.get(self.heroes[k][0], self.heroes[k][0]),
+                                                       1300, 310 + 70 * n)
                                                       for n, k in enumerate(self.cards()[:6])])
 
     def click(self, x, y):
@@ -789,3 +791,71 @@ def test_a_title_that_never_reads_stops_that_hero_after_a_few_clicks():
     with pytest.raises(Stop, match="never read Lilias"):
         fleet._go(0, ctx, {})
     assert len(inp.log) == navigate.MAX_SAME
+
+
+def test_title_closest_to_the_name_in_a_searched_list():
+    """Lilias live 2026-12-07: the title read "ulias". In a list filtered by the name only the heroes
+    holding it can show, so the closest one wins; outside such a list only the exact name counts."""
+    goal = Goal("Lilias", names=("Conqueror Lilias", "Lilias", "Midnight Gala Lilias"))
+    assert navigate.title_is("< ulias", goal, searched_list=True)
+    assert not navigate.title_is("< ulias", goal)
+    assert not navigate.title_is("< Midnight Gala Lilias", goal, searched_list=True)
+    assert not navigate.title_is("< Conqueror Lilias", goal, searched_list=True)
+    vildred = Goal("Vildred", names=("Arbiter Vildred", "Vildred"))
+    assert navigate.title_is("< Viidred", vildred, True) and not navigate.title_is("< Arbiter Vildred", vildred, True)
+    assert not navigate.title_is("< Arbiter Vildre", vildred, True)
+    assert not navigate.title_is("<", vildred, True)
+
+
+def test_goes_through_the_found_cards_one_by_one_when_their_names_cant_be_read():
+    """Vildred live 2026-12-07: his card lay squashed between two Arbiter Vildreds and read as garbage,
+    so the app scrolled a list that couldn't scroll. Now it clicks each card and reads the title."""
+    cards = [("Arbiter Vildred", 1300, 305), ("v nujeu", 1290, 376), ("Max", 1230, 412), ("Arbiter Vlidreq", 1300, 448)]
+    shown = NavScreen(1493, 840, "hero", "< Arbiter Vildred", page=1, filtered=True, cards=cards)
+    goal = Goal("Vildred", searched=True, names=("Arbiter Vildred", "Vildred"), holders=3)
+    step = nav_step(shown, goal)
+    assert (step.what, step.x, step.y) == ("card-walk:0", 1300, 305 + navigate.CARD_DY)
+    goal.walk, goal.card_clicked = 1, True
+    step = nav_step(shown, goal)
+    assert (step.what, step.y) == ("card-walk:1", 376 + navigate.CARD_DY)
+    goal.walk = 2
+    shown.title = "< Vildred"
+    assert nav_step(shown, goal).what == "manage"
+    shown.title = "< Arbiter Vildred"
+    goal.walk = 3
+    assert nav_step(shown, goal).kind == "stop"
+    # holders unknown (no scan): look further down as before
+    assert nav_step(shown, Goal("Vildred", searched=True)).kind == "scroll"
+
+
+def test_a_run_finds_heroes_whose_cards_and_title_read_badly():
+    heroes = [("Aki", "a1", SIG), ("Arbiter Vildred", "v1", SIG), ("Vildred", "v2", SIG), ("Arbiter Vildred", "v3", SIG),
+              ("Midnight Gala Lilias", "l1", SIG), ("Conqueror Lilias", "l2", SIG), ("Lilias", "l3", SIG)]
+    game = NavGame(heroes, at=0)
+    game.card_text = {"Vildred": "v nujeu", "Lilias": "IU Liiias", "Conqueror Lilias": "uunquejuj Lii go"}
+    game.title_text = {"Lilias": "ulias"}
+    fleet, inp = _fleet(game, ["u:v2", "u:l3"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:v2", "v2"), ("u:l3", "l3")]
+
+
+def test_the_card_walk_finds_the_right_one_of_duplicates():
+    """Two Lilias plus Conqueror Lilias, no card name readable: the walk opens the other copy first,
+    goes back and carries on with the next card."""
+    heroes = [("Aki", "a1", SIG), ("Lilias", "l1", _sig(Weapon=("Epic", "speed"))), ("Conqueror Lilias", "l2", SIG),
+              ("Lilias", "l3", _sig(Weapon=("Heroic", "critical")))]
+    game = NavGame(heroes, at=0)
+    game.card_text = {"Lilias": "IU Liiias", "Conqueror Lilias": "uunquejuj Lii go"}
+    fleet, inp = _fleet(game, ["u:l3"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:l3", "l3")]
+
+
+def test_the_card_walk_looks_again_at_a_title_it_cant_read():
+    shown = NavScreen(1493, 840, "hero", "<", page=1, filtered=True, cards=[("x y", 1300, 305), ("z w", 1300, 376)])
+    goal = Goal("Vildred", searched=True, names=("Arbiter Vildred", "Vildred"), holders=2, walk=1, card_clicked=True)
+    assert (nav_step(shown, goal).kind, nav_step(shown, goal).what) == ("wait", "read-title")

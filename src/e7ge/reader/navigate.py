@@ -307,6 +307,26 @@ class Goal:
     typed: bool = False  # the app cleared the box and typed the name (and hasn't cleared or searched since)
     rereads: int = 0  # looks at a box that read empty since the name was typed
     alone: bool = False  # no other hero owned has a name holding this one: a list filtered by it shows only these cards
+    names: tuple = ()  # every owned hero's name that holds this one (this one too): all a search for it can show
+    holders: int = 0  # units owned whose name holds this one: the cards a list filtered by it shows
+    walk: int = 0  # the next card to click when going through the found cards one by one
+
+
+def title_is(title: str, goal: Goal, searched_list: bool = False) -> bool:
+    """Whether the hero screen's title names the goal hero. In a list filtered by the name (`searched_list`)
+    the hero shown is one of `goal.names`, so the title only has to be clearly closest to this one:
+    the big title can still lose a letter or two ("ulias" for Lilias, live 2026-12-07)."""
+    if name_is(title, goal.name):
+        return True
+    if not searched_list or len(goal.names) < 1:
+        return False
+    got = _fold(match._norm(title.lstrip("< ")))
+    if not got:
+        return False
+    want = _fold(match._norm(goal.name))
+    near = _edits(got, want)
+    others = [_edits(got, _fold(match._norm(n))) for n in goal.names if match._norm(n) != match._norm(goal.name)]
+    return near <= max(1, len(want) // 3) and all(near < d for d in others)
 
 
 def _edits(a: str, b: str) -> int:
@@ -383,7 +403,8 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
 
     # The title names the hero shown. After a search the game shows the first card found, so for a hero
     # without duplicates there's no card to click (its name on the card can be cut off or unreadable).
-    if name_is(shown.title, goal.name) and (goal.card_clicked or goal.twins == 1):
+    searched_list = goal.searched and shown.filtered
+    if title_is(shown.title, goal, searched_list) and (goal.card_clicked or goal.twins == 1):
         if shown.page != GEAR_PAGE:
             return click((sum(PAGE_ICON_X) // 2, PAGE_ICON_Y[GEAR_PAGE]), "page:gear",
                          "Open the gearing page (2nd icon on the left).")
@@ -409,6 +430,19 @@ def nav_step(shown: NavScreen, goal: Goal) -> Step:
                                 "list. Turn it off in the game and start again.", "filter")
         if goal.searched:
             return Step("stop", f"The game found no hero called {goal.name}.")
+    if searched_list and goal.holders and (goal.walk or len(cards) <= goal.pick) and not shown.no_heroes:
+        # The name on the cards can't be read (a card half under another, live 2026-12-07: Vildred between
+        # two Arbiter Vildreds): click the found cards one by one; the title tells which hero each one is.
+        rows = card_rows(shown, goal.holders)
+        if goal.card_clicked and goal.walk and not any(len(w) > 1 for w in _words(shown.title)):
+            return Step("wait", "The title top left can't be read yet: look again before the next card.", "read-title")
+        if goal.walk < len(rows):
+            _, x, y = rows[goal.walk]
+            return Step("click", f"Try card {goal.walk + 1} of {len(rows)}: the names on the cards can't be read, "
+                                 f"the title top left tells if it's {goal.name}.", f"card-walk:{goal.walk}",
+                        x, y + sc(CARD_DY))
+        return Step("stop", f"Clicked every card the search found ({len(rows)}), but none showed {goal.name} in the "
+                            f"title top left (read: {shown.title.strip('< ') or 'nothing'}).")
     if shown.filtered:
         if goal.searched:
             if cards:
@@ -696,6 +730,8 @@ class Fleet:
         want = match._norm(goal.name)
         holding = {match._norm(nm) for nm in ctx.unit_names.values() if nm and want in match._norm(nm)}
         goal.alone = holding <= {want}
+        goal.names = tuple(sorted({nm for nm in ctx.unit_names.values() if nm and want in match._norm(nm)}))
+        goal.holders = sum(1 for nm in ctx.unit_names.values() if nm and want in match._norm(nm))
         if len(twins) > 1:  # start with the card this unit had last time, else one not known to be another's
             known = {u: p for u, p in self._picks.items() if u in twins}
             goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
@@ -715,20 +751,27 @@ class Fleet:
                         if seen is None:
                             raise Stop(f"Can't tell the {ctx.hero['name']}s apart by the gear they wear.")
                         if seen != unit:
-                            if goal.card_clicked:  # (not when the run started on this screen)
-                                tried.add(goal.pick)
-                                self._picks[seen] = goal.pick
-                            others = {p for u, p in self._picks.items() if u in twins and u != unit}
-                            left = [p for p in range(len(twins)) if p not in tried and p not in others]
-                            if not left:
-                                raise Stop(f"None of the {ctx.hero['name']} cards was {ctx.hero['displayName']}.")
-                            goal.pick, goal.card_clicked = left[0], False
-                            self._log(step, "app", note=f"another {ctx.hero['name']}: try card {goal.pick + 1}")
+                            if goal.walk:  # going through the cards: the walk goes on with the next card
+                                if goal.walk >= goal.holders:
+                                    raise Stop(f"None of the {ctx.hero['name']} cards was {ctx.hero['displayName']}.")
+                                goal.card_clicked = False
+                                self._log(step, "app", note=f"another {ctx.hero['name']}: try the next card")
+                            else:
+                                if goal.card_clicked:  # (not when the run started on this screen)
+                                    tried.add(goal.pick)
+                                    self._picks[seen] = goal.pick
+                                others = {p for u, p in self._picks.items() if u in twins and u != unit}
+                                left = [p for p in range(len(twins)) if p not in tried and p not in others]
+                                if not left:
+                                    raise Stop(f"None of the {ctx.hero['name']} cards was {ctx.hero['displayName']}.")
+                                goal.pick, goal.card_clicked = left[0], False
+                                self._log(step, "app", note=f"another {ctx.hero['name']}: try card {goal.pick + 1}")
                             sc = gearlist._Scale(shown.width, shown.height)
                             step = Step("click", "That's the other hero of the same name: go back.", "back",
                                         sc(BACK_AT[0]), sc(BACK_AT[1]))
                         else:
-                            self._picks[unit] = goal.pick
+                            if not goal.walk:  # (a walked card's number isn't `pick`)
+                                self._picks[unit] = goal.pick
                             self._log(step, "app")
                             return
                 else:
@@ -798,6 +841,9 @@ class Fleet:
             goal.card_clicked = False
         elif step.what.startswith("card:"):
             goal.card_clicked = True
+        elif step.what.startswith("card-walk:"):
+            goal.card_clicked = True
+            goal.walk += 1
 
     def _look(self, goal: Goal):
         from e7ge.reader import watch
