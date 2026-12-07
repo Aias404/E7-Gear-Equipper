@@ -839,3 +839,23 @@ def test_a_run_finds_heroes_whose_cards_and_title_read_badly():
     st = fleet.status()
     assert st["state"] == "finished", st
     assert game.equipped == [("u:v2", "v2"), ("u:l3", "l3")]
+
+
+def test_the_card_walk_finds_the_right_one_of_duplicates():
+    """Two Lilias plus Conqueror Lilias, no card name readable: the walk opens the other copy first,
+    goes back and carries on with the next card."""
+    heroes = [("Aki", "a1", SIG), ("Lilias", "l1", _sig(Weapon=("Epic", "speed"))), ("Conqueror Lilias", "l2", SIG),
+              ("Lilias", "l3", _sig(Weapon=("Heroic", "critical")))]
+    game = NavGame(heroes, at=0)
+    game.card_text = {"Lilias": "IU Liiias", "Conqueror Lilias": "uunquejuj Lii go"}
+    fleet, inp = _fleet(game, ["u:l3"])
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished", st
+    assert game.equipped == [("u:l3", "l3")]
+
+
+def test_the_card_walk_looks_again_at_a_title_it_cant_read():
+    shown = NavScreen(1493, 840, "hero", "<", page=1, filtered=True, cards=[("x y", 1300, 305), ("z w", 1300, 376)])
+    goal = Goal("Vildred", searched=True, names=("Arbiter Vildred", "Vildred"), holders=2, walk=1, card_clicked=True)
+    assert (nav_step(shown, goal).kind, nav_step(shown, goal).what) == ("wait", "read-title")
