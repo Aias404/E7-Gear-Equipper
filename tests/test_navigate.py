@@ -103,6 +103,38 @@ def test_duplicates_in_a_filtered_list_count_by_card_not_by_name():
     assert len(navigate.card_rows(shown, 5)) == 5 and navigate.card_rows(shown, 1) == shown.cards[:1]
 
 
+def test_duplicates_found_by_their_level_lines_when_no_name_is_read():
+    """Zio live 2026-12-07: of the two Zio cards OCR read only the level lines ("Maxus", "Max@sit"), and
+    the run said the search found no card. The rerun read the second card's name as "Liu" and took it
+    for the first card. A level line shows its card; a searched list starts at the top."""
+    goal = Goal("Zio", pick=0, searched=True, twins=2, alone=True, names=("Zio",), holders=2)
+    shown = NavScreen(1493, 840, "hero", "< Eternal Wanderer Ludwig", page=1, filtered=True,
+                      cards=[("Maxus\"\"'", 1215, 349), ("Max@sit'\"", 1240, 417)])
+    rows = navigate.card_rows(shown, 2)
+    assert [r[2] for r in rows] == [349 - navigate.LEVEL_DY, 417 - navigate.LEVEL_DY]
+    step = nav_step(shown, goal)
+    assert (step.what, step.y) == ("card:0", 349 - navigate.LEVEL_DY + navigate.CARD_DY)
+    goal.pick = 1
+    assert (nav_step(shown, goal).what, nav_step(shown, goal).y) == ("card:1", 377 + navigate.CARD_DY)
+    # only the half-hidden second name read: the first card is above it
+    shown.cards = [("Liu", 1247, 381)]
+    rows = navigate.card_rows(shown, 2)
+    assert [r[2] for r in rows] == [381 - navigate.CARD_PITCH, 381]
+    goal.pick = 0
+    assert nav_step(shown, goal).y == 381 - navigate.CARD_PITCH + navigate.CARD_DY
+    # a name read where the first card is: nothing added above it, the level line is the same card
+    shown.cards = [("Zio", 1220, 306), (". Maxe", 1215, 349)]
+    assert [r[2] for r in navigate.card_rows(shown, 2)] == [306, 306 + navigate.CARD_PITCH]
+
+
+def test_a_searched_list_with_nothing_read_is_looked_at_again():
+    shown = NavScreen(1493, 840, "hero", "< Eternal Wanderer Ludwig", page=1, filtered=True, cards=[])
+    goal = Goal("Zio", searched=True, twins=2, alone=True, names=("Zio",), holders=2)
+    assert (nav_step(shown, goal).kind, nav_step(shown, goal).what) == ("wait", "read-cards")
+    goal = Goal("Vildred", searched=True, names=("Arbiter Vildred", "Vildred"), holders=3)
+    assert nav_step(shown, goal).what == "read-cards"
+
+
 def test_after_the_card_the_gearing_page_then_manage_equipment():
     goal = Goal("Ran", searched=True, card_clicked=True)
     step = nav_step(_hero("Ran", page=2), goal)
