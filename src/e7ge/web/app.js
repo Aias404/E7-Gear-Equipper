@@ -280,11 +280,13 @@ function itemBlock(item, sortBy) {
     <div class="item-main" title="Main stat">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
 }
 
+// gear to reforge (overview.py: item "needs"); the game only reforges gear at +15 (user 2026-12-07)
+const needsReforge = (item) => !!(item && item.needs && item.needs.includes("reforge"));
+const canReforge = (item) => needsReforge(item) && item.enhance >= 15;
 function reforgeTag(item) {
-  if (!item.needs || !item.needs.includes("reforge")) return "";
-  return item.enhance >= 15
-    ? ` <span class="tag reforge" title="Level 85 gear at +15: reforge it in game to raise every stat (it becomes level 90)">Reforge</span>`
-    : ` <span class="tag reforge later" title="Level 85 gear: enhance it to +15 first, then reforge it">+15, then reforge</span>`;
+  // only gear the game can reforge now (+15); no tag below +15 (user 2026-12-07)
+  if (!canReforge(item)) return "";
+  return ` <span class="tag reforge" title="Level 85 gear at +15: reforge it in game to raise every stat (it becomes level 90)">Reforge</span>`;
 }
 
 function slotCard(hero, slot) {
@@ -636,9 +638,6 @@ const go = (hash) => { if (location.hash !== hash) location.hash = hash; else ap
 window.addEventListener("hashchange", applyRoute);
 
 // ---- gear to reforge (overview.py: item "needs", hero "toReforge") ----
-const needsReforge = (item) => !!(item && item.needs && item.needs.includes("reforge"));
-// the game only reforges gear at +15, so the page lists only that (user 2026-12-07)
-const canReforge = (item) => needsReforge(item) && item.enhance >= 15;
 function reforgeCell(item) {
   if (!canReforge(item)) return `<td></td>`;
   const tip = `${item.set} ${item.gear} · ${item.rank || ""} +${item.enhance} · ${item.main}${item.locked ? " · locked" : ""}. `
