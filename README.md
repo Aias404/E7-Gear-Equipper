@@ -12,6 +12,8 @@ A Windows app for **Epic Seven** (Steam client) that puts the gear [Fribbels' Ep
 - [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer), for the builds.
 - [Npcap](https://npcap.com/#download), the same driver Fribbels' auto importer uses.
 
+The first time the app reads the game screen, it downloads a small text recognition model (about 21 MB).
+
 ## How to use it
 
 1. **Start the app.** Download `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and double-click it. Nothing to install. If Windows warns about it: **More info → Run anyway**.
@@ -38,11 +40,13 @@ Not sure what a button does? Hover over it: every button has a short description
 - **Move build…** (hero page): gives a build to another hero. Then **☰ Menu → Export to Fribbels** and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
 - Every gear load also writes a `gear.txt` in `Documents\FribbelsOptimizerSaves`, for Fribbels' **Importer → Merge**.
 
-The app updates itself. **App** in the top bar shows your version and whether an update is ready.
+The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
 
 ## Troubleshooting
 
 **I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. Give each one a **Nickname** on its page so you can tell them apart. If a build landed on the wrong copy, open the copy that should have it and pick the right Fribbels hero in its **Optimizer build** list. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you link it to a build yourself this way.
+
+Both Fribbels builds show with the same name in that list. Pick one and look at the planned gear: if it's the other build, pick the other entry. Then open the other copy and check it still has its build; if not, pick it there too.
 
 **I added a hero in Fribbels and the app doesn't use its build.** Fribbels' importer keeps one hero per name, so a second copy you add by hand in Fribbels isn't tied to anything in the game. The app shows it as a separate hero marked **not in scan**. To fix it:
 
@@ -53,7 +57,11 @@ The build now shows on that copy, and **Equip** puts it on.
 
 **A hero has no build, or the build is on the wrong hero.** Same fix: pick the right Fribbels hero in that hero's **Optimizer build** list. Pick *no optimizer build* to unlink it.
 
-**No gear loads.** Was the game already open when the app started? Use **☰ Menu → Reload gear**. Also check that Npcap is installed.
+**A hero doesn't show "N to equip".** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
+
+**My builds don't show.** Check that the app reads the right Fribbels save: **☰ Menu → Settings → Optimizer save**.
+
+**No gear loads.** Was the game already open when the app started? Use **☰ Menu → Reload gear**. Check that **Load gear when Epic Seven starts** is ticked in **☰ Menu → Load gear…**, and that Npcap is installed.
 
 **A piece shows "in storage" or "not in your gear".** Move it from storage to the inventory in the game, then Reload gear. To load storage with everything else, open your storage within three minutes of reaching the lobby.
 
