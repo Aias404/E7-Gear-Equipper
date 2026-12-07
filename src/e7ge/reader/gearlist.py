@@ -377,17 +377,28 @@ def row_bottoms(img, sc=None) -> list:
     step = max(2, sc(4))
     edge = np.zeros_like(blue)
     edge[step:] = blue[step:] - blue[:-step]  # dark above, light below
-    ys = []
+    guesses = []
     k = -2
     while True:
         guess = top + best[1] + k * pitch
         k += 1
         if guess > bottom + sc(20):
             break
-        lo, hi = int(guess - sc(16)), int(guess + sc(10))
-        if lo < top or hi > bottom:
+        if int(guess - sc(16)) < top or int(guess + sc(10)) > bottom:
             continue
-        ys.append(lo + int(np.argmax(edge[lo:hi])))
+        guesses.append(guess)
+    if not guesses:
+        return []
+    # One shift for every row (they all move together), then a few pixels each. Each row on its own
+    # once took the list's bottom border for the last row's frame (13 px off; Eternal Wanderer Ludwig,
+    # live 2026-12-07), so its numbers were read from the wrong place and the list "didn't match".
+    near = max(1, sc(3))
+    shifts = range(-sc(16), sc(10))
+    shift = max(shifts, key=lambda d: sum(edge[int(round(g + d)) - 1:int(round(g + d)) + 2].max(initial=0) for g in guesses))
+    ys = []
+    for g in guesses:
+        lo = max(top, int(round(g + shift)) - near)
+        ys.append(lo + int(np.argmax(edge[lo:min(bottom, lo + 2 * near + 1)])))
     return ys
 
 
