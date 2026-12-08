@@ -163,7 +163,7 @@ class Player:
             if distance >= 1:
                 dash = distance > self.dash_at * self.width
                 mover = self.pack.animation("dash" if dash else "walk")
-                natural = distance / (mover.speed * self.scale * self.speed)
+                natural = distance / (mover.speed * self.pack.drawn_scale(self.scale) * self.speed)
                 took = min(natural, (DASH_MAX if dash else WALK_MAX) / self.speed)
                 rate = self.speed * min(MAX_STRIDE, natural / took)
                 self._add(Segment("dash" if dash else "walk", t, t + took, start, end, end[0] < start[0], rate))
@@ -191,11 +191,15 @@ class Player:
             raise ValueError(f"unknown mood {name!r}")
         with self._lock:
             now = self.clock()
+            a = self.pack.animation(name)
+            loops = a.play != "once" or name == "idle"
+            last = self._segments[-1] if self._segments else None
+            if loops and last is not None and last.anim == name and last.t1 is None:
+                return  # already playing or planned (the loops are asked for on every look): don't restart it
             free, here, flip = self._cut(now)
             if here is None:
                 return  # nowhere to stand yet
-            a = self.pack.animation(name)
-            if a.play != "once" or name == "idle":  # loops, and a held last frame, last until the next step
+            if loops:  # loops, and a held last frame, last until the next step
                 self._add(Segment(name, free, None, here, here, flip))
             else:
                 done = free + self._seconds(name, a.frames)

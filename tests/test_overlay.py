@@ -242,8 +242,74 @@ def test_every_spot_is_shown_before_the_cursor_goes_there():
         inp.click(3, 4)
         inp.scroll(5, 6, 1)
         inp.drag(7, 8, 9, 10)
-    assert rec.spots == [(1, 2, "move"), (3, 4, "click"), (5, 6, "scroll"), (7, 8, "drag")]
+    assert rec.spots == [(1, 2, "move"), (3, 4, "click"), (5, 6, "scroll_down"), (7, 8, "drag")]
     assert fake.events[0] == ("move", 101, 52)
+
+
+def test_each_step_says_what_it_is_for():
+    rec = Recorder()
+    inp, _, _ = _input(rec)
+    with inp:
+        inp.click(3, 4, "pick")
+        inp.click(3, 4, "press")
+        inp.scroll(5, 6, -2)
+        inp.type_text("Ran", at=(8, 9))
+        inp.type_text("Ran")  # no spot given: nothing to show
+    assert [k for _, _, k in rec.spots] == ["pick", "press", "scroll_up", "type"]
+    assert rec.spots[-1][:2] == (8, 9)
+
+
+def test_the_click_goes_down_on_the_animations_click_frame():
+    """The presenter's wait is cut by the pause before the button goes down, so the press lands on time."""
+    rec = Recorder(delay=0.5)
+    inp, fake, clock = _input(rec)
+    downs = []
+    real = fake.button
+    fake.button = lambda down: (downs.append(clock.now) if down else None, real(down))
+    with inp:
+        start = clock.now
+        inp.click(3, 4)
+    assert abs((downs[0] - start) - 0.5) < 0.02
+
+
+class Active(Recorder):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def active(self, on, at=None):
+        self.calls.append((on, at))
+
+
+def test_the_presenter_hears_when_the_layer_has_the_mouse_and_when_it_lets_go():
+    rec = Active()
+    inp, fake, _ = _input(rec)
+    fake.cursor_pos = (150, 80)  # over the game (its picture starts at 100, 50)
+    inp.begin()
+    assert rec.calls == [(True, (50, 30))]
+    inp.hand_over()
+    assert rec.calls[-1] == (False, None)
+    inp.begin()
+    inp.stop("mouse_moved")  # a stop gives the arrow back right away
+    assert rec.calls[-1] == (False, None)
+    inp.end()
+    assert rec.calls[-1] == (False, None)
+
+
+def test_a_cursor_off_the_game_isnt_a_place_to_appear():
+    rec = Active()
+    inp, fake, _ = _input(rec)
+    fake.cursor_pos = (5, 5)
+    inp.begin()
+    assert rec.calls == [(True, None)]
+
+
+def test_dry_runs_never_take_the_arrow():
+    rec = Active()
+    inp, _, _ = _input(rec, dry_run=True)
+    with inp:
+        inp.click(3, 4)
+    assert (True, None) not in rec.calls and all(not on for on, _ in rec.calls)
 
 
 def test_dry_runs_show_the_spots_too():

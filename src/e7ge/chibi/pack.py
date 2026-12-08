@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import array
 import json
+import lzma
 import math
 import re
 import shutil
@@ -251,9 +252,15 @@ class Pack:
     def animation(self, name: str) -> Animation | None:
         return self.animations.get(name)
 
-    def _scale(self, scale: float) -> float:
-        """The scale frames are really made at: rounded, and never over MAX_DRAWN px."""
-        return round_scale(min(float(scale), MAX_DRAWN / max(self.frame_size)))
+    def drawn_scale(self, scale: float) -> float:
+        """The scale frames are really made at: rounded, and never over MAX_DRAWN px (rounded down there)."""
+        s = round_scale(scale)
+        if s * max(self.frame_size) > MAX_DRAWN:
+            steps = math.floor(MAX_DRAWN / max(self.frame_size) / SCALE_STEP + 1e-9)
+            s = max(MIN_SCALE, round(steps * SCALE_STEP, 4))
+        return s
+
+    _scale = drawn_scale
 
     def size_at(self, scale: float) -> tuple[int, int]:
         """A frame's size in game pixels at this scale."""
@@ -503,7 +510,8 @@ def install(zip_path: Path, folder: Path | None = None) -> Pack:
                 try:
                     with zf.open(item) as src:
                         data = src.read(MAX_FILE + 1)
-                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error, OSError) as e:
+                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError,
+                        OSError) as e:
                     raise PackError(f"{parts[-1]} can't be unpacked ({e})") from None
                 if len(data) > MAX_FILE:
                     raise PackError(f"{parts[-1]} is over {MAX_FILE // (1024 * 1024)} MB")
@@ -517,11 +525,20 @@ def install(zip_path: Path, folder: Path | None = None) -> Pack:
                 ident = "placeholder-copy"
             Pack.load(staging, ident)  # every frame read once: a broken picture is refused now, not in a run
             target = folder / ident
+            old = folder / f".old-{ident}"
+            shutil.rmtree(old, ignore_errors=True)
             try:
-                shutil.rmtree(target, ignore_errors=True)
+                if target.exists():
+                    target.rename(old)  # moved aside, not deleted: it comes back if the new one can't go in
                 staging.rename(target)
             except OSError as e:
+                if old.exists() and not target.exists():
+                    try:
+                        old.rename(target)
+                    except OSError:
+                        pass
                 raise PackError(f"the pack couldn't be put in place ({e}); is a file of the old one open?") from None
+            shutil.rmtree(old, ignore_errors=True)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     return Pack.load(target, ident)

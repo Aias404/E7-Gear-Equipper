@@ -1,0 +1,429 @@
+"""The chibi helper in runs (phase 4): click kinds, moods, Guide me's pointing, the overlay's life in a run,
+the real arrow hidden while the app has the mouse and always given back, and the settings."""
+
+import json
+import shutil
+import zipfile
+from contextlib import contextmanager
+
+import pytest
+
+from e7ge import appdata, cursor
+from e7ge.chibi import helper, pack
+from e7ge.chibi.helper import RunHelper
+from e7ge.chibi.pack import PackError
+from e7ge.chibi.player import Player
+from e7ge.desktop import RunGuard
+from e7ge.inputs import FakeBackend, Input
+from e7ge.reader import equip, gearlist, navigate
+from test_chibi_engine import Clock, _copy_placeholder, _edit, _zip
+from test_desktop import FakeApi
+from test_equip import FakeGame, _equipper, setup  # noqa: F401  (fixture)
+from test_navigate import SIG, NavGame, _fleet, _sig
+from test_one_change import PickGame, plan  # noqa: F401  (fixture)
+
+
+@pytest.fixture(autouse=True)
+def no_pauses(monkeypatch):
+    monkeypatch.setattr(equip, "HANDS_OFF", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def fake_cursor():
+    fake = FakeCursors()
+    cursor.use(fake)
+    yield fake
+    cursor.use(None)
+
+
+class FakeCursors:
+    def __init__(self):
+        self.calls, self.fail = [], False
+
+    def hide(self):
+        self.calls.append("hide")
+        if self.fail:
+            raise OSError("refused")
+
+    def restore(self):
+        self.calls.append("restore")
+
+
+class FakeHelper:
+    """What the loops talk to; records it all."""
+
+    def __init__(self):
+        self.moods, self.points, self.depth, self.opened = [], [], 0, 0
+
+    @contextmanager
+    def session(self):
+        self.depth += 1
+        self.opened += self.depth == 1
+        try:
+            yield self
+        finally:
+            self.depth -= 1
+
+    def mood(self, name):
+        self.moods.append(name)
+
+    def point(self, x, y):
+        self.points.append((x, y))
+
+    def status(self):
+        return {"on": True}
+
+
+# --- the equip loop ---
+
+def test_each_click_of_a_hero_run_says_what_it_is_for(plan):
+    items, targets, ctx = plan
+    game = PickGame(items, targets)
+    e, inp = _equipper(game, ctx, allow_change=True, one_change=True)
+    e.helper = h = FakeHelper()
+    e.run()
+    assert e.status()["state"] == "finished"
+    kinds = set(inp.kinds)
+    assert {"tap", "pick", "press", "confirm"} <= kinds and kinds <= {"tap", "pick", "press", "confirm"}
+    clicks = [c for c in inp.log if c[0] == "click"]
+    assert inp.kinds.count("pick") == 2  # the weapon and the helmet
+    assert inp.kinds[clicks.index(("click", *equip.CHANGE_AT))] == "press"
+    assert "think" in h.moods and h.moods[-1] == "cheer"
+    assert h.opened == 1 and h.depth == 0
+
+
+def test_click_kind_follows_the_step():
+    S = equip.Step
+    assert equip.click_kind(S("click", "", "item:123")) == "pick"
+    assert equip.click_kind(S("change", "", "change")) == "press"
+    assert equip.click_kind(S("confirm", "", "confirm")) == "confirm"
+    assert equip.click_kind(S("click", "", "tab:Weapon")) == "tap"
+    assert equip.click_kind(S("click", "", "sort:open")) == "tap"
+
+
+def test_a_check_stop_looks_confused_and_a_user_stop_doesnt(setup):  # noqa: F811
+    items, ordered, target, ctx = setup
+    game = FakeGame(items, target)
+    game.click = lambda x, y, kind="click": None  # the game ignores clicks: stops after 3 tries
+    e, inp = _equipper(game, ctx)
+    e.helper = h = FakeHelper()
+    e.run()
+    assert e.status()["stoppedBy"] == "check" and h.moods[-1] == "confused"
+    e, inp = _equipper(FakeGame(items, target), ctx)
+    e.helper = h = FakeHelper()
+    e.stop()
+    e.run()
+    assert "confused" not in h.moods and h.depth == 0
+
+
+def test_guide_me_points_at_each_step(setup, monkeypatch):  # noqa: F811
+    items, ordered, target, ctx = setup
+    game = FakeGame(items, target)
+    e, _ = _equipper(game, ctx, mode="guide")
+    e.helper = h = FakeHelper()
+    monkeypatch.setattr(equip, "USER_TIMEOUT", 0.0)
+    e.run()
+    step = e.status()["log"][-1]
+    assert h.points == [(step["x"], step["y"])] and step["what"] == "tab:Weapon"
+    assert "think" not in h.moods  # pointing isn't cut off by thinking while it waits
+
+
+# --- several heroes ---
+
+def test_a_several_heroes_run_taps_types_and_shares_one_session():
+    heroes = [("Aki", "a1", SIG)] + [(f"Filler {n}", f"f{n}", SIG) for n in range(5)] + [
+        ("Ran", "r1", SIG), ("Zio", "z1", _sig(Weapon=("Epic", "speed")))]
+    game = NavGame(heroes, at=0)  # the heroes are off the first screen: the app searches for them
+    fleet, inp = _fleet(game, ["u:r1", "u:z1"])
+    fleet.helper = h = FakeHelper()
+    fleet.run()
+    assert fleet.status()["state"] == "finished"
+    typed = [k for k in inp.kinds if isinstance(k, tuple)]
+    assert typed and all(at is not None for _, at in typed)  # the chibi types at the search box
+    assert {k for k in inp.kinds if not isinstance(k, tuple)} == {"tap"}
+    assert "think" in h.moods and h.opened == 1 and h.depth == 0
+
+
+def test_three_failed_heroes_look_confused():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG), ("Kise", "k1", SIG)]
+    game = NavGame(heroes, at=0)
+    keys = ["u:r1", "u:z1", "u:k1"]
+    fleet, inp = _fleet(game, keys, failing=set(keys))
+    fleet.helper = h = FakeHelper()
+    fleet.run()
+    assert fleet.status()["stoppedBy"] == "check" and h.moods[-1] == "confused"
+
+
+# --- the helper itself ---
+
+class FakeScene:
+    def __init__(self, busy=None):
+        self.player = self
+        self.busy_until, self.placed, self.moods, self.planned = busy, [], [], False
+
+    def pose(self):
+        return object() if self.planned else None
+
+    def place(self, x, y):
+        self.placed.append((x, y))
+        self.planned = True
+
+    def mood(self, name):
+        self.moods.append(name)
+
+
+class FakeOverlay:
+    def __init__(self, scene=None):
+        self.scene = scene or FakeScene()
+        self.spots, self.closed, self.error = [], False, None
+
+    def go(self, x, y, kind):
+        self.spots.append((x, y, kind))
+        return 0.25
+
+    def close(self):
+        self.closed = True
+
+    def status(self):
+        return {"frames": 3, "focusTaken": 0, "error": None, "excluded": True}
+
+
+def _helper(overlay=None, fail=False, clock=None):
+    made, later = [], []
+
+    def make():
+        if fail:
+            raise RuntimeError("no window here")
+        ov = overlay or FakeOverlay()
+        made.append(ov)
+        return ov
+
+    h = RunHelper(make, clock=clock or (lambda: 10.0), later=lambda s, fn: later.append((s, fn)))
+    return h, made, later
+
+
+def test_the_overlay_opens_once_per_run_and_closes_at_its_end(fake_cursor):
+    h, made, later = _helper()
+    with h.session():
+        with h.session():  # a hero inside a several-heroes run
+            assert h.go(5, 6, "pick") == 0.25
+        assert not made[0].closed
+    assert made[0].closed and h.overlay is None and later == []
+    with h.session():  # a resume opens a new one
+        pass
+    assert len(made) == 2
+
+
+def test_the_arrow_is_hidden_only_while_the_app_has_the_mouse_and_the_chibi_is_there(fake_cursor):
+    h, made, _ = _helper()
+    h.active(True)
+    assert fake_cursor.calls == []  # no overlay yet: keep the arrow
+    with h.session():
+        h.active(True, at=(40, 50))
+        h.active(True, at=(1, 1))
+        assert fake_cursor.calls == ["hide"] and cursor.hidden()
+        assert made[0].scene.placed == [(40, 50)]  # it appears where the arrow was, once
+        h.active(False)
+        assert fake_cursor.calls == ["hide", "restore"] and not cursor.hidden()
+        h.active(True)
+    assert fake_cursor.calls == ["hide", "restore", "hide", "restore"]  # the end of the run gives it back
+
+
+def test_a_run_goes_on_without_the_chibi_when_its_window_cant_be_made(fake_cursor):
+    h, _, _ = _helper(fail=True)
+    with h.session():
+        assert h.go(1, 2, "tap") == 0.0
+        h.active(True)
+        h.mood("think")
+        h.point(3, 4)
+    assert fake_cursor.calls == [] and "no window" in h.status()["error"]
+
+
+def test_a_last_cheer_plays_out_before_the_window_closes():
+    ov = FakeOverlay(FakeScene(busy=11.0))  # the cheer ends a second from now
+    h, _, later = _helper(ov, clock=lambda: 10.0)
+    with h.session():
+        h.mood("cheer")
+    assert ov.scene.moods == ["cheer"] and not ov.closed
+    assert later and abs(later[0][0] - 1.3) < 1e-9
+    later[0][1]()
+    assert ov.closed
+    ov2 = FakeOverlay(FakeScene(busy=99.0))
+    h, _, later = _helper(ov2, clock=lambda: 10.0)
+    with h.session():
+        pass
+    assert later[0][0] == helper.LINGER  # never longer than that
+
+
+def test_the_status_says_what_the_chibi_is_doing():
+    h, _, _ = _helper()
+    with h.session():
+        st = h.status()
+    assert st["shown"] and st["frames"] == 3 and st["focusTaken"] == 0 and not st["arrowHidden"]
+
+
+# --- the arrow: hidden, and always given back ---
+
+def test_hiding_leaves_a_marker_that_the_next_start_clears(fake_cursor):
+    assert cursor.hide() and cursor.hidden()
+    assert (appdata.data_dir() / cursor.MARKER).is_file()
+    assert cursor.hide() and fake_cursor.calls == ["hide"]  # once
+    assert cursor.restore() and not (appdata.data_dir() / cursor.MARKER).exists()
+    assert not cursor.restore() and fake_cursor.calls == ["hide", "restore"]
+    # a crash with the arrow hidden: the marker is still there at the next start
+    appdata.write_json(cursor.MARKER, {"hidden": True})
+    cursor.use(fake_cursor)  # a new process: it doesn't know it hid the arrow
+    assert cursor.restore_leftover() and fake_cursor.calls[-1] == "restore"
+    assert not (appdata.data_dir() / cursor.MARKER).exists() and not cursor.restore_leftover()
+
+
+def test_a_refused_hide_puts_every_shape_back(fake_cursor):
+    fake_cursor.fail = True
+    assert not cursor.hide() and not cursor.hidden()
+    assert fake_cursor.calls == ["hide", "restore"]
+
+
+def test_the_input_layer_gives_the_arrow_back_on_a_stop(fake_cursor):
+    h, _, _ = _helper()
+    backend = FakeBackend(cursor=(300, 300))
+    inp = Input(backend, dry_run=False, watch=False, presenter=h, sleep=lambda t: None)
+    with h.session():
+        inp.begin()
+        assert cursor.hidden()
+        inp.stop("stop_key")  # F12
+        assert not cursor.hidden()
+        inp.reset()
+        inp.begin()
+        assert cursor.hidden()
+        inp.hand_over()  # the user's turn
+        assert not cursor.hidden()
+        inp.begin()
+    assert not cursor.hidden() and fake_cursor.calls[-1] == "restore"
+
+
+def test_the_window_guard_gives_the_arrow_back_while_no_run_goes():
+    calls, status = [], {"running": True}
+    guard = RunGuard(lambda: status, lambda: None, api=FakeApi(), idle=lambda: calls.append(1))
+    guard.tick()
+    assert calls == []
+    status["running"] = False
+    guard.tick()
+    guard.tick()
+    assert calls == [1, 1]
+
+
+# --- settings ---
+
+def test_chibi_settings_are_checked():
+    assert helper.settings_of({}) == helper.DEFAULTS
+    got = helper.settings_of({"chibi": {"on": True, "pack": "lone-wolf", "size": 9, "speed": 2, "dashAt": 0.5}})
+    assert got == {"on": True, "pack": "lone-wolf", "size": 1.0, "speed": 2.0, "dashAt": 0.5}
+    assert helper.settings_of({"chibi": {"on": "yes"}})["on"] is False
+    settings = {"chibi": {"on": True, "speed": 2}}
+    helper.update_settings(settings, {"size": 1.5, "bogus": 1})
+    assert settings["chibi"]["on"] and settings["chibi"]["speed"] == 2.0 and settings["chibi"]["size"] == 1.5
+    with pytest.raises(ValueError):
+        helper.update_settings(settings, "on")
+    assert helper.from_settings({}) is None
+    assert isinstance(helper.from_settings({"chibi": {"on": True}}), RunHelper)
+
+
+def test_server_keeps_the_chibi_settings_and_gives_runs_the_helper(save_file, monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import time
+
+    from e7ge.reader.equip import Equipper
+    from e7ge.server import AppState
+    from test_reader import _screen
+    state = AppState(save_file)
+    assert state.overview()["chibi"]["on"] is False
+    settings = appdata.load_settings()
+    helper.update_settings(settings, {"on": True, "speed": 1.5})
+    appdata.save_settings(settings)
+    assert state.overview()["chibi"] == {**helper.DEFAULTS, "on": True, "speed": 1.5}
+    made = []
+    state.make_helper = lambda: made.append(FakeHelper()) or made[-1]
+    hero = next(h for h in state.overview()["heroes"] if h["name"] == "Ruele of Light")
+    monkeypatch.setattr(equip, "USER_TIMEOUT", 0.0)
+    pixels = bytes(1493 * 840 * 4)
+    state.equip_start(hero["key"], "guide", grab=lambda: (1493, 840, pixels), read=lambda img: _screen([], slot="Ring"))
+    for _ in range(100):
+        if not state.equipper.running:
+            break
+        time.sleep(0.05)
+    assert isinstance(state.equipper, Equipper) and state.equipper.helper is made[0]
+    assert made[0].opened == 1 and made[0].points  # Guide me pointed at the tab to open
+    assert state.equip_status()["chibi"] == {"on": True}
+
+
+# --- phase 3 leftovers ---
+
+def test_a_huge_size_is_rounded_down_to_the_limit():
+    p = pack.load(None)[0]
+    for scale in (2.4, 2.5, 2.52, 3.0):
+        w, h = p.size_at(scale)
+        assert max(w, h) <= pack.MAX_DRAWN
+    assert p.drawn_scale(1.0) == 1.0
+
+
+def test_walk_speed_follows_the_size_drawn_not_the_size_asked():
+    p = pack.load(None)[0]
+    clock = Clock()
+    asked = Player(p, clock=clock, size=3.0)  # drawn at 2.5 (the limit)
+    drawn = Player(p, clock=clock, size=p.drawn_scale(3.0))
+    for pl in (asked, drawn):
+        pl.place(100, 400)
+    assert asked.go(900, 400, "tap") == pytest.approx(drawn.go(900, 400, "tap"))
+
+
+def test_thinking_on_every_look_doesnt_restart_the_loop():
+    p = pack.load(None)[0]
+    clock = Clock()
+    pl = Player(p, clock=clock)
+    pl.place(300, 300)
+    pl.mood("think")
+    clock.t += 0.25
+    frame = pl.pose().index
+    pl.mood("think")
+    assert pl.pose().index == frame and pl.pose().anim == "think"
+    pl.mood("idle")
+    pl.mood("idle")
+    assert pl.pose().anim == "idle" and len(pl._segments) == 2
+
+
+def test_a_new_import_keeps_the_old_pack_if_it_cant_go_in(tmp_path, monkeypatch):
+    folder = _copy_placeholder(tmp_path / "src")
+    _edit(folder, lambda i: i.update(name="Wolf"))
+    packs = tmp_path / "packs"
+    pack.install(_zip(tmp_path, folder), packs)
+    import pathlib
+    real = pathlib.Path.rename
+
+    def rename(self, target):
+        if self.name == ".importing":
+            raise OSError("in use")
+        return real(self, target)
+
+    monkeypatch.setattr(pathlib.Path, "rename", rename)
+    with pytest.raises(PackError, match="couldn't be put in place"):
+        pack.install(_zip(tmp_path, folder, name="again.zip"), packs)
+    monkeypatch.undo()
+    assert pack.load("wolf", packs)[1] is None  # the old one is still there and works
+    assert sorted(p.name for p in packs.iterdir()) == ["wolf"]
+    pack.install(_zip(tmp_path, folder, name="third.zip"), packs)
+    assert sorted(p.name for p in packs.iterdir()) == ["wolf"]  # nothing left aside
+
+
+def test_a_damaged_lzma_zip_is_refused(tmp_path):
+    folder = _copy_placeholder(tmp_path / "src")
+    path = tmp_path / "lzma.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_LZMA) as z:
+        for f in folder.iterdir():
+            z.write(f, f.name)
+    data = bytearray(path.read_bytes())
+    start = data.index(b"idle.png") + 60
+    data[start:start + 300] = bytes(range(256)) + bytes(44)
+    path.write_bytes(bytes(data))
+    with pytest.raises(PackError):
+        pack.install(path, tmp_path / "packs")

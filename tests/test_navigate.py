@@ -232,7 +232,7 @@ class NavGame:
                                                        1300, 310 + 70 * n)
                                                       for n, k in enumerate(self.cards()[:6])])
 
-    def click(self, x, y):
+    def click(self, x, y, kind="click"):
         if self.lost:
             return
         if self.where == "gear":
@@ -283,16 +283,18 @@ class NavInput:
     def check(self):
         pass
 
-    def click(self, x, y):
+    def click(self, x, y, kind="click"):
         self.log.append(("click", x, y))
+        self.__dict__.setdefault("kinds", []).append(kind)  # what the chibi was told the click is for
         self.game.click(x, y)
 
     def scroll(self, x, y, notches):
         self.log.append(("scroll", notches))
 
-    def type_text(self, text):
+    def type_text(self, text, at=None):
         assert self.game.popup and self.game.focused
         self.log.append(("type", text))
+        self.__dict__.setdefault("kinds", []).append(("type", at))
         self.game.text += text  # the game adds to what the box holds
 
 
@@ -436,7 +438,7 @@ def test_a_stopped_run_resumes_with_the_heroes_left():
     fleet, inp = _fleet(game, ["u:r1", "u:z1", "u:k1"], failing={"u:r1"})
     real = game.click
 
-    def click(x, y):  # the user moves the mouse while the app goes to Kise
+    def click(x, y, kind="click"):  # the user moves the mouse while the app goes to Kise
         if game.heroes[game.current][0] == "Zio" and game.where == "gear" and ("u:z1", "z1") in game.equipped \
                 and not getattr(game, "moved", False):
             game.moved = True
@@ -579,7 +581,7 @@ def test_a_run_turns_a_filter_off_and_finds_the_hero():
                 s.cards, s.no_heroes = [], True
         return s
 
-    def clicks(x, y):
+    def clicks(x, y, kind="click"):
         if (x, y) == navigate.FILTER_AT and game.where == "hero" and not game.popup:
             game.window = not getattr(game, "window", False)
         elif getattr(game, "window", False):
@@ -692,7 +694,7 @@ def test_a_run_starts_in_a_quiet_lobby():
             return NavScreen(1493, 840, "menu", "Aias", hero_at=(1394, 162))
         return plain(img)
 
-    def clicks(x, y):
+    def clicks(x, y, kind="click"):
         if game.where == "lobby":
             if (x, y) == navigate.WAKE_AT:
                 game.hidden = False
@@ -845,7 +847,7 @@ def test_exact_title_among_longer_names_and_a_clean_stop_when_it_never_reads():
 def test_a_title_that_never_reads_stops_that_hero_after_a_few_clicks():
     from e7ge.reader.equip import Stop
     np = pytest.importorskip("numpy")
-    inp = SimpleNamespace(log=[], check=lambda: None, click=lambda x, y: inp.log.append((x, y)))
+    inp = SimpleNamespace(log=[], check=lambda: None, click=lambda x, y, kind="click": inp.log.append((x, y)))
     shown = NavScreen(1493, 840, "hero", "", page=1, filtered=True, cards=[("Lilias", 1300, 310)])
     ctx = SimpleNamespace(hero={"name": "Lilias", "displayName": "Lilias", "unitId": "l1"}, unit_names={"l1": "Lilias"})
     now = [0.0]

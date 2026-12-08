@@ -47,6 +47,8 @@ def cmd_serve(args) -> int:
             return 0
         raise
     boot.started()  # a downloaded update got this far: it works
+    from e7ge import cursor
+    cursor.restore_leftover()  # the app last stopped with the arrow hidden (chibi helper): put it back
     updater.busy = lambda: desktop.run_status(server.state)["running"]
     updater.start()
     if appdata.load_settings().get("autoScan", True):
@@ -67,7 +69,8 @@ def cmd_serve(args) -> int:
     print("Press Ctrl+C to stop.")
     guard = None
     if sys.platform == "win32":  # F12 stops Guide me too (the app window isn't there to lock)
-        guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state))
+        guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state),
+                                 idle=cursor.restore)
         guard.start()
     if not args.no_browser and not restarted:  # a restart keeps the open page
         webbrowser.open(url)
@@ -81,6 +84,8 @@ def cmd_serve(args) -> int:
         updater.stop()
         if guard is not None:
             guard.close()
+        desktop.stop_runs(server.state)
+        cursor.restore()
         server.server_close()
     return 0
 

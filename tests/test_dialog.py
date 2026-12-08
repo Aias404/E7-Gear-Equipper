@@ -148,7 +148,7 @@ class ClickableDialogGame(DialogGame):
         super().__init__(items, target)
         self.show_dialog = show_dialog
 
-    def click(self, x, y):
+    def click(self, x, y, kind="click"):
         if self.dialog:
             if (x, y) == tuple(DIALOG["change"]):
                 return self.confirm()
@@ -290,7 +290,7 @@ def _stop_once(inp, when):
     real, fired = inp.click, []
     inp.reset = lambda: inp.log.append(("reset",))
 
-    def click(x, y):
+    def click(x, y, kind="click"):
         if not fired and when(x, y):
             fired.append(1)
             raise Stopped("mouse_moved")
