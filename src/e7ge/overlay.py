@@ -11,9 +11,12 @@ It only draws: every click still goes through `inputs.Input` (SendInput), exactl
   version 2004 or later), so the reader never sees it, not even in its screen-copy fallback;
 - shows only while the game is the window in front, and only once there is something to draw.
 
-Phase 1 draws a plain dot (`Canvas.dot`); the chibi comes in later phases. `Overlay` is the
+Phase 1 draws a plain dot (`Canvas.dot`). Given a `scene` (phase 3: `chibi.player.ChibiScene`), it draws
+that instead: a window only as big as the chibi's frame, moved over the game each frame, which is much
+less work for Windows than redrawing a window the size of the game 60 times a second. `Overlay` is the
 "presenter" `inputs.Input` takes: `go(x, y, kind)` is called with game-picture pixels before each
-move, click, scroll and drag and returns how many seconds the input layer should wait (0 for the dot).
+move, click, scroll and drag and returns how many seconds the input layer should wait (0 for the dot,
+the time until the click frame for the chibi).
 
 Windows only for the window itself (ctypes, standard library). Tests use a fake window.
 """
@@ -316,10 +319,14 @@ class Overlay:
     """Shows a dot where the input layer is about to act. `start()` makes the window on its own
     thread (`fps` frames a second); `go()` is the presenter call `inputs.Input` makes; `close()` ends it.
 
-    `window` makes the window (default `Win32Window`), called on the overlay's thread."""
+    `window` makes the window (default `Win32Window`), called on the overlay's thread. `scene` (optional)
+    draws instead of the dot: `go(x, y, kind)` and `picture(width, height, now)`, which gives None or
+    (key, left, top, w, h, premultiplied BGRA) in game pixels, cut to the game picture; a picture is only
+    sent to Windows again when its key (or the game window) changes."""
 
-    def __init__(self, window=None, fps: int = FPS, radius: int = DOT_RADIUS, clock=time.monotonic):
+    def __init__(self, window=None, fps: int = FPS, radius: int = DOT_RADIUS, clock=time.monotonic, scene=None):
         self.make_window = window or Win32Window
+        self.scene = scene
         self.period = 1.0 / max(1, fps)
         self.radius, self.clock = radius, clock
         self.window = None
@@ -338,10 +345,14 @@ class Overlay:
     def go(self, x, y, kind: str = "move") -> float:
         """The input layer is about to act at game pixel (x, y). Returns seconds to wait first: 0 for the dot."""
         self._dot = (float(x), float(y))
+        if self.scene is not None:
+            return self.scene.go(x, y, kind)
         return 0.0
 
     def clear(self) -> None:
         self._dot = None
+        if self.scene is not None:
+            self.scene.clear()
 
     @property
     def dot(self):
@@ -349,6 +360,8 @@ class Overlay:
 
     # -- one frame (no thread; tests call it directly) --
     def tick(self) -> None:
+        if self.scene is not None:
+            return self._tick_scene()
         win = self.window
         view = win.game()
         dot = self._dot
@@ -365,6 +378,31 @@ class Overlay:
                 self.canvas.clear()
                 self.canvas.dot(dot[0], dot[1], self.radius)
             win.show(view, self.canvas)
+            self._drawn, self.shown = state, True
+            self.frames += 1
+        if win.foreground_is_me():
+            self.focus_taken += 1
+
+    def _hide(self) -> None:
+        if self.shown:
+            self.window.hide()
+            self.shown, self._drawn = False, None
+
+    def _tick_scene(self) -> None:
+        win = self.window
+        view = win.game()
+        if view is None or not view.front or view.width <= 0 or view.height <= 0:
+            return self._hide()
+        pic = self.scene.picture(view.width, view.height, self.clock())
+        if pic is None:
+            return self._hide()
+        key, left, top, w, h, pixels = pic
+        state = (key, view.key())
+        if state != self._drawn:
+            if self.canvas is None or (self.canvas.width, self.canvas.height) != (w, h):
+                self.canvas = Canvas(w, h)
+            self.canvas.pixels[:] = pixels
+            win.show(GameView(view.x + left, view.y + top, w, h, True), self.canvas)
             self._drawn, self.shown = state, True
             self.frames += 1
         if win.foreground_is_me():
@@ -391,6 +429,9 @@ class Overlay:
             self._ready.set()
             return
         self._ready.set()
+        if self.scene is not None and hasattr(self.scene, "warm"):
+            # make the frames at this size ahead of time, so the first steps don't stutter
+            threading.Thread(target=self._warm, name="e7ge-overlay-warm", daemon=True).start()
         try:
             while not self._stop.is_set():
                 started = self.clock()
@@ -407,6 +448,12 @@ class Overlay:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _warm(self) -> None:
+        try:
+            self.scene.warm(self._stop)
+        except Exception as e:  # noqa: BLE001  frames are then made when first shown
+            self.error = self.error or repr(e)
+
     def close(self) -> None:
         self._stop.set()
         if self._thread is not None:
@@ -421,8 +468,11 @@ class Overlay:
 
     def status(self) -> dict:
         win = self.window
-        return {"excluded": bool(getattr(win, "excluded", False)), "shown": self.shown, "frames": self.frames,
-                "focusTaken": self.focus_taken, "error": self.error, "dot": self._dot}
+        out = {"excluded": bool(getattr(win, "excluded", False)), "shown": self.shown, "frames": self.frames,
+               "focusTaken": self.focus_taken, "error": self.error, "dot": self._dot}
+        if self.scene is not None and hasattr(self.scene, "status"):
+            out["scene"] = self.scene.status()
+        return out
 
 
 # --- the live check: is the dot left out of what the app captures? ---

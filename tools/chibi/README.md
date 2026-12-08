@@ -114,6 +114,18 @@ Krita needs no positioning by hand. Coordinates in `rig.json` are pixels of the 
 | Moods | cheer | a hero or the run is done | 8 | once |
 | Moods | confused | a check stopped the run | 6 | once |
 
+## In the app
+
+`src/e7ge/chibi/` plays packs (standard library only): `pack.py` checks and loads them (imported packs: a .zip
+with only .png and .json files, frames 16 to 256 px, up to 2 MB a picture and 8 MB in all; idle, walk and tap
+are required, a missing animation plays a stand-in), `player.py` times the animations so the hotspot is on the
+spot on the `act` frame. To see a pack over the game without clicking anything:
+
+```bash
+py -3.15 -m e7ge chibi-demo                 # the placeholder
+py -3.15 -m e7ge chibi-demo --chibi <id>    # an imported pack (its folder name in <data>/chibi/)
+```
+
 ## Art and licensing
 
 Only art we drew ourselves goes in this repo (the placeholder and the effects, MIT). A pack of an Epic Seven
