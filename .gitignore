@@ -10,6 +10,8 @@ autosave.json
 *-export.json
 *.png
 !docs/images/*.png
+# Your own reference pictures (e.g. for the chibi helper); never committed
+/images/
 # Personal notes for Claude Code
 CLAUDE.local.md
 # Written by packaging/code_pack.py stamp in the GitHub workflows
