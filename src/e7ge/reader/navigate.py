@@ -612,6 +612,9 @@ class Fleet:
 
     def stop(self) -> None:
         self._stop.set()
+        stop = getattr(self._inp, "stop", None)
+        if stop is not None:
+            stop("page")  # no click sent after this, and the arrow back right away
         eq = self._equipper
         if eq is not None:
             eq.stop()

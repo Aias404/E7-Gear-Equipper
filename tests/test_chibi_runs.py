@@ -160,6 +160,7 @@ class FakeScene:
     def __init__(self, busy=None):
         self.player = self
         self.busy_until, self.placed, self.moods, self.planned = busy, [], [], False
+        self.width, self.height = 1000, 500
 
     def pose(self):
         return object() if self.planned else None
@@ -175,7 +176,7 @@ class FakeScene:
 class FakeOverlay:
     def __init__(self, scene=None):
         self.scene = scene or FakeScene()
-        self.spots, self.closed, self.error = [], False, None
+        self.spots, self.closed, self.error, self.frames = [], False, None, 3
 
     def go(self, x, y, kind):
         self.spots.append((x, y, kind))
@@ -227,6 +228,47 @@ def test_the_arrow_is_hidden_only_while_the_app_has_the_mouse_and_the_chibi_is_t
         assert fake_cursor.calls == ["hide", "restore"] and not cursor.hidden()
         h.active(True)
     assert fake_cursor.calls == ["hide", "restore", "hide", "restore"]  # the end of the run gives it back
+
+
+def test_the_arrow_stays_until_the_chibi_is_really_on_screen(fake_cursor):
+    ov = FakeOverlay()
+    ov.frames = 0
+    h, _, _ = _helper(ov)
+    with h.session():
+        h.active(True)  # the arrow wasn't over the game: the chibi starts in the middle
+        assert ov.scene.placed == [(500, 300)] and fake_cursor.calls == []
+        ov.frames = 1
+        h.go(10, 10, "tap")  # looked at again on every step
+        assert fake_cursor.calls == ["hide"]
+        ov.error = "drawing broke"
+        h.mood("think")
+        assert fake_cursor.calls == ["hide", "restore"] and not cursor.hidden()
+
+
+def test_a_resume_while_the_last_chibi_lingers_never_shows_two():
+    first = FakeOverlay(FakeScene(busy=11.0))
+    h, made, later = _helper(first, clock=lambda: 10.0)
+    with h.session():
+        h.mood("cheer")
+    assert not first.closed and later
+    with h.session():  # Resume pressed right away
+        assert first.closed
+    later[0][1]()  # the old timer firing later does no harm
+    assert first.closed
+
+
+def test_the_pages_stop_gives_the_arrow_back_at_once_and_no_click_follows(setup, fake_cursor):  # noqa: F811
+    items, ordered, target, ctx = setup
+    h, _, _ = _helper()
+    inp = Input(FakeBackend(cursor=(300, 300)), dry_run=False, watch=False, presenter=h, sleep=lambda t: None)
+    e = equip.Equipper(lambda: ctx, mode="live", inp=inp)
+    with h.session():
+        inp.begin()
+        assert cursor.hidden()
+        e.stop()  # the page's Stop, while the run thread may be reading the screen
+        assert not cursor.hidden()
+        with pytest.raises(Exception, match="Stopped from the page"):
+            inp.click(10, 10)
 
 
 def test_a_run_goes_on_without_the_chibi_when_its_window_cant_be_made(fake_cursor):

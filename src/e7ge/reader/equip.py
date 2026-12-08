@@ -374,6 +374,11 @@ class Equipper:
 
     def stop(self) -> None:
         self._stop.set()
+        # The input layer too: a click waiting for the chibi to walk there is never sent, and the arrow
+        # comes back now, not once the loop notices (it may be reading the screen).
+        stop = getattr(self._inp, "stop", None) if self.mode == "live" else None
+        if stop is not None:
+            stop("page")
 
     @property
     def running(self) -> bool:

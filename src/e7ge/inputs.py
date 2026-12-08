@@ -59,6 +59,7 @@ class Stopped(InputError):
         "mouse_moved": "Stopped: you moved the mouse.",
         "not_in_front": "Stopped: Epic Seven isn't the window in front.",
         "window_gone": "Stopped: the Epic Seven window is gone or minimised.",
+        "page": "Stopped from the page.",
     }
 
     def __init__(self, reason: str):
@@ -254,12 +255,12 @@ class Input:
         self.stopped, self._paused = None, False
         self._expected = self.backend.cursor()
         self._running = True
+        if not self.dry_run:  # before the watcher: a stop it sees right away must find the arrow taken
+            self._active(True, self._game_point(self._expected))
         if self.watch:
             self._thread = threading.Thread(target=self._watch, name="e7ge-input-watch", daemon=True)
             self._thread.start()
         self._note("begin")
-        if not self.dry_run:
-            self._active(True, self._game_point(self._expected))
         return self
 
     def _active(self, on: bool, at=None) -> None:
