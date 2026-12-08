@@ -1,0 +1,29 @@
+{
+  "name": "Placeholder",
+  "author": "E7 Gear Equipper",
+  "license": "MIT",
+  "size": 128,
+  "scale": 4,
+  "bones": {
+    "root":  {"pivot": [54, 118]},
+    "leg_b": {"parent": "root",  "pivot": [50, 96],   "image": "parts/leg_b.png", "z": 20},
+    "leg_f": {"parent": "root",  "pivot": [58, 96],   "image": "parts/leg_f.png", "z": 30},
+    "torso": {"parent": "root",  "pivot": [54, 96],   "image": "parts/torso.png", "z": 40},
+    "arm_b": {"parent": "torso", "pivot": [49, 69],   "image": "parts/arm_b.png", "z": 10},
+    "head":  {"parent": "torso", "pivot": [55, 64.5], "image": "parts/head.png",  "z": 50,
+              "faces": {"blink": "parts/head_blink.png", "happy": "parts/head_happy.png", "think": "parts/head_think.png",
+                        "confused": "parts/head_confused.png", "effort": "parts/head_effort.png"}},
+    "arm_f": {"parent": "torso", "pivot": [59, 69],   "image": "parts/arm_f.png", "z": 60}
+  },
+  "points": {
+    "tip":       {"bone": "arm_f", "at": [59, 94.6]},
+    "hand_f":    {"bone": "arm_f", "at": [59, 90]},
+    "head_top":  {"bone": "head",  "at": [66, 18]},
+    "head_side": {"bone": "head",  "at": [80, 34]},
+    "back":      {"bone": "torso", "at": [40, 80]},
+    "front":     {"bone": "root",  "at": [79, 93]},
+    "feet":      {"bone": "root",  "at": [54, 118]},
+    "foot_f":    {"bone": "leg_f", "at": [61, 118]},
+    "foot_b":    {"bone": "leg_b", "at": [53, 118]}
+  }
+}

@@ -10,6 +10,9 @@ autosave.json
 *-export.json
 *.png
 !docs/images/*.png
+# The chibi rig's parts and the placeholder pack the app ships
+!tools/chibi/**/*.png
+!src/e7ge/chibi/**/*.png
 # Personal notes for Claude Code
 CLAUDE.local.md
 # Written by packaging/code_pack.py stamp in the GitHub workflows
