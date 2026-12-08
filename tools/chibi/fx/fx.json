@@ -1,0 +1,15 @@
+{
+  "scale": 4,
+  "size": 128,
+  "parts": {
+    "speedlines": {"image": "parts/speedlines.png", "origin": [62, 66], "z": 5,  "follow": "position"},
+    "dust":       {"image": "parts/dust.png",       "origin": [64, 64], "z": 35, "follow": "position"},
+    "keyboard":   {"image": "parts/keyboard.png",   "origin": [64, 64], "z": 55, "follow": "position"},
+    "stamp":      {"image": "parts/stamp.png",      "origin": [64, 64], "z": 65, "follow": "bone", "points": {"face": [64, 80]}},
+    "impact":     {"image": "parts/impact.png",     "origin": [64, 64], "z": 70, "follow": "position"},
+    "sweat":      {"image": "parts/sweat.png",      "origin": [64, 64], "z": 80, "follow": "position"},
+    "question":   {"image": "parts/question.png",   "origin": [64, 63], "z": 80, "follow": "position"},
+    "swirl":      {"image": "parts/swirl.png",      "origin": [64, 64], "z": 80, "follow": "position"},
+    "sparkles":   {"image": "parts/sparkles.png",   "origin": [64, 60], "z": 80, "follow": "position"}
+  }
+}

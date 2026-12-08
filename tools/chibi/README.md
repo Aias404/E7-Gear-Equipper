@@ -1,0 +1,120 @@
+# Chibi rig
+
+Development tools for the chibi helper: they turn a character's parts into a **chibi pack** that the app plays
+over the game during runs. The app never imports these; it only reads the packs.
+
+```
+tools/chibi/
+  rig.py               parts + rig.json -> pack (pack.json + one PNG strip per animation), previews
+  animations.py        the fourteen animations, as keyframes
+  render_parts.mjs     SVG parts sheet -> one PNG per part (only for the placeholder and the effects)
+  placeholder/         the plain stand-in figure: parts.svg, rendered parts/, rig.json
+  fx/                  effects and props any chibi gets: fx.svg, rendered parts/, fx.json
+src/e7ge/chibi/placeholder/   the placeholder pack the app ships (built by rig.py, committed)
+```
+
+## Building a pack
+
+```bash
+py -3.15 -m pip install pillow
+py -3.15 tools/chibi/rig.py build tools/chibi/placeholder --out src/e7ge/chibi/placeholder --preview build/chibi
+```
+
+`--preview` also writes `preview.gif` (every animation playing, the click point flashing) and `sheet.png`
+(every frame). `rig.py preview <pack> --out <folder>` previews a pack that already exists.
+
+After changing `parts.svg` or `fx.svg`, render the parts again (Node and Playwright with Chromium):
+
+```bash
+node tools/chibi/render_parts.mjs tools/chibi/placeholder/parts.svg tools/chibi/placeholder/parts 4
+node tools/chibi/render_parts.mjs tools/chibi/fx/fx.svg tools/chibi/fx/parts 4
+```
+
+Then rebuild the placeholder pack. `tests/test_chibi_rig.py` checks that the committed `pack.json` is what the
+rig makes, so a change to the animations or the rig without a rebuild fails the tests.
+
+## A character (rig.json)
+
+A folder with `rig.json` and one PNG per part. Every part PNG is the **whole frame** (128 × 128 times
+`scale`, so 512 × 512 at the default 4) with the part where it sits in the rest pose, facing right. That is
+what an image editor gives when each layer is exported at canvas size, so a hero picture cut into layers in
+Krita needs no positioning by hand. Coordinates in `rig.json` are pixels of the 128 px frame.
+
+```json
+{
+  "name": "Placeholder", "author": "...", "license": "...",
+  "size": 128, "scale": 4,
+  "bones": {
+    "root":  {"pivot": [54, 118]},
+    "torso": {"parent": "root",  "pivot": [54, 96], "image": "parts/torso.png", "z": 40},
+    "head":  {"parent": "torso", "pivot": [55, 64.5], "image": "parts/head.png", "z": 50,
+              "faces": {"happy": "parts/head_happy.png"}},
+    ...
+  },
+  "points": {"tip": {"bone": "arm_f", "at": [59, 94.6]}, ...}
+}
+```
+
+- **Bones** it must have: `root` (no picture; the figure's feet), `torso` (turns at the waist), `head` (at the
+  neck), `arm_f` and `arm_b` (front and back arm, at the shoulder), `leg_f` and `leg_b` (at the hip). `pivot`
+  is where the part turns, `z` the drawing order (higher is in front). Extra bones are allowed (a weapon, a
+  cape): they have no animation of their own and move with their parent.
+- **Faces** (optional): other head pictures the animations switch to: `blink`, `happy`, `think`,
+  `confused`, `effort`. A missing face keeps the normal head.
+- **Points** it must have: `tip` (the fingertip of the front hand: what lands on a click), `hand_f` (the
+  front palm, where the stamp is held), `head_top` and `head_side` (for "?", sweat and sparkles), `back`
+  (speed lines), `front` (the keyboard, in reach of both hands), `feet`, `foot_f` and `foot_b` (soles).
+
+## The pack (pack.json)
+
+```json
+{
+  "format": 1, "name": "Placeholder", "author": "...", "license": "MIT",
+  "frameSize": [128, 128], "facing": "right",
+  "hotspot": [60.8, 94.5],
+  "feet": [54.0, 118.0],
+  "dashAt": 0.333,
+  "animations": {
+    "tap": {"file": "tap.png", "frames": 4, "fps": 12, "play": "once", "group": "clicking",
+            "usedFor": "...", "hotspots": [[x, y], ...], "act": 2},
+    ...
+  }
+}
+```
+
+- Each animation is one PNG strip, frames side by side, `frameSize` each, transparent background.
+- `play`: `loop`, `once`, or `hold` (once, then stays on the last frame).
+- `hotspots`: where the click point is on every frame, in frame pixels. `hotspot` is the one at rest
+  (idle, first frame). The app lines the hotspot up with the click; facing left, the frame is mirrored, so
+  x becomes `frameSize - x`.
+- `act`: on click animations (pick, press, confirm, tap) and pull, the frame on which the app sends the
+  click or wheel step.
+- `pull` has `"reverseFor": "up"`: played forwards for scrolling a list down (positive notches), backwards
+  for up.
+- `walk` and `dash` have `travel` (pixels the figure moves per loop so the planted foot doesn't slide) and
+  `speed` (the same per second at the pack's fps).
+- `dashAt`: trips longer than this share of the game's width are dashed, shorter ones walked (a setting can
+  override it).
+- `feet`: the ground point, for lining the figure up with a floor in previews.
+
+| Group | Animation | Used when | Frames | Plays |
+|---|---|---|---|---|
+| Moving | idle | waiting, between steps | 6 | loop |
+| Moving | walk | a short trip (mirrored for walking left) | 8 | loop |
+| Moving | dash | a long trip, with speed lines | 6 | loop |
+| Moving | arrive | skids to a stop after a dash | 4 | once |
+| Clicking | pick | picking a gear item | 6 | once |
+| Clicking | press | pressing Change | 6 | once |
+| Clicking | confirm | the confirm dialog's Change (a stamp) | 6 | once |
+| Clicking | tap | tabs, Substat 1, cards, Search, menus, back | 4 | once |
+| Scrolling | pull | one wheel step of a list | 6 | once |
+| Typing | type | typing a hero name | 6 | loop |
+| Moods | think | reading the screen | 6 | loop |
+| Moods | point | Guide me | 4 | hold |
+| Moods | cheer | a hero or the run is done | 8 | once |
+| Moods | confused | a check stopped the run | 6 | once |
+
+## Art and licensing
+
+Only art we drew ourselves goes in this repo (the placeholder and the effects, MIT). A pack of an Epic Seven
+hero stays on the user's PC, in the app's data folder, and is never committed.
