@@ -1,0 +1,305 @@
+"""The chibi's animation player: which animation plays when, where the figure stands, and which frame shows.
+
+Plain Python with an injected clock, so every timing is tested in the cloud. The overlay asks for the
+picture of "now" up to 60 times a second (`ChibiScene.picture`); the input layer tells it where it's about
+to act (`go`) and waits the seconds it returns, so the real click lands on the click animation's act frame
+with the fingertip (the pack's hotspot) exactly on the spot.
+
+A run is a timeline of segments, each one animation over a time span, moving the figure from one place to
+another or standing still. `go` adds a trip (a walk for short ones, a dash then a skid for long ones) and
+the click; moods (`mood`) play where the figure stands. One-off animations (a click, a cheer) always finish
+before the next trip starts; loops (idle, think, type) are cut off right away.
+
+Positions are game-picture pixels; the figure's place is the top-left corner of its frame.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from dataclasses import dataclass, replace
+
+from .pack import Pack
+
+BASE_WIDTH = 1493  # the game width the packs are drawn for (frames at 128 px)
+WALK_MAX = 0.45  # s: the longest a walk takes at speed 1; a longer trip walks faster
+DASH_MAX = 0.6  # s: the same for a dash
+MAX_STRIDE = 3.0  # legs move at most this much faster than the pack's fps when a trip is sped up
+EDGE = 0.3  # the figure turns round rather than stand less than this share of a frame from the game's edge
+
+# what the input layer's kinds play: click animations, scrolling, and the rest
+KINDS = {"click": "tap", "tap": "tap", "pick": "pick", "press": "press", "confirm": "confirm",
+         "scroll": "pull", "scroll_down": "pull", "scroll_up": "pull", "pull": "pull", "drag": "pull",
+         "type": "type", "point": "point", "move": "idle"}
+MOODS = ("idle", "think", "cheer", "confused")
+
+
+@dataclass
+class Segment:
+    anim: str
+    t0: float
+    t1: float | None  # None: until the next segment
+    p0: tuple[float, float]
+    p1: tuple[float, float]
+    flip: bool
+    rate: float = 1.0  # times the animation's own fps
+    reverse: bool = False
+
+
+@dataclass(frozen=True)
+class Pose:
+    anim: str
+    index: int
+    flip: bool
+    left: float
+    top: float
+
+
+class Player:
+    """The chibi of one pack over a game picture `width` × `height`.
+
+    size: times the pack's size at the default game width; speed: times as fast (trips and animations);
+    dash_at: trips longer than this share of the game's width are dashed (None: the pack's dashAt)."""
+
+    def __init__(self, pack: Pack, clock=time.monotonic, width: int = BASE_WIDTH, height: int = 840,
+                 size: float = 1.0, speed: float = 1.0, dash_at: float | None = None):
+        self.pack, self.clock = pack, clock
+        self.width, self.height = int(width), int(height)
+        self.size = max(0.25, float(size))
+        self.speed = min(4.0, max(0.25, float(speed)))
+        self.dash_at = float(dash_at) if dash_at is not None else pack.dash_at
+        self._segments: list[Segment] = []
+        self._lock = threading.Lock()
+
+    # -- size --
+    @property
+    def scale(self) -> float:
+        return self.width / BASE_WIDTH * self.size
+
+    def set_view(self, width: int, height: int) -> None:
+        self.width, self.height = int(width), int(height)
+
+    def _seconds(self, anim: str, frames: float, rate: float | None = None) -> float:
+        a = self.pack.animation(anim)
+        return frames / (a.fps * (self.speed if rate is None else rate))
+
+    # -- where it stands --
+    def _origin_for(self, x: float, y: float, anim: str, index: int, flip: bool) -> tuple[float, float]:
+        """The frame's top-left so that this frame's hotspot lands on (x, y)."""
+        hx, hy = self.pack.hotspot(anim, index, self.scale, flip)
+        return x - hx, y - hy
+
+    def _ref_frame(self, anim: str) -> int:
+        """The frame that has to be on the spot: the act frame of a click, the held frame of Point."""
+        a = self.pack.animation(anim)
+        if a.act is not None:
+            return a.act
+        if a.play == "hold":
+            return a.frames - 1
+        return 0
+
+    def _facing(self, x: float, y: float, anim: str, index: int, prefer: bool) -> bool:
+        """Face the way it was going, unless that leaves the figure too close to the game's edge."""
+        w, _ = self.pack.size_at(self.scale)
+        margin = w * EDGE
+
+        def off(flip: bool) -> float:
+            left = self._origin_for(x, y, anim, index, flip)[0]
+            feet = left + self.pack.feet_x(self.scale, flip)
+            return max(0.0, margin - feet) + max(0.0, feet - (self.width - margin))
+
+        return prefer if off(prefer) <= off(not prefer) else not prefer
+
+    # -- the timeline (callers hold the lock) --
+    def _cut(self, now: float) -> tuple[float, tuple[float, float] | None, bool]:
+        """Free the timeline from the moment the figure is free: (when, where, facing). One-off segments
+        still playing are kept; the open segment at the end is cut there."""
+        if not self._segments:
+            return now, None, False
+        while len(self._segments) > 1 and self._segments[1].t0 <= now:
+            self._segments.pop(0)  # long gone
+        last = self._segments[-1]
+        free = max(now, last.t0 if last.t1 is None else last.t1)
+        if last.t1 is None:
+            if free <= last.t0:
+                self._segments.pop()
+            else:
+                last.t1 = free
+        return free, last.p1, last.flip
+
+    def _add(self, seg: Segment) -> Segment:
+        self._segments.append(seg)
+        return seg
+
+    def _then_idle(self, t: float, at: tuple[float, float], flip: bool) -> None:
+        """After a one-off animation: idle on the spot, lined up so the figure doesn't jump."""
+        self._add(Segment("idle", t, None, at, at, flip))
+
+    def go(self, x: float, y: float, kind: str = "click") -> float:
+        """The input layer is about to act at (x, y). Plans the trip and the animation; returns the seconds
+        until the click should be sent (the act frame), or until the figure is there for moves, typing and
+        pointing."""
+        anim = KINDS.get(kind, "tap")
+        reverse = kind == "scroll_up" and self.pack.animation("pull").reverse_for == "up"
+        ref = self._ref_frame(anim)
+        with self._lock:
+            now = self.clock()
+            free, here, flip_now = self._cut(now)
+            if here is None:  # the first spot: it appears there
+                flip = self._facing(x, y, anim, ref, False)
+                start = end = self._origin_for(x, y, anim, ref, flip)
+            else:
+                w, _ = self.pack.size_at(self.scale)
+                centre = here[0] + w / 2
+                prefer = flip_now if abs(x - centre) < w * 0.1 else x < centre
+                flip = self._facing(x, y, anim, ref, prefer)
+                start, end = here, self._origin_for(x, y, anim, ref, flip)
+            t = free
+            distance = math.dist(start, end)
+            if distance >= 1:
+                dash = distance > self.dash_at * self.width
+                mover = self.pack.animation("dash" if dash else "walk")
+                natural = distance / (mover.speed * self.scale * self.speed)
+                took = min(natural, (DASH_MAX if dash else WALK_MAX) / self.speed)
+                rate = self.speed * min(MAX_STRIDE, natural / took)
+                self._add(Segment("dash" if dash else "walk", t, t + took, start, end, end[0] < start[0], rate))
+                t += took
+                if dash and self.pack.animation("arrive") is not None:
+                    a = self.pack.animation("arrive")
+                    self._add(Segment("arrive", t, t + self._seconds("arrive", a.frames), end, end, flip))
+                    t += self._seconds("arrive", a.frames)
+            a = self.pack.animation(anim)
+            if anim in ("type", "idle") or a.play == "loop":
+                self._add(Segment(anim, t, None, end, end, flip))
+                return max(0.0, t - now)
+            if a.play == "hold":
+                self._add(Segment(anim, t, None, end, end, flip))
+                return max(0.0, t + self._seconds(anim, a.frames - 1) - now)
+            done = t + self._seconds(anim, a.frames)
+            self._add(Segment(anim, t, done, end, end, flip, reverse=reverse))
+            self._then_idle(done, end, flip)
+            act = ref if not reverse else a.frames - 1 - ref
+            return max(0.0, t + self._seconds(anim, act) - now)
+
+    def mood(self, name: str) -> None:
+        """Play a mood where the figure stands: idle, think (loops), cheer or confused (once, then idle)."""
+        if name not in MOODS:
+            raise ValueError(f"unknown mood {name!r}")
+        with self._lock:
+            now = self.clock()
+            free, here, flip = self._cut(now)
+            if here is None:
+                return  # nowhere to stand yet
+            a = self.pack.animation(name)
+            if a.play != "once" or name == "idle":  # loops, and a held last frame, last until the next step
+                self._add(Segment(name, free, None, here, here, flip))
+            else:
+                done = free + self._seconds(name, a.frames)
+                self._add(Segment(name, free, done, here, here, flip))
+                self._then_idle(done, here, flip)
+
+    def place(self, x: float, y: float) -> None:
+        """Stand idle with the fingertip at (x, y), right now (forgets any plan)."""
+        with self._lock:
+            flip = self._facing(x, y, "idle", 0, False)
+            at = self._origin_for(x, y, "idle", 0, flip)
+            self._segments = [Segment("idle", self.clock(), None, at, at, flip)]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._segments = []
+
+    @property
+    def busy_until(self) -> float | None:
+        """When the last one-off animation planned ends (None: nothing planned)."""
+        with self._lock:
+            ends = [s.t1 for s in self._segments if s.t1 is not None]
+            return max(ends) if ends else None
+
+    # -- what to draw --
+    def pose(self, now: float | None = None) -> Pose | None:
+        now = self.clock() if now is None else now
+        with self._lock:
+            if not self._segments:
+                return None
+            seg = self._segments[0]
+            for s in self._segments:
+                if s.t0 <= now:
+                    seg = s
+                else:
+                    break
+            seg = replace(seg)
+        a = self.pack.animation(seg.anim)
+        elapsed = max(0.0, now - seg.t0)
+        i = math.floor(elapsed * a.fps * seg.rate + 1e-6)
+        if a.play == "loop":
+            i %= a.frames
+        else:
+            i = min(i, a.frames - 1)
+        if seg.reverse:
+            i = a.frames - 1 - i
+        if seg.t1 is not None and seg.t1 > seg.t0 and seg.p0 != seg.p1:
+            f = min(1.0, max(0.0, (now - seg.t0) / (seg.t1 - seg.t0)))
+            left, top = seg.p0[0] + (seg.p1[0] - seg.p0[0]) * f, seg.p0[1] + (seg.p1[1] - seg.p0[1]) * f
+        else:
+            left, top = seg.p1
+        return Pose(seg.anim, i, seg.flip, left, top)
+
+    def tip(self, now: float | None = None) -> tuple[float, float] | None:
+        """Where the fingertip (hotspot) is drawn at that moment, in game pixels."""
+        p = self.pose(now)
+        if p is None:
+            return None
+        hx, hy = self.pack.hotspot(p.anim, p.index, self.scale, p.flip)
+        return round(p.left) + hx, round(p.top) + hy
+
+
+class ChibiScene:
+    """What the overlay draws: the player's frame of the moment, cut to the game picture.
+
+    `picture(width, height, now)` returns None (nothing to show) or
+    (key, left, top, w, h, premultiplied BGRA): key changes whenever the picture does."""
+
+    def __init__(self, player: Player):
+        self.player = player
+        self._warm = threading.Event()
+
+    def go(self, x, y, kind: str = "move") -> float:
+        return self.player.go(float(x), float(y), kind)
+
+    def mood(self, name: str) -> None:
+        self.player.mood(name)
+
+    def clear(self) -> None:
+        self.player.clear()
+
+    def warm(self, stop: threading.Event | None = None) -> None:
+        """Make every frame at the current size ahead of time (call on a background thread)."""
+        self.player.pack.warm(self.player.scale, stop)
+
+    def picture(self, width: int, height: int, now: float):
+        p = self.player
+        if (width, height) != (p.width, p.height):
+            p.set_view(width, height)
+        pose = p.pose(now)
+        if pose is None:
+            return None
+        frame = p.pack.frame(pose.anim, pose.index, p.scale, pose.flip)
+        left, top = round(pose.left), round(pose.top)
+        x0, y0 = max(0, left), max(0, top)
+        x1, y1 = min(width, left + frame.width), min(height, top + frame.height)
+        if x0 >= x1 or y0 >= y1:
+            return None
+        pixels = frame.pixels
+        if (x0, y0, x1, y1) != (left, top, left + frame.width, top + frame.height):
+            from .pack import crop
+
+            pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
+        key = (pose.anim, pose.index, pose.flip, round(p.scale, 4), x0, y0, x1, y1)
+        return key, x0, y0, x1 - x0, y1 - y0, pixels
+
+    def status(self) -> dict:
+        pose = self.player.pose()
+        return {"pack": self.player.pack.id, "anim": pose.anim if pose else None,
+                "tip": self.player.tip()}
