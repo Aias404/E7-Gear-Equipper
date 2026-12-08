@@ -1,0 +1,149 @@
+{
+ "format": 1,
+ "name": "Placeholder",
+ "author": "E7 Gear Equipper",
+ "license": "MIT",
+ "frameSize": [128, 128],
+ "facing": "right",
+ "hotspot": [60.8, 94.5],
+ "feet": [54.0, 118.0],
+ "dashAt": 0.333,
+ "animations": {
+  "idle": {
+   "file": "idle.png",
+   "frames": 6,
+   "fps": 8,
+   "play": "loop",
+   "group": "moving",
+   "usedFor": "waiting, between steps (taps its foot)",
+   "hotspots": [[60.8, 94.5], [61.3, 94.6], [62.2, 94.9], [62.7, 94.9], [62.2, 94.9], [61.3, 94.6]]
+  },
+  "walk": {
+   "file": "walk.png",
+   "frames": 8,
+   "fps": 12,
+   "play": "loop",
+   "group": "moving",
+   "usedFor": "a short trip (flipped for walking left)",
+   "hotspots": [[50.5, 94.9], [53.2, 94.9], [60.0, 95.1], [66.9, 95.6], [69.7, 95.9], [66.9, 95.6], [60.0, 95.1], [53.2, 94.9]],
+   "travel": 38.6,
+   "speed": 57.9
+  },
+  "dash": {
+   "file": "dash.png",
+   "frames": 6,
+   "fps": 16,
+   "play": "loop",
+   "group": "moving",
+   "usedFor": "a long trip: a fast run with speed lines",
+   "hotspots": [[44.3, 87.5], [51.8, 92.3], [74.0, 96.4], [84.2, 94.9], [74.0, 96.4], [51.8, 92.3]],
+   "travel": 58.6,
+   "speed": 156.3
+  },
+  "arrive": {
+   "file": "arrive.png",
+   "frames": 4,
+   "fps": 12,
+   "play": "once",
+   "group": "moving",
+   "usedFor": "skids to a stop after a dash",
+   "hotspots": [[43.6, 90.4], [41.3, 94.2], [54.5, 95.2], [60.8, 94.5]]
+  },
+  "pick": {
+   "file": "pick.png",
+   "frames": 6,
+   "fps": 12,
+   "play": "once",
+   "group": "clicking",
+   "usedFor": "picking a gear item: crouches and grabs it",
+   "hotspots": [[60.8, 94.5], [72.4, 98.0], [85.4, 102.7], [79.7, 106.5], [90.0, 68.0], [63.4, 94.2]],
+   "act": 3
+  },
+  "press": {
+   "file": "press.png",
+   "frames": 6,
+   "fps": 12,
+   "play": "once",
+   "group": "clicking",
+   "usedFor": "pressing Change: pushes with both hands",
+   "hotspots": [[60.8, 94.5], [77.5, 79.0], [91.7, 78.9], [98.1, 80.9], [94.2, 78.9], [63.4, 94.2]],
+   "act": 3
+  },
+  "confirm": {
+   "file": "confirm.png",
+   "frames": 6,
+   "fps": 12,
+   "play": "once",
+   "group": "clicking",
+   "usedFor": "the Change button in the confirm dialog: stamps it",
+   "hotspots": [[72.5, 101.1], [73.7, 71.8], [66.8, 63.5], [83.6, 88.2], [80.0, 108.1], [79.2, 101.3]],
+   "act": 4
+  },
+  "tap": {
+   "file": "tap.png",
+   "frames": 4,
+   "fps": 12,
+   "play": "once",
+   "group": "clicking",
+   "usedFor": "tabs, the Substat 1 list, hero cards, Search, menus, back",
+   "hotspots": [[71.8, 91.2], [84.0, 83.2], [90.2, 72.1], [75.7, 89.4]],
+   "act": 2
+  },
+  "pull": {
+   "file": "pull.png",
+   "frames": 6,
+   "fps": 12,
+   "play": "once",
+   "group": "scrolling",
+   "usedFor": "scrolling a list: lifts it with both hands (played backwards to scroll up)",
+   "hotspots": [[74.7, 93.6], [72.4, 99.0], [83.0, 84.2], [80.8, 60.6], [73.3, 51.4], [80.7, 80.9]],
+   "act": 3,
+   "reverseFor": "up"
+  },
+  "type": {
+   "file": "type.png",
+   "frames": 6,
+   "fps": 12,
+   "play": "loop",
+   "group": "typing",
+   "usedFor": "typing a hero name in the search box",
+   "hotspots": [[79.6, 88.1], [76.1, 90.9], [79.6, 88.1], [78.3, 89.3], [79.6, 88.1], [76.1, 90.9]]
+  },
+  "think": {
+   "file": "think.png",
+   "frames": 6,
+   "fps": 6,
+   "play": "loop",
+   "group": "moods",
+   "usedFor": "the app is reading the screen",
+   "hotspots": [[77.5, 52.7], [77.1, 52.2], [76.4, 51.4], [76.0, 51.0], [76.4, 51.4], [77.1, 52.2]]
+  },
+  "point": {
+   "file": "point.png",
+   "frames": 4,
+   "fps": 12,
+   "play": "hold",
+   "group": "moods",
+   "usedFor": "Guide me: shows you where to click",
+   "hotspots": [[60.8, 94.5], [82.4, 76.8], [79.7, 56.7], [81.1, 58.8]]
+  },
+  "cheer": {
+   "file": "cheer.png",
+   "frames": 8,
+   "fps": 12,
+   "play": "once",
+   "group": "moods",
+   "usedFor": "a hero is done, or the whole run",
+   "hotspots": [[54.6, 100.1], [81.6, 47.9], [80.2, 42.7], [80.9, 46.8], [81.6, 55.0], [84.5, 67.3], [79.7, 54.0], [82.7, 59.4]]
+  },
+  "confused": {
+   "file": "confused.png",
+   "frames": 6,
+   "fps": 10,
+   "play": "once",
+   "group": "moods",
+   "usedFor": "a check stopped the run",
+   "hotspots": [[60.8, 94.5], [74.2, 87.7], [75.2, 86.8], [76.1, 85.8], [75.5, 86.5], [74.9, 87.1]]
+  }
+ }
+}

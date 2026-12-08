@@ -19,6 +19,7 @@ reader = ["numpy", "opencv-python-headless", "winrt-runtime", "winrt-Windows.Med
           "winrt-Windows.Foundation.Collections"]
 desktop = ["pywebview>=6"]
 dev = ["pytest>=8"]
+rig = ["pillow>=10.1"]  # tools/chibi/rig.py, development only
 build = ["pyinstaller>=6.20"]
 
 [project.scripts]

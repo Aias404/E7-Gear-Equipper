@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 128 128" width="128" height="128">
+  <!--
+    The placeholder chibi, drawn for this app (MIT, not based on any hero).
+    Every part is a group drawn where it sits in the rest pose, on the same 128 x 128 frame, facing right.
+    tools/chibi/render_parts.mjs renders each group to its own PNG; rig.json says where each part turns.
+  -->
+  <defs>
+    <style>
+      .ink { stroke: #141a2b; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+      .line { fill: none; stroke: #141a2b; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <!-- head without a face: hood, face opening, rim, pompom -->
+    <g id="hood">
+      <path class="ink" fill="#c9a24a" d="M36.5,28.5 q-4,-6 -0.5,-10 q4.5,-2.5 7.5,2.5" />
+      <circle class="ink" cx="36" cy="20" r="4.2" fill="#deb055" />
+      <circle class="ink" cx="56" cy="44" r="22" fill="#2b3a5e" />
+      <path d="M40,32 q8,-10 22,-9" fill="none" stroke="#3d5283" stroke-width="3" stroke-linecap="round" />
+      <ellipse cx="62.5" cy="48" rx="14.5" ry="13.5" fill="#deb055" class="ink" />
+      <ellipse cx="62.8" cy="48.6" rx="12.2" ry="11.3" fill="#f7dcc7" />
+      <path d="M51.5,45 q3,-6 10,-6.5 q-4,3 -5,7 z" fill="#2b3a5e" />
+      <ellipse cx="55.5" cy="54.5" rx="2.6" ry="1.4" fill="#f19aa0" opacity="0.65" />
+      <ellipse cx="72.5" cy="54.5" rx="2.4" ry="1.4" fill="#f19aa0" opacity="0.65" />
+    </g>
+    <g id="eyes-open">
+      <ellipse cx="59" cy="49" rx="2.4" ry="3.4" fill="#1b2033" />
+      <ellipse cx="69.5" cy="49" rx="2.3" ry="3.4" fill="#1b2033" />
+      <circle cx="59.8" cy="47.6" r="0.95" fill="#ffffff" />
+      <circle cx="70.3" cy="47.6" r="0.95" fill="#ffffff" />
+    </g>
+  </defs>
+
+  <!-- back arm (shoulder 49,69) -->
+  <g id="arm_b">
+    <circle class="ink" cx="49" cy="90" r="4.6" fill="#e6c1a7" />
+    <rect class="ink" x="45" y="66" width="8" height="21" rx="4" fill="#1f2b47" />
+    <rect class="ink" x="44.6" y="83" width="8.8" height="3.6" rx="1.6" fill="#b8893a" />
+  </g>
+
+  <!-- back leg (hip 50,96) -->
+  <g id="leg_b">
+    <rect class="ink" x="46" y="93" width="8" height="19" rx="3.5" fill="#161e33" />
+    <path class="ink" fill="#9c7330" d="M44.8,110.5 h9.6 q5.6,0 6.6,4.6 q0.3,2.9 -2.7,2.9 h-13 q-1.4,0 -1.4,-1.5 z" />
+  </g>
+
+  <!-- front leg (hip 58,96) -->
+  <g id="leg_f">
+    <rect class="ink" x="54" y="93" width="8" height="19" rx="3.5" fill="#1c2540" />
+    <path class="ink" fill="#b8893a" d="M52.8,110.5 h9.6 q5.6,0 6.6,4.6 q0.3,2.9 -2.7,2.9 h-13 q-1.4,0 -1.4,-1.5 z" />
+    <path d="M55,112.5 h7" stroke="#deb055" stroke-width="1.2" stroke-linecap="round" />
+  </g>
+
+  <!-- body (waist 54,96) -->
+  <g id="torso">
+    <path class="ink" fill="#2b3a5e" d="M45,67 q0,-4.5 5,-4.5 h10 q5,0 5.3,4.5 l3.4,29.5 q0.3,3.3 -3,3.3 h-23.4 q-3.3,0 -3,-3.3 z" />
+    <path d="M47,68 l-2.2,27" stroke="#3d5283" stroke-width="2.2" stroke-linecap="round" />
+    <rect class="ink" x="41.6" y="87.5" width="25.6" height="4.2" rx="1.4" fill="#b8893a" />
+    <rect class="ink" x="58.6" y="86.9" width="5.2" height="5.4" rx="1" fill="#deb055" />
+    <path class="ink" fill="#deb055" d="M62,73 l2.6,3.4 l-2.6,3.4 l-2.6,-3.4 z" />
+    <ellipse class="ink" cx="55" cy="64.5" rx="11" ry="3.6" fill="#deb055" />
+  </g>
+
+  <!-- heads (neck 55,64): the same hood with a different face -->
+  <g id="head">
+    <use href="#hood" />
+    <use href="#eyes-open" />
+    <path class="line" d="M63.2,56 q1.6,1.4 3.2,0" />
+  </g>
+
+  <g id="head_blink">
+    <use href="#hood" />
+    <path class="line" stroke-width="1.5" d="M56.6,49.6 q2.4,1.8 4.8,0 M67.2,49.6 q2.3,1.8 4.6,0" />
+    <path class="line" d="M63.2,56 q1.6,1.4 3.2,0" />
+  </g>
+
+  <g id="head_happy">
+    <use href="#hood" />
+    <path class="line" stroke-width="1.6" d="M56.6,50.2 q2.4,-3.6 4.8,0 M67.2,50.2 q2.3,-3.6 4.6,0" />
+    <path class="ink" stroke-width="1.1" fill="#8a2e3f" d="M61.6,54.6 h6 q-0.4,4.4 -3,4.4 q-2.6,0 -3,-4.4 z" />
+  </g>
+
+  <g id="head_think">
+    <use href="#hood" />
+    <ellipse cx="60" cy="47.4" rx="2.1" ry="3" fill="#1b2033" />
+    <ellipse cx="70.4" cy="47.4" rx="2" ry="3" fill="#1b2033" />
+    <circle cx="60.7" cy="46" r="0.9" fill="#ffffff" />
+    <circle cx="71.1" cy="46" r="0.9" fill="#ffffff" />
+    <path class="line" d="M56.8,43.4 l4,-0.9 M67.6,42.6 l4,0.6" />
+    <path class="line" d="M64.6,56.8 h3.2" />
+  </g>
+
+  <g id="head_confused">
+    <use href="#hood" />
+    <circle cx="59" cy="49" r="1.7" fill="#1b2033" />
+    <circle cx="69.5" cy="49" r="1.7" fill="#1b2033" />
+    <path class="line" d="M56.4,45.4 l4.4,-1.6 M67.8,43.8 l4.2,1.6" />
+    <path class="line" d="M61.4,57 q0.9,-1.3 1.8,0 t1.8,0 t1.8,0" />
+  </g>
+
+  <g id="head_effort">
+    <use href="#hood" />
+    <path class="line" stroke-width="1.6" d="M57,47 l3.4,2 l-3.4,2 M71.6,47 l-3.4,2 l3.4,2" />
+    <path class="ink" stroke-width="1.1" fill="#8a2e3f" d="M62.2,55.2 h4.8 q-0.2,2.8 -2.4,2.8 q-2.2,0 -2.4,-2.8 z" />
+  </g>
+
+  <!-- front arm (shoulder 59,69; fingertip 59,94.6) -->
+  <g id="arm_f">
+    <circle class="ink" cx="59" cy="90" r="4.6" fill="#f7dcc7" />
+    <rect class="ink" x="55" y="66" width="8" height="21" rx="4" fill="#33467a" />
+    <rect class="ink" x="54.6" y="83" width="8.8" height="3.6" rx="1.6" fill="#deb055" />
+  </g>
+</svg>
