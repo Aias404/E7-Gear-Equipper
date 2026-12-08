@@ -21,6 +21,7 @@ import re
 import shutil
 import threading
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +42,8 @@ PLAYS = ("loop", "once", "hold")
 
 MIN_FRAME, MAX_FRAME = 16, 256  # px, each side
 MAX_FRAMES = 32  # per animation
+MAX_TOTAL_FRAMES = 160  # in the whole pack (the placeholder has 82)
+MAX_DRAWN = 320  # px: a frame is never drawn bigger than this, whatever the size setting
 MAX_FPS = 60
 MAX_FILE = 2 * 1024 * 1024  # one PNG strip
 MAX_PACK = 8 * 1024 * 1024  # the whole pack, unpacked
@@ -206,6 +209,7 @@ class Pack:
                 stand = self.animations[STAND_IN[name]]
                 self.animations[name] = Animation(**{**stand.__dict__, "stand_in": True, "name": stand.name})
         self._cache: dict = {}
+        self._cached_scale = None
         self._lock = threading.Lock()
 
     # -- reading --
@@ -247,9 +251,13 @@ class Pack:
     def animation(self, name: str) -> Animation | None:
         return self.animations.get(name)
 
+    def _scale(self, scale: float) -> float:
+        """The scale frames are really made at: rounded, and never over MAX_DRAWN px."""
+        return round_scale(min(float(scale), MAX_DRAWN / max(self.frame_size)))
+
     def size_at(self, scale: float) -> tuple[int, int]:
         """A frame's size in game pixels at this scale."""
-        scale = round_scale(scale)
+        scale = self._scale(scale)
         return max(1, round(self.frame_size[0] * scale)), max(1, round(self.frame_size[1] * scale))
 
     def hotspot(self, name: str, index: int, scale: float = 1.0, flip: bool = False) -> tuple[float, float]:
@@ -275,7 +283,7 @@ class Pack:
         """Frame `index` of animation `name` (a stand-in's when the pack has no such animation)."""
         anim = self.animations[name]
         index = max(0, min(anim.frames - 1, int(index)))
-        scale = round_scale(scale)
+        scale = self._scale(scale)
         key = (anim.name, index, scale, bool(flip))
         got = self._cache.get(key)
         if got is not None:
@@ -292,6 +300,9 @@ class Pack:
             hx, hy = anim.hotspots[index]
             made = Frame(w, h, resize(pixels, fw, fh, w, h), (hx * w / fw, hy * h / fh))
         with self._lock:
+            if scale != self._cached_scale:  # the game window changed size: only one size is kept
+                self._cache.clear()
+                self._cached_scale = scale
             self._cache[key] = made
         return made
 
@@ -350,13 +361,14 @@ def _read_info(folder: Path) -> dict:
     missing = [n for n in REQUIRED if n not in anims]
     if missing:
         raise PackError(f"the pack needs at least {', '.join(REQUIRED)} (missing: {', '.join(missing)})")
-    files = set()
+    files, total = set(), 0
     for name, entry in anims.items():
         what = f"animation {name}"
         if not isinstance(entry, dict):
             raise PackError(f"{what} must be an object")
         file = entry.get("file")
-        if not isinstance(file, str) or not re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}\.png", file) or file.startswith("."):
+        if not isinstance(file, str) or not re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}\.png", file) or file.startswith(".") \
+                or _reserved(file):
             raise PackError(f"{what}: file must be a plain .png name in the pack's folder")
         if file in files:
             raise PackError(f"{what}: {file} is used twice")
@@ -366,9 +378,14 @@ def _read_info(folder: Path) -> dict:
             raise PackError(f"{what}: frames must be 1 to {MAX_FRAMES}")
         if size[0] * frames > png.MAX_PIXELS // size[1]:
             raise PackError(f"{what}: the strip is too big")
+        total += frames
+        if total > MAX_TOTAL_FRAMES:
+            raise PackError(f"the pack has over {MAX_TOTAL_FRAMES} frames in all")
         _number(entry.get("fps"), f"{what}: fps", 1, MAX_FPS)
         if entry.get("play") not in PLAYS:
             raise PackError(f"{what}: play must be loop, once or hold")
+        if name in CLICKS and entry["play"] != "once":
+            raise PackError(f"{what}: a click animation must play once")
         spots = entry.get("hotspots")
         if not isinstance(spots, list) or len(spots) != frames:
             raise PackError(f"{what}: hotspots needs one [x, y] per frame")
@@ -387,7 +404,17 @@ def _read_info(folder: Path) -> dict:
             raise PackError(f"{what}: needs speed (frame pixels a second)")
     if "hotspot" in info:
         _point(info["hotspot"], "hotspot", size)
+    if "feet" in info:
+        _point(info["feet"], "feet", size)
     return info
+
+
+_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
+
+
+def _reserved(name: str) -> bool:
+    """A name Windows keeps for a device (CON, NUL, COM1, ...), whatever comes after its first dot."""
+    return name.split(".")[0].strip().lower() in _DEVICES
 
 
 # --- the packs on this PC ---
@@ -452,6 +479,8 @@ def install(zip_path: Path, folder: Path | None = None) -> Pack:
                 continue
             if any(p in ("..", ".") for p in parts) or name.startswith("/") or ":" in name:
                 raise PackError(f"{item.filename}: not a plain file name")
+            if any(_reserved(p) for p in parts):
+                raise PackError(f"{item.filename}: not a plain file name")
             if not parts[-1].lower().endswith((".png", ".json")):
                 raise PackError(f"{item.filename}: a pack may only hold .png and .json files")
             names.append((item, parts))
@@ -471,8 +500,11 @@ def install(zip_path: Path, folder: Path | None = None) -> Pack:
         try:
             total = 0
             for item, parts in names:
-                with zf.open(item) as src:
-                    data = src.read(MAX_FILE + 1)
+                try:
+                    with zf.open(item) as src:
+                        data = src.read(MAX_FILE + 1)
+                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error, OSError) as e:
+                    raise PackError(f"{parts[-1]} can't be unpacked ({e})") from None
                 if len(data) > MAX_FILE:
                     raise PackError(f"{parts[-1]} is over {MAX_FILE // (1024 * 1024)} MB")
                 total += len(data)
@@ -485,8 +517,11 @@ def install(zip_path: Path, folder: Path | None = None) -> Pack:
                 ident = "placeholder-copy"
             Pack.load(staging, ident)  # every frame read once: a broken picture is refused now, not in a run
             target = folder / ident
-            shutil.rmtree(target, ignore_errors=True)
-            staging.rename(target)
+            try:
+                shutil.rmtree(target, ignore_errors=True)
+                staging.rename(target)
+            except OSError as e:
+                raise PackError(f"the pack couldn't be put in place ({e}); is a file of the old one open?") from None
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     return Pack.load(target, ident)

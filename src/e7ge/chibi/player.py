@@ -43,7 +43,7 @@ class Segment:
     p0: tuple[float, float]
     p1: tuple[float, float]
     flip: bool
-    rate: float = 1.0  # times the animation's own fps
+    rate: float | None = None  # times the animation's own fps (None: the player's speed)
     reverse: bool = False
 
 
@@ -78,7 +78,8 @@ class Player:
         return self.width / BASE_WIDTH * self.size
 
     def set_view(self, width: int, height: int) -> None:
-        self.width, self.height = int(width), int(height)
+        with self._lock:  # never in the middle of planning a trip
+            self.width, self.height = int(width), int(height)
 
     def _seconds(self, anim: str, frames: float, rate: float | None = None) -> float:
         a = self.pack.animation(anim)
@@ -129,6 +130,8 @@ class Player:
         return free, last.p1, last.flip
 
     def _add(self, seg: Segment) -> Segment:
+        if seg.rate is None:
+            seg.rate = self.speed  # every animation plays at the speed its timing was planned with
         self._segments.append(seg)
         return seg
 
@@ -204,7 +207,8 @@ class Player:
         with self._lock:
             flip = self._facing(x, y, "idle", 0, False)
             at = self._origin_for(x, y, "idle", 0, flip)
-            self._segments = [Segment("idle", self.clock(), None, at, at, flip)]
+            self._segments = []
+            self._add(Segment("idle", self.clock(), None, at, at, flip))
 
     def clear(self) -> None:
         with self._lock:

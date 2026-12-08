@@ -125,10 +125,10 @@ def test_frames_are_premultiplied_bgra_and_the_hotspot_scales_and_mirrors(placeh
     left = placeholder.frame("tap", 2, flip=True)
     assert left.hotspot == (128 - f.hotspot[0], f.hotspot[1])
     assert left.pixels[0:4] == f.pixels[127 * 4:128 * 4]  # the first row, mirrored
+    assert placeholder.frame("tap", 2) is f  # cached
     small = placeholder.frame("tap", 2, scale=0.5)
     assert (small.width, small.height) == (64, 64) and small.hotspot == (f.hotspot[0] / 2, f.hotspot[1] / 2)
     assert placeholder.hotspot("tap", 2, 0.5, True) == placeholder.frame("tap", 2, 0.5, True).hotspot
-    assert placeholder.frame("tap", 2) is f  # cached
 
 
 def test_resizing_keeps_see_through_and_solid_parts():
@@ -175,6 +175,11 @@ def _edit(folder, change):
     (lambda i: i["animations"]["tap"].pop("act"), "needs act"),
     (lambda i: i["animations"]["walk"].pop("speed"), "needs speed"),
     (lambda i: i["animations"]["tap"].update(frames=5, hotspots=[[1, 1]] * 5), "tap.png is 512 × 128"),
+    (lambda i: i["animations"]["press"].update(play="hold"), "must play once"),
+    (lambda i: i["animations"]["tap"].update(file="CON.png"), "plain .png name"),
+    (lambda i: i.update(feet=[1, float("nan")]), "feet y must be a number"),
+    (lambda i: [i["animations"][n].update(frames=32, hotspots=[[1, 1]] * 32) for n in i["animations"]],
+     "over 160 frames"),
 ])
 def test_a_broken_pack_json_is_refused_with_the_reason(tmp_path, change, why):
     folder = _copy_placeholder(tmp_path)
@@ -233,6 +238,7 @@ def test_importing_a_pack_puts_it_in_the_packs_folder(tmp_path):
     ({"run.exe": b"MZ"}, "only hold .png and .json"),
     ({"../evil.png": b"x"}, "not a plain file name"),
     ({"deep/er/pack.png": b"x"}, "in one folder"),
+    ({"nul.json": b"{}"}, "not a plain file name"),
 ])
 def test_an_import_refuses_strange_files(tmp_path, extra, why):
     folder = _copy_placeholder(tmp_path / "src")
@@ -269,6 +275,25 @@ def test_a_pack_that_cant_be_used_falls_back_to_the_placeholder(tmp_path):
     assert "frameSize" in pack.available(tmp_path)[1]["error"]
 
 
+def test_an_import_reports_a_damaged_zip(tmp_path):
+    folder = _copy_placeholder(tmp_path / "src")
+    path = _zip(tmp_path, folder)
+    data = bytearray(path.read_bytes())
+    start = data.index(b"IDAT") + 40  # inside the first picture's compressed bytes
+    data[start:start + 200] = bytes(200)
+    path.write_bytes(bytes(data))
+    with pytest.raises(PackError):
+        pack.install(path, tmp_path / "packs")
+    assert not (tmp_path / "packs" / ".importing").exists()
+
+
+def test_frames_are_never_drawn_huge_and_only_one_size_is_kept(placeholder):
+    big = placeholder.frame("idle", 0, scale=9)
+    assert big.width <= pack.MAX_DRAWN + 8
+    placeholder.frame("idle", 0, scale=1.0)
+    assert {k[2] for k in placeholder._cache} == {1.0}
+
+
 # --- the player ---
 
 class Clock:
@@ -291,10 +316,12 @@ def _act(pl, clock, x, y, kind):
     return delay
 
 
+@pytest.mark.parametrize("speed", [0.5, 1, 2])
 @pytest.mark.parametrize("kind, anim", [("click", "tap"), ("pick", "pick"), ("press", "press"),
                                         ("confirm", "confirm"), ("scroll", "pull"), ("scroll_up", "pull")])
-def test_the_fingertip_is_on_the_spot_on_the_click_frame(chibi, kind, anim):
-    pl, clock = chibi
+def test_the_fingertip_is_on_the_spot_on_the_click_frame(placeholder, kind, anim, speed):
+    clock = Clock()
+    pl = Player(placeholder, clock=clock, speed=speed)
     _act(pl, clock, 400, 300, "click")
     clock.t += 1
     _act(pl, clock, 900, 500, kind)
@@ -304,6 +331,12 @@ def test_the_fingertip_is_on_the_spot_on_the_click_frame(chibi, kind, anim):
     assert pose.index == a.act  # played backwards for scrolling up, but the same picture lands on the spot
     tip = pl.tip()
     assert abs(tip[0] - 900) <= 0.5 and abs(tip[1] - 500) <= 0.5
+    # the whole animation plays at that speed too, then it idles
+    length = a.frames / (a.fps * speed)
+    start = clock.t - (a.act if kind != "scroll_up" else a.frames - 1 - a.act) / (a.fps * speed)
+    last = pl.pose(start + length - 0.001)
+    assert last.anim == anim and last.index == (a.frames - 1 if kind != "scroll_up" else 0)
+    assert pl.pose(start + length + 0.001).anim == "idle"
 
 
 def test_the_first_spot_needs_no_walk(chibi):
@@ -384,14 +417,18 @@ def test_moods_play_where_it_stands(chibi):
         pl.mood("dance")
 
 
-def test_point_holds_its_last_frame_on_the_spot(chibi):
-    pl, clock = chibi
-    _act(pl, clock, 700, 400, "point")
+@pytest.mark.parametrize("speed", [0.5, 1, 2])
+def test_point_holds_its_last_frame_on_the_spot(placeholder, speed):
+    clock = Clock()
+    pl = Player(placeholder, clock=clock, speed=speed)
+    _act(pl, clock, 700, 400, "point")  # the wait ends when the held frame shows
     point = pl.pack.animation("point")
-    clock.t += 10
     pose = pl.pose()
     assert pose.anim == "point" and pose.index == point.frames - 1
     assert abs(pl.tip()[0] - 700) <= 0.5 and abs(pl.tip()[1] - 400) <= 0.5
+    assert pl.pose(clock.t - 0.01).index == point.frames - 2
+    clock.t += 10
+    assert pl.pose().index == point.frames - 1
 
 
 def test_typing_loops_until_the_next_step(chibi):
