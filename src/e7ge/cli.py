@@ -180,20 +180,42 @@ def cmd_list(args) -> int:
 
 
 def cmd_input_test(args) -> int:
-    """Hover over the slot tabs and the Change button, then click the six tabs (never Change)."""
-    import time
+    """Hover over the slot tabs and the Change button, then click the six tabs (never Change).
+    With --overlay, a dot drawn over the game shows each spot first (chibi helper, phase 1)."""
     from e7ge import inputs, screen
 
+    helper = None
     try:
-        inp = inputs.Input(dry_run=not args.live)
         w, h = screen.window_size()
-    except (screen.ScreenError, inputs.InputError) as e:
+        if args.overlay:
+            from e7ge import overlay
+            helper = overlay.Overlay().start()
+        inp = inputs.Input(dry_run=not args.live, presenter=helper)
+    except (screen.ScreenError, inputs.InputError, RuntimeError) as e:
         print(e, file=sys.stderr)
+        if helper is not None:
+            helper.close()
         return 1
+    try:
+        return _input_test(args, inp, helper, w, h)
+    finally:
+        if helper is not None:
+            helper.close()
+
+
+def _input_test(args, inp, helper, w, h) -> int:
+    import time
+    from e7ge import inputs
+
     mode = "LIVE: the mouse will move" + (" and click the six slot tabs" if not args.no_clicks else "")
     print(f"Game picture {w} x {h}. {mode if args.live else 'Dry run: nothing is sent.'}")
+    if helper is not None:
+        st = helper.status()
+        print("Overlay on: a magenta dot shows each spot. "
+              + ("Windows leaves it out of screen captures." if st["excluded"]
+                 else "WARNING: Windows refused to leave it out of screen captures (needs Windows 10 2004+)."))
     print("Open a hero's Manage Equipment screen. F12 or moving the mouse stops the test.")
-    if args.live:
+    if args.live or helper is not None:
         print(f"Click the game window to bring it to the front (waiting up to {args.wait} s)...")
         end = time.monotonic() + args.wait
         while not inp.backend.in_front():
@@ -201,10 +223,11 @@ def cmd_input_test(args) -> int:
                 print("The game never came to the front. Nothing was sent.", file=sys.stderr)
                 return 1
             time.sleep(0.1)
-        print("Game in front. Hands off the mouse: starting in 2 s.")
-        time.sleep(2)
+        if args.live:
+            print("Game in front. Hands off the mouse: starting in 2 s.")
+            time.sleep(2)
     try:
-        log = inputs.run_test(inp, w, h, click_tabs=not args.no_clicks)
+        log = inputs.run_test(inp, w, h, click_tabs=not args.no_clicks, dwell=args.dwell)
     except inputs.Stopped as e:
         print(e)
         log, code = inp.log, 2
@@ -217,8 +240,45 @@ def cmd_input_test(args) -> int:
         if step["action"] in ("move", "click"):
             print(f"  {step['action']:<5} {step.get('label', ''):<9} game ({step['x']}, {step['y']})"
                   f" -> screen ({step['screenX']}, {step['screenY']})")
+    if helper is not None:
+        code = max(code, _overlay_report(helper, inp))
     print("Done." if code == 0 else "Not finished.")
     return code
+
+
+def _overlay_report(helper, inp) -> int:
+    """After the overlay test: did it take the focus, and is the dot left out of the app's captures?"""
+    import time
+    from e7ge import overlay, screen
+
+    end = time.monotonic() + 1.0
+    while not helper.shown and time.monotonic() < end:  # the last frame may still be on its way
+        time.sleep(0.05)
+    st = helper.status()
+    front = inp.backend.in_front()
+    taken = st["focusTaken"]
+    print("Overlay:")
+    print(f"  frames drawn {st['frames']}, dot shown now: {'yes' if st['shown'] else 'no'}")
+    print(f"  overlay took the focus: {'no (good)' if taken == 0 else f'YES, {taken} times'}")
+    print(f"  game still in front: {'yes (good)' if front else 'NO'}")
+    if st["error"]:
+        print(f"  drawing error: {st['error']}")
+    bad = st["focusTaken"] > 0 or not front or bool(st["error"])
+    if st["dot"] is not None and st["shown"]:
+        try:
+            check = overlay.check_captures(st["dot"], save_to=screen.screens_dir())
+        except (screen.ScreenError, OSError) as e:
+            print(f"  capture check failed: {e}")
+            return 1
+        print(f"  dot pixels near {tuple(check['dot'])}: game's own capture {check['printWindow']},"
+              f" screen copy {check['screenCopy']}")
+        print("  dot left out of captures: " + ("yes (good)" if check["leftOut"] else "NO: the reader would see it"))
+        print(f"  captures saved: {check.get('screen-copy')}")
+        bad = bad or not check["leftOut"]
+    else:
+        print("  capture check skipped: the dot isn't on screen (game not in front?)")
+        bad = True
+    return 1 if bad else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -251,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
     test.add_argument("--live", action="store_true", help="really move and click (default: dry run, sends nothing)")
     test.add_argument("--no-clicks", action="store_true", help="only hover, don't click the tabs")
     test.add_argument("--wait", type=int, default=20, help="seconds to wait for the game to come to the front")
+    test.add_argument("--overlay", action="store_true",
+                      help="draw a dot over the game at each spot first, then check it stays out of captures")
+    test.add_argument("--dwell", type=float, default=0.6, help="seconds to stay on each spot (default 0.6)")
     test.set_defaults(func=cmd_input_test)
 
     args = parser.parse_args(argv)
