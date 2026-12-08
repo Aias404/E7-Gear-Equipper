@@ -15,6 +15,11 @@ Once stopped, every further call raises `Stopped` until `begin()` is called agai
 
 Dry run (the default) sends nothing: every step is only written to `log`.
 
+A presenter (optional, e.g. `overlay.Overlay`) is shown each spot first: `presenter.go(x, y, kind)`
+gets game-picture pixels and the step's kind ("move", "click", "scroll", "drag") before the cursor
+moves there, in dry runs too, and returns how many seconds to wait (waited with `wait()`, so F12
+and the mouse still stop the run meanwhile). It only draws; a presenter that fails is ignored.
+
 Windows only for real input (ctypes, standard library). Tests use `FakeBackend`.
 """
 
@@ -222,8 +227,10 @@ class Input:
     dry_run (default True) sends nothing and only logs. `log` holds one dict per step."""
 
     def __init__(self, backend=None, dry_run: bool = True, stop_key: str = "f12",
-                 sleep=time.sleep, clock=time.monotonic, pause: float = PAUSE, watch: bool = True):
+                 sleep=time.sleep, clock=time.monotonic, pause: float = PAUSE, watch: bool = True,
+                 presenter=None):
         self.backend = backend if backend is not None else Win32Backend()
+        self.presenter = presenter
         self.dry_run, self.stop_vk = dry_run, VK[stop_key.lower()]
         self.sleep, self.clock, self.pause, self.watch = sleep, clock, pause, watch
         self.log: list = []
@@ -356,6 +363,18 @@ class Input:
                 self.stop("cursor_misplaced")
                 raise InputError(f"The cursor went to {got}, not {(sx, sy)}: display scaling may be off.")
 
+    def _present(self, x, y, kind: str) -> None:
+        """Show the presenter the spot (game pixels) and wait as long as it asks."""
+        if self.presenter is None:
+            return
+        self._started()
+        try:
+            delay = float(self.presenter.go(x, y, kind) or 0)
+        except Exception:  # noqa: BLE001  the picture must never stop the input
+            delay = 0.0
+        if delay > 0:
+            self.wait(min(delay, 5.0))
+
     def _release(self):
         if not self.dry_run:
             with self._lock:
@@ -364,11 +383,13 @@ class Input:
     def move(self, x, y) -> None:
         sx, sy = self.to_screen(x, y)
         self._note("move", x=x, y=y, screenX=sx, screenY=sy)
+        self._present(x, y, "move")
         self._move_to(sx, sy)
 
     def click(self, x, y) -> None:
         sx, sy = self.to_screen(x, y)
         self._note("click", x=x, y=y, screenX=sx, screenY=sy)
+        self._present(x, y, "click")
         self._move_to(sx, sy)
         self.wait(self.pause)
         if self.dry_run:
@@ -384,6 +405,7 @@ class Input:
         """Mouse wheel over a point. Positive notches scroll the list down (wheel towards you)."""
         sx, sy = self.to_screen(x, y)
         self._note("scroll", x=x, y=y, screenX=sx, screenY=sy, notches=notches)
+        self._present(x, y, "scroll")
         self._move_to(sx, sy)
         step = -WHEEL_DELTA if notches > 0 else WHEEL_DELTA
         for _ in range(abs(int(notches))):
@@ -396,6 +418,7 @@ class Input:
         """Press at one point, move in small steps to another, release."""
         a, b = self.to_screen(x0, y0), self.to_screen(x1, y1)
         self._note("drag", x=x0, y=y0, toX=x1, toY=y1, screenX=a[0], screenY=a[1], duration=duration)
+        self._present(x0, y0, "drag")
         self._move_to(*a)
         self.wait(self.pause)
         if self.dry_run:
