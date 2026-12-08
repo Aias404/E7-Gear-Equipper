@@ -210,6 +210,8 @@ def _input_test(args, inp, helper, w, h) -> int:
     mode = "LIVE: the mouse will move" + (" and click the six slot tabs" if not args.no_clicks else "")
     print(f"Game picture {w} x {h}. {mode if args.live else 'Dry run: nothing is sent.'}")
     if helper is not None:
+        print("Watch the game: you should see the dot on each spot (the capture check can't see it, by design).")
+    if helper is not None:
         st = helper.status()
         print("Overlay on: a magenta dot shows each spot. "
               + ("Windows leaves it out of screen captures." if st["excluded"]
@@ -249,13 +251,16 @@ def _input_test(args, inp, helper, w, h) -> int:
 def _overlay_report(helper, inp) -> int:
     """After the overlay test: did it take the focus, and is the dot left out of the app's captures?"""
     import time
-    from e7ge import overlay, screen
+    from e7ge import inputs, overlay, screen
 
     end = time.monotonic() + 1.0
     while not helper.shown and time.monotonic() < end:  # the last frame may still be on its way
         time.sleep(0.05)
     st = helper.status()
-    front = inp.backend.in_front()
+    try:
+        front = inp.backend.in_front()
+    except inputs.Stopped:  # the game closed during the test
+        front = False
     taken = st["focusTaken"]
     print("Overlay:")
     print(f"  frames drawn {st['frames']}, dot shown now: {'yes' if st['shown'] else 'no'}")

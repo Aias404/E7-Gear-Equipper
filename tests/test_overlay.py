@@ -333,6 +333,7 @@ def test_report_fails_when_the_dot_never_showed(capsys):
 # --- the real window (Windows only: on the PC and in the release build's tests) ---
 
 @pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows only")
+@pytest.mark.skipif(bool(__import__("os").environ.get("CI")), reason="needs a desktop session: run on the PC")
 def test_the_real_window_is_click_through_never_activated_and_left_out_of_captures():
     import ctypes
     from ctypes import wintypes
@@ -359,3 +360,26 @@ def test_the_real_window_is_click_through_never_activated_and_left_out_of_captur
         win.hide()
     finally:
         win.destroy()
+
+
+def test_report_handles_a_game_closed_during_the_test(capsys):
+    class Gone:
+        backend = type("B", (), {"in_front": lambda s: (_ for _ in ()).throw(inputs.Stopped("window_gone"))})()
+
+    assert cli._overlay_report(_Helper(shown=False), Gone()) == 1
+    assert "game still in front: NO" in capsys.readouterr().out
+
+
+def test_a_refused_draw_is_an_error_not_a_shown_dot():
+    class Refuses(FakeWindow):
+        def show(self, view, canvas):
+            raise overlay.OverlayError("Windows refused to draw the overlay (error 5).")
+
+    o = Overlay(window=Refuses, fps=200)
+    with o:
+        o.go(5, 5)
+        for _ in range(100):
+            if o.error:
+                break
+            threading.Event().wait(0.01)
+    assert "refused to draw" in o.error and not o.shown

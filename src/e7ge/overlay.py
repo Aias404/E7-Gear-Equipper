@@ -125,6 +125,8 @@ class Win32Window:
     HWND_TOPMOST = -1
     WDA_EXCLUDEFROMCAPTURE = 0x11
     ULW_ALPHA = 2
+    CLASS = "E7GearEquipperHelper"
+    _proc = None  # the window class's callback: one for the whole process, as the class is registered once
 
     def __init__(self, title: str = TITLE):
         if sys.platform != "win32":
@@ -167,17 +169,24 @@ class Win32Window:
         g.CreateDIBSection.restype = w.HANDLE
         k.GetModuleHandleW.argtypes, k.GetModuleHandleW.restype = [w.LPCWSTR], w.HMODULE
 
+        self._old_dpi = None
         if getattr(u, "SetThreadDpiAwarenessContext", None) is not None:
-            u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor aware v2: real pixels, this thread
+            # per-monitor aware v2: real pixels on this thread (put back by destroy())
+            self._old_dpi = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
 
-        def proc(hwnd, msg, wp, lp):
-            if msg == self.WM_MOUSEACTIVATE:
-                return self.MA_NOACTIVATE  # a click on it never activates it
-            if msg == self.WM_NCHITTEST:
-                return self.HTTRANSPARENT  # and never lands on it
-            return u.DefWindowProcW(hwnd, msg, wp, lp)
+        if Win32Window._proc is None:
+            WM_MOUSEACTIVATE, WM_NCHITTEST = self.WM_MOUSEACTIVATE, self.WM_NCHITTEST
+            MA_NOACTIVATE, HTTRANSPARENT, default = self.MA_NOACTIVATE, self.HTTRANSPARENT, u.DefWindowProcW
 
-        self._proc = self.WNDPROC(proc)  # kept: Windows calls it for as long as the window lives
+            def proc(hwnd, msg, wp, lp):
+                if msg == WM_MOUSEACTIVATE:
+                    return MA_NOACTIVATE  # a click on it never activates it
+                if msg == WM_NCHITTEST:
+                    return HTTRANSPARENT  # and never lands on it
+                return default(hwnd, msg, wp, lp)
+
+            # kept for the life of the process: the class registered with it outlives any one window
+            Win32Window._proc = self.WNDPROC(proc)
 
         class WNDCLASSEXW(ctypes.Structure):
             _fields_ = [("cbSize", w.UINT), ("style", w.UINT), ("lpfnWndProc", self.WNDPROC),
@@ -186,9 +195,9 @@ class Win32Window:
                         ("lpszMenuName", w.LPCWSTR), ("lpszClassName", w.LPCWSTR), ("hIconSm", w.HICON)]
 
         hinst = k.GetModuleHandleW(None)
-        cls_name = "E7GearEquipperHelper"
-        wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, self._proc, 0, 0, hinst, None, None, None, None, cls_name,
-                         None)
+        cls_name = self.CLASS
+        wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, Win32Window._proc, 0, 0, hinst, None, None, None, None,
+                         cls_name, None)
         if not u.RegisterClassExW(ctypes.byref(wc)) and ctypes.get_last_error() != 1410:  # 1410: already there
             raise OverlayError(f"Windows refused the overlay's window class (error {ctypes.get_last_error()}).")
         ex = self.WS_EX_LAYERED | self.WS_EX_TRANSPARENT | self.WS_EX_NOACTIVATE | self.WS_EX_TOOLWINDOW \
@@ -260,8 +269,9 @@ class Win32Window:
         ctypes.memmove(self.bits, (ctypes.c_char * n).from_buffer(canvas.pixels), n)
         blend = (ctypes.c_ubyte * 4)(0, 0, 255, 1)  # AC_SRC_OVER, 0, opaque, AC_SRC_ALPHA
         pos, size, src = w.POINT(view.x, view.y), w.SIZE(canvas.width, canvas.height), w.POINT(0, 0)
-        u.UpdateLayeredWindow(self.hwnd, self.screen_dc, ctypes.byref(pos), ctypes.byref(size), self.mem_dc,
-                              ctypes.byref(src), 0, ctypes.byref(blend), self.ULW_ALPHA)
+        if not u.UpdateLayeredWindow(self.hwnd, self.screen_dc, ctypes.byref(pos), ctypes.byref(size), self.mem_dc,
+                                     ctypes.byref(src), 0, ctypes.byref(blend), self.ULW_ALPHA):
+            raise OverlayError(f"Windows refused to draw the overlay (error {ctypes.get_last_error()}).")
         if not self.visible:
             u.ShowWindow(self.hwnd, self.SW_SHOWNOACTIVATE)
             self.visible = True
@@ -295,6 +305,9 @@ class Win32Window:
         if self.hwnd:
             u.DestroyWindow(self.hwnd)
             self.hwnd = None
+        if self._old_dpi:
+            u.SetThreadDpiAwarenessContext(self._old_dpi)
+            self._old_dpi = None
 
 
 # --- the overlay: what to draw, when, on its own thread ---
