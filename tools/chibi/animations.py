@@ -167,7 +167,7 @@ ANIMATIONS: list[Anim] = [
     }, faces={0: "think"}),
 
     # ---- moods -------------------------------------------------------------------------------------------
-    Anim("think", "moods", 6, "loop", fps=6, used_for="the app is reading the screen", tracks={
+    Anim("think", "moods", 6, "loop", fps=6, used_for="the same reading had to be looked at again", tracks={
         "torso": {"rot": -3},
         "head": {"rot": keys(0, -6, 3, -9, 6, -6)},
         "arm_f": {"rot": keys(0, -126, 3, -131, 6, -126)},

@@ -109,7 +109,7 @@ Krita needs no positioning by hand. Coordinates in `rig.json` are pixels of the 
 | Clicking | tap | tabs, Substat 1, cards, Search, menus, back | 4 | once |
 | Scrolling | pull | one wheel step of a list | 6 | once |
 | Typing | type | typing a hero name | 6 | loop |
-| Moods | think | reading the screen | 6 | loop |
+| Moods | think | a reading had to be looked at again (idle while reading) | 6 | loop |
 | Moods | point | Guide me | 4 | hold |
 | Moods | cheer | a hero or the run is done | 8 | once |
 | Moods | confused | a check stopped the run | 6 | once |
