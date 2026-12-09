@@ -27,10 +27,23 @@ from contextlib import contextmanager
 LINGER = 3.0  # s: the longest the chibi stays after a run, to finish a confused look
 HOLD_POLL = 0.03  # s between looks at the mouse while the chibi cheers after a finished run
 HOLD_SLACK = 4  # px the mouse may move before it counts as the user taking it
+HOLD_UNSEEN = 5  # looks in a row without the chibi on screen (game not in front, drawing error): arrow back
 DEFAULTS = {"on": False, "pack": "", "size": 1.0, "speed": 1.0, "dashAt": None}
 
 _packs: dict = {}  # pack id -> Pack: frames made in one run are reused by the next
 _packs_lock = threading.Lock()
+_runs = 0  # runs opened so far, by any helper: a new run ends the last one's cheering (`RunHelper._hold`)
+_runs_lock = threading.Lock()
+
+
+def _run_count() -> int:
+    return _runs
+
+
+def _new_run() -> None:
+    global _runs
+    with _runs_lock:
+        _runs += 1
 
 
 def settings_of(settings: dict | None) -> dict:
@@ -144,6 +157,7 @@ class RunHelper:
             self._depth += 1
             if self._depth > 1:
                 return
+            _new_run()  # another helper still cheering after its run stops now: this run has the mouse
             self.error = None
             self._last_mood = None
             try:
@@ -169,7 +183,8 @@ class RunHelper:
                 return
             ov = self.overlay
             start = None
-            if ov is not None and self._last_mood == "cheer" and self.hidden:
+            run = _run_count()
+            if ov is not None and self._last_mood == "cheer" and self.hidden and self._seen():
                 try:
                     start = self._mouse()
                 except Exception:  # noqa: BLE001
@@ -183,14 +198,14 @@ class RunHelper:
             self._lingering = ov
             if start is not None:  # a finished run: cheer on, arrow hidden, until the mouse moves
                 self.holding = True
-                self._cursor.keep(True)
+                self._cursor.keep(True, self)
         if start is not None:
             try:
                 ov.scene.player.repeat("cheer")
             except Exception:  # noqa: BLE001
                 pass
             try:
-                self._spawn(lambda: self._hold(ov, start))
+                self._spawn(lambda: self._hold(ov, start, run))
             except Exception:  # noqa: BLE001  no thread: no cheering on
                 self._end_hold(ov)
             return
@@ -205,13 +220,22 @@ class RunHelper:
         else:
             self._closed(ov)
 
-    def _hold(self, ov, start) -> None:
-        """Until the mouse moves (or F12, or a new session of this helper), then the arrow back."""
+    def _hold(self, ov, start, run) -> None:
+        """Until the mouse moves (or F12, a new run, the chibi gone from the screen), then the arrow back."""
+        unseen = 0
         try:
             while True:
                 self._sleep(HOLD_POLL)
-                if self._depth > 0 or self.overlay is not None:
-                    break  # resumed: the new session takes over
+                if self._depth > 0 or self.overlay is not None or _run_count() != run:
+                    break  # a new run (this helper's or another's) takes over
+                # never a hidden arrow without the chibi to show for it: the game no longer in front (the
+                # overlay hides then), the game closed, or drawing broke
+                if getattr(ov, "error", None) or not getattr(ov, "shown", True):
+                    unseen += 1
+                    if unseen >= HOLD_UNSEEN:
+                        break
+                else:
+                    unseen = 0
                 pos = self._mouse()
                 if pos is None or abs(pos[0] - start[0]) > HOLD_SLACK or abs(pos[1] - start[1]) > HOLD_SLACK:
                     break
@@ -225,7 +249,7 @@ class RunHelper:
     def _end_hold(self, ov) -> None:
         with self._lock:
             self.holding = False
-            self._cursor.keep(False)
+            self._cursor.keep(False, self)
             self._sync()  # the arrow back, unless a new session of this helper has the mouse again
         self._closed(ov)
 

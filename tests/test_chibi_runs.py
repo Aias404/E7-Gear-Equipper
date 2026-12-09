@@ -520,7 +520,7 @@ def test_a_finished_run_cheers_on_until_the_mouse_moves(fake_cursor):
     seen = []
 
     def steps(n, m):
-        seen.append((cursor.hidden(), cursor._kept))
+        seen.append((cursor.hidden(), bool(cursor._kept)))
         if n == 5:
             m.pos = (505, 400)  # the user takes the mouse
     h, made, n = _holding_helper(mouse, steps)
@@ -586,3 +586,71 @@ def test_repeat_plays_a_one_off_over_and_over_after_what_plays_now():
     clock.t = ends + 1.5 * cheer.frames / cheer.fps  # half way through its second time round
     assert pl.pose().anim == "cheer" and 0 < pl.pose().index < cheer.frames - 1
     assert len([s for s in pl._segments if s.loop]) == 1
+
+
+def test_a_new_run_by_another_helper_ends_the_cheer():
+    mouse = Mouse()
+    later_run = []
+
+    def steps(n, m):
+        if n == 3:  # the next run starts (keyboard on the page: the mouse never moved)
+            nxt = RunHelper(lambda: FakeOverlay(), later=lambda s, fn: fn())
+            nxt.open()
+            later_run.append(nxt)
+    h, made, n = _holding_helper(mouse, steps)
+    _finished_run(h)
+    assert n[0] == 3 and made[0].closed and not h.holding and not cursor._kept
+    later_run[0].close()
+    assert not cursor.hidden()
+
+
+def test_the_cheer_ends_when_the_chibi_is_no_longer_on_screen(fake_cursor):
+    from e7ge.chibi import helper as helper_mod
+
+    for broken in ("shown", "error"):
+        mouse = Mouse()
+
+        def steps(n, m, broken=broken):
+            if n == 2:
+                if broken == "shown":
+                    made[-1].shown = False  # the game went behind another window: the overlay hides
+                else:
+                    made[-1].error = "drawing broke"
+        h, made, n = _holding_helper(mouse, steps)
+        _finished_run(h)
+        assert n[0] == 1 + helper_mod.HOLD_UNSEEN and not cursor.hidden() and made[0].closed, broken
+
+
+def test_the_arrow_comes_back_when_the_cheer_watch_breaks(fake_cursor):
+    def bad_mouse(n, m):
+        if n == 2:
+            m.pos = "garbage"  # a look that raises
+    h, made, n = _holding_helper(Mouse(), bad_mouse)
+    _finished_run(h)
+    assert not cursor.hidden() and not cursor._kept and made[0].closed
+
+    h, made, n = _holding_helper(Mouse(), lambda k, m: None)
+    h._spawn = lambda fn: (_ for _ in ()).throw(RuntimeError("no threads"))
+    _finished_run(h)
+    assert n[0] == 0 and not cursor.hidden() and not cursor._kept and made[0].closed
+
+    mouse = Mouse()
+    h, made, n = _holding_helper(mouse, lambda k, m: None)
+    mouse.pos = None  # where the mouse is can't be told: no cheering on
+    _finished_run(h)
+    assert n[0] == 0 and not cursor.hidden() and not cursor._kept and made[0].closed
+
+
+def test_keep_is_per_owner_and_hide_without_a_backend_keeps_no_owner(fake_cursor):
+    a, b = object(), object()
+    cursor.hide(a)
+    cursor.keep(True, a)
+    cursor.keep(True, b)
+    cursor.keep(False, a)  # one cheer ended: the other still keeps it
+    assert not cursor.restore_unless_kept() and cursor.hidden()
+    cursor.keep(False, b)
+    assert cursor.restore_unless_kept() and not cursor.hidden()
+    cursor.use(None)
+    import sys
+    if sys.platform != "win32":
+        assert not cursor.hide(a) and not cursor._owners

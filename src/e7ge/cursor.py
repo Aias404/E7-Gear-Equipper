@@ -81,10 +81,11 @@ _owners: set = set()  # who wants it hidden (a run's chibi; one still cheering a
 
 def use(backend) -> None:
     """Tests: a fake backend (with hide() and restore()), or None for Windows' own."""
-    global _backend, _hidden, _kept
+    global _backend, _hidden
     with _lock:
-        _backend, _hidden, _kept = backend, False, False
+        _backend, _hidden = backend, False
         _owners.clear()
+        _kept.clear()
 
 
 def _get():
@@ -112,21 +113,27 @@ def hidden() -> bool:
     return _hidden
 
 
-_kept = False
+_kept: set = set()  # who keeps it hidden on purpose with no run going (a chibi cheering after its run)
 
 
-def keep(on: bool) -> None:
+def keep(on: bool, owner=None) -> None:
     """The chibi keeps the arrow hidden on purpose after a finished run, until the mouse moves
-    (`chibi.helper.RunHelper` watches for that): the run guard's idle tick leaves it alone meanwhile."""
-    global _kept
-    _kept = bool(on)
+    (`chibi.helper.RunHelper` watches for that): the run guard's idle tick leaves it alone meanwhile.
+    Kept per owner, so one cheer ending never lets the guard take the arrow from another."""
+    key = "app" if owner is None else id(owner)
+    with _lock:
+        if on:
+            _kept.add(key)
+        else:
+            _kept.discard(key)
 
 
 def restore_unless_kept() -> bool:
     """The run guard's safety net while no run goes: the arrow back, unless the chibi is keeping it."""
-    if _kept:
-        return False
-    return restore()
+    with _lock:
+        if _kept:
+            return False
+        return restore()
 
 
 def position():
@@ -155,12 +162,13 @@ def hide(owner=None) -> bool:
     hidden (False: not on Windows, or Windows refused)."""
     global _hidden, _hooked
     with _lock:
-        _owners.add("app" if owner is None else id(owner))
         if _hidden:
+            _owners.add("app" if owner is None else id(owner))
             return True
         backend = _get()
         if backend is None:
-            return False
+            return False  # nothing hidden: no owner kept either (it would never be given back)
+        _owners.add("app" if owner is None else id(owner))
         _marker(True)  # first: a crash right after hiding still finds it on the next start
         if not _hooked:
             atexit.register(restore)
