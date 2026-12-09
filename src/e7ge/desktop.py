@@ -399,7 +399,7 @@ def run(server, url: str, state, data: Path) -> None:
         state.updater.quit = main.destroy
     from e7ge import cursor
     guard = RunGuard(lambda: run_status(state), lambda: stop_runs(state), icon=icon_file(data),
-                     show_strip=strip.show, hide_strip=strip.hide, idle=cursor.restore)
+                     show_strip=strip.show, hide_strip=strip.hide, idle=cursor.restore_unless_kept)
     try:
         # private_mode=False keeps localStorage (the "done in game" ticks) between starts
         webview.start(guard.start, private_mode=False, storage_path=str(data / "webview"))
