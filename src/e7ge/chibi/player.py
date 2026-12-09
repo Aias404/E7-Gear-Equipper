@@ -45,6 +45,7 @@ class Segment:
     flip: bool
     rate: float | None = None  # times the animation's own fps (None: the player's speed)
     reverse: bool = False
+    loop: bool = False  # a one-off animation played over and over (`repeat`)
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,19 @@ class Player:
                 self._add(Segment(name, free, done, here, here, flip))
                 self._then_idle(done, here, flip)
 
+    def repeat(self, name: str) -> None:
+        """Play `name` over and over where the figure stands, once what's playing now has finished
+        (after a finished run, the cheer goes on until the user takes the mouse)."""
+        with self._lock:
+            now = self.clock()
+            last = self._segments[-1] if self._segments else None
+            if last is not None and last.anim == name and last.t1 is None and last.loop:
+                return
+            free, here, flip = self._cut(now)
+            if here is None:
+                return
+            self._add(Segment(name, free, None, here, here, flip, loop=True))
+
     def place(self, x: float, y: float) -> None:
         """Stand idle with the fingertip at (x, y), right now (forgets any plan)."""
         with self._lock:
@@ -241,7 +255,7 @@ class Player:
         a = self.pack.animation(seg.anim)
         elapsed = max(0.0, now - seg.t0)
         i = math.floor(elapsed * a.fps * seg.rate + 1e-6)
-        if a.play == "loop":
+        if a.play == "loop" or seg.loop:
             i %= a.frames
         else:
             i = min(i, a.frames - 1)

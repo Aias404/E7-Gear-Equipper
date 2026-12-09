@@ -74,7 +74,7 @@ def cmd_serve(args) -> int:
     guard = None
     if sys.platform == "win32":  # F12 stops Guide me too (the app window isn't there to lock)
         guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state),
-                                 idle=cursor.restore)
+                                 idle=cursor.restore_unless_kept)
         guard.start()
     if not args.no_browser and not restarted:  # a restart keeps the open page
         webbrowser.open(url)

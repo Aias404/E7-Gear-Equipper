@@ -5,6 +5,10 @@ for Guide me's pointing (`point`). It opens the overlay when a run starts (`sess
 run ends, after a last cheer or confused look has played (at most `LINGER` s). A several-heroes run and the
 one-hero runs inside it share one helper: only the outermost session opens and closes it.
 
+After a finished run (the last mood was a cheer, the arrow hidden), the chibi keeps cheering, over and
+over, and the arrow stays hidden until the user moves the mouse or presses F12 (Henwei, 2026-12-09: "keep
+her finished animation going until the mouse moved again"); then the arrow is back and the chibi goes.
+
 The real arrow is hidden while the input layer has the mouse (`active(True)`, from `Input.begin`) and the
 chibi is on screen (the overlay has drawn a frame and no drawing error came up; looked at again on every
 step), and put back on any stop, on hand over, and when the session ends (`e7ge.cursor`).
@@ -20,7 +24,9 @@ import threading
 import time
 from contextlib import contextmanager
 
-LINGER = 3.0  # s: the longest the chibi stays after a run, to finish a cheer or a confused look
+LINGER = 3.0  # s: the longest the chibi stays after a run, to finish a confused look
+HOLD_POLL = 0.03  # s between looks at the mouse while the chibi cheers after a finished run
+HOLD_SLACK = 4  # px the mouse may move before it counts as the user taking it
 DEFAULTS = {"on": False, "pack": "", "size": 1.0, "speed": 1.0, "dashAt": None}
 
 _packs: dict = {}  # pack id -> Pack: frames made in one run are reused by the next
@@ -108,7 +114,7 @@ class RunHelper:
     `status` and a `scene` with `mood` and `player`); it is called when the outermost session opens."""
 
     def __init__(self, make_overlay, pack: str = "", linger: float = LINGER, clock=time.monotonic,
-                 cursor=None, later=None):
+                 cursor=None, later=None, mouse=None, f12=None, spawn=None, sleep=time.sleep):
         from e7ge import cursor as system_cursor
 
         self._make, self.pack = make_overlay, pack
@@ -116,6 +122,13 @@ class RunHelper:
         self._cursor = cursor or system_cursor
         # how the overlay is closed after its last mood: a timer thread (tests run it at once)
         self._later = later or (lambda seconds, fn: threading.Timer(seconds, fn).start())
+        # the cheer after a finished run: where the mouse is, F12, and the thread that watches them
+        self._mouse = mouse or self._cursor.position
+        self._f12 = f12 or self._cursor.f12_down
+        self._spawn = spawn or (lambda fn: threading.Thread(target=fn, name="e7ge-chibi-cheer", daemon=True).start())
+        self._sleep = sleep
+        self._last_mood = None
+        self.holding = False  # cheering after a finished run, until the mouse moves
         self._lock = threading.RLock()
         self._depth = 0
         self.overlay = None
@@ -132,6 +145,7 @@ class RunHelper:
             if self._depth > 1:
                 return
             self.error = None
+            self._last_mood = None
             try:
                 self._cursor.restore_leftover()
             except Exception:  # noqa: BLE001
@@ -153,11 +167,33 @@ class RunHelper:
             self._depth -= 1
             if self._depth > 0:
                 return
-            self.active(False)
-            ov, self.overlay = self.overlay, None
+            ov = self.overlay
+            start = None
+            if ov is not None and self._last_mood == "cheer" and self.hidden:
+                try:
+                    start = self._mouse()
+                except Exception:  # noqa: BLE001
+                    start = None
+            self.wanted = False
+            if start is None:
+                self._sync()  # the arrow back now
+            self.overlay = None
             if ov is None:
                 return
             self._lingering = ov
+            if start is not None:  # a finished run: cheer on, arrow hidden, until the mouse moves
+                self.holding = True
+                self._cursor.keep(True)
+        if start is not None:
+            try:
+                ov.scene.player.repeat("cheer")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self._spawn(lambda: self._hold(ov, start))
+            except Exception:  # noqa: BLE001  no thread: no cheering on
+                self._end_hold(ov)
+            return
         busy = None
         try:
             busy = ov.scene.player.busy_until
@@ -168,6 +204,30 @@ class RunHelper:
             self._later(wait, lambda: self._closed(ov))
         else:
             self._closed(ov)
+
+    def _hold(self, ov, start) -> None:
+        """Until the mouse moves (or F12, or a new session of this helper), then the arrow back."""
+        try:
+            while True:
+                self._sleep(HOLD_POLL)
+                if self._depth > 0 or self.overlay is not None:
+                    break  # resumed: the new session takes over
+                pos = self._mouse()
+                if pos is None or abs(pos[0] - start[0]) > HOLD_SLACK or abs(pos[1] - start[1]) > HOLD_SLACK:
+                    break
+                if self._f12():
+                    break
+        except Exception:  # noqa: BLE001  never keep the arrow hidden because of an error
+            pass
+        finally:
+            self._end_hold(ov)
+
+    def _end_hold(self, ov) -> None:
+        with self._lock:
+            self.holding = False
+            self._cursor.keep(False)
+            self._sync()  # the arrow back, unless a new session of this helper has the mouse again
+        self._closed(ov)
 
     def _closed(self, ov) -> None:
         ov.close()
@@ -188,6 +248,7 @@ class RunHelper:
         ov = self.overlay
         if ov is None:
             return 0.0
+        self._last_mood = None
         delay = float(ov.go(x, y, kind) or 0.0)
         self._sync()
         return delay
@@ -217,9 +278,9 @@ class RunHelper:
         with self._lock:
             want = self.wanted and self._seen()
             if want and not self.hidden:
-                self.hidden = bool(self._cursor.hide())
+                self.hidden = bool(self._cursor.hide(self))
             elif not want and self.hidden:
-                self._cursor.restore()
+                self._cursor.restore(self)
                 self.hidden = False
 
     # -- the loops --
@@ -228,6 +289,7 @@ class RunHelper:
         if ov is None:
             return
         try:
+            self._last_mood = name
             ov.scene.mood(name)
             self._sync()
         except Exception:  # noqa: BLE001  never stops a run
@@ -242,7 +304,8 @@ class RunHelper:
 
     def status(self) -> dict:
         ov = self.overlay
-        out = {"on": True, "shown": ov is not None, "error": self.error, "arrowHidden": self.hidden}
+        out = {"on": True, "shown": ov is not None, "error": self.error, "arrowHidden": self.hidden,
+               "cheering": self.holding}
         if ov is not None:
             try:
                 st = ov.status()

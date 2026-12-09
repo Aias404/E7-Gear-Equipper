@@ -469,3 +469,120 @@ def test_a_damaged_lzma_zip_is_refused(tmp_path):
     path.write_bytes(bytes(data))
     with pytest.raises(PackError):
         pack.install(path, tmp_path / "packs")
+
+
+# --- after a finished run: cheer on until the mouse moves (Henwei, 2026-12-09) ---
+
+class Mouse:
+    def __init__(self, pos=(500, 400)):
+        self.pos, self.f12 = pos, False
+
+
+def _holding_helper(mouse, steps):
+    """A helper whose cheer-watcher runs right away; `steps(n)` changes the mouse on the n-th look."""
+    n = [0]
+
+    def sleep(t):
+        n[0] += 1
+        steps(n[0], mouse)
+
+    made = []
+
+    def make():
+        ov = FakeOverlay(RepeatScene())
+        made.append(ov)
+        return ov
+
+    h = RunHelper(make, clock=lambda: 10.0, later=lambda s, fn: fn(), mouse=lambda: mouse.pos,
+                  f12=lambda: mouse.f12, spawn=lambda fn: fn(), sleep=sleep)
+    return h, made, n
+
+
+class RepeatScene(FakeScene):
+    def __init__(self):
+        super().__init__()
+        self.repeated = []
+
+    def repeat(self, name):
+        self.repeated.append(name)
+
+
+def _finished_run(h):
+    with h.session():
+        h.active(True, at=(40, 50))
+        assert cursor.hidden()
+        h.go(100, 100, "press")
+        h.mood("cheer")
+
+
+def test_a_finished_run_cheers_on_until_the_mouse_moves(fake_cursor):
+    mouse = Mouse()
+    seen = []
+
+    def steps(n, m):
+        seen.append((cursor.hidden(), cursor._kept))
+        if n == 5:
+            m.pos = (505, 400)  # the user takes the mouse
+    h, made, n = _holding_helper(mouse, steps)
+    _finished_run(h)
+    assert made[0].scene.repeated == ["cheer"]
+    assert seen[:4] == [(True, True)] * 4  # hidden and kept while it cheers (the guard leaves it alone)
+    assert n[0] == 5 and not cursor.hidden() and not cursor._kept and made[0].closed and not h.holding
+
+
+def test_f12_ends_the_cheer_too(fake_cursor):
+    mouse = Mouse()
+    h, made, n = _holding_helper(mouse, lambda k, m: setattr(m, "f12", k == 3))
+    _finished_run(h)
+    assert n[0] == 3 and not cursor.hidden() and made[0].closed
+
+
+def test_only_a_finished_live_run_cheers_on(fake_cursor):
+    mouse = Mouse()
+    h, made, n = _holding_helper(mouse, lambda k, m: None)
+    with h.session():  # a check stopped it: confused, then gone
+        h.active(True, at=(40, 50))
+        h.mood("cheer")
+        h.go(1, 1, "tap")
+        h.mood("confused")
+    assert n[0] == 0 and not cursor.hidden() and made[0].scene.repeated == []
+    with h.session():  # Guide me: the arrow was never hidden, so nothing to hold
+        h.mood("cheer")
+    assert n[0] == 0 and made[1].scene.repeated == []
+
+
+def test_the_guard_leaves_a_cheering_chibis_arrow_alone(fake_cursor):
+    cursor.hide("run")
+    cursor.keep(True)
+    assert not cursor.restore_unless_kept() and cursor.hidden()
+    cursor.keep(False)
+    assert cursor.restore_unless_kept() and not cursor.hidden()
+
+
+def test_a_new_run_while_the_last_one_cheers_keeps_the_arrow_hidden(fake_cursor):
+    first, second = object(), object()
+    cursor.hide(first)  # still cheering
+    cursor.hide(second)  # the next run took the mouse
+    assert not cursor.restore_leftover()  # hidden by this app now: not a leftover
+    assert not cursor.restore(first) and cursor.hidden()  # the cheer ends: the run still has it
+    assert cursor.restore(second) and not cursor.hidden()
+    cursor.hide(first)
+    cursor.hide(second)
+    assert cursor.restore() and not cursor.hidden()  # no owner: everything (exit, guard)
+
+
+def test_repeat_plays_a_one_off_over_and_over_after_what_plays_now():
+    p = pack.load(None)[0]
+    clock = Clock()
+    pl = Player(p, clock=clock)
+    pl.place(300, 300)
+    pl.mood("cheer")
+    ends = pl.busy_until
+    pl.repeat("cheer")
+    pl.repeat("cheer")  # asked twice: still one
+    cheer = p.animation("cheer")
+    clock.t = ends + 0.01
+    assert pl.pose().anim == "cheer" and pl.pose().index == 0
+    clock.t = ends + 1.5 * cheer.frames / cheer.fps  # half way through its second time round
+    assert pl.pose().anim == "cheer" and 0 < pl.pose().index < cheer.frames - 1
+    assert len([s for s in pl._segments if s.loop]) == 1

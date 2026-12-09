@@ -11,7 +11,9 @@ The arrow must never stay hidden, so it comes back in five places:
 - when the app closes (`atexit`, and the desktop window's own exit);
 - on the next start of the app, if it crashed with the arrow hidden: a marker file in the data folder
   (`MARKER`) is written before hiding and removed after restoring (`restore_leftover`).
-The desktop window's run guard also puts it back whenever no run goes (`desktop.RunGuard`).
+The desktop window's run guard also puts it back whenever no run goes (`desktop.RunGuard`), except while
+the chibi keeps cheering after a finished run (Henwei, 2026-12-09: "keep her finished animation going
+until the mouse moved again"; `keep`): then the first mouse move or F12 brings it back.
 
 Windows only (ctypes, standard library). Tests use a fake backend (`use`).
 """
@@ -74,13 +76,15 @@ _lock = threading.RLock()
 _backend = None
 _hidden = False
 _hooked = False
+_owners: set = set()  # who wants it hidden (a run's chibi; one still cheering after its run)
 
 
 def use(backend) -> None:
     """Tests: a fake backend (with hide() and restore()), or None for Windows' own."""
-    global _backend, _hidden
+    global _backend, _hidden, _kept
     with _lock:
-        _backend, _hidden = backend, False
+        _backend, _hidden, _kept = backend, False, False
+        _owners.clear()
 
 
 def _get():
@@ -108,10 +112,50 @@ def hidden() -> bool:
     return _hidden
 
 
-def hide() -> bool:
-    """Blank arrow from now on. True if it is hidden (False: not on Windows, or Windows refused)."""
+_kept = False
+
+
+def keep(on: bool) -> None:
+    """The chibi keeps the arrow hidden on purpose after a finished run, until the mouse moves
+    (`chibi.helper.RunHelper` watches for that): the run guard's idle tick leaves it alone meanwhile."""
+    global _kept
+    _kept = bool(on)
+
+
+def restore_unless_kept() -> bool:
+    """The run guard's safety net while no run goes: the arrow back, unless the chibi is keeping it."""
+    if _kept:
+        return False
+    return restore()
+
+
+def position():
+    """Where the mouse is (screen pixels), or None when that can't be told (not Windows)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    p = wintypes.POINT()
+    if not ctypes.windll.user32.GetCursorPos(ctypes.byref(p)):
+        return None
+    return p.x, p.y
+
+
+def f12_down() -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x7B) & 0x8000)
+
+
+def hide(owner=None) -> bool:
+    """Blank arrow from now on, for `owner` (it stays hidden while anyone wants it so). True if it is
+    hidden (False: not on Windows, or Windows refused)."""
     global _hidden, _hooked
     with _lock:
+        _owners.add("app" if owner is None else id(owner))
         if _hidden:
             return True
         backend = _get()
@@ -131,11 +175,17 @@ def hide() -> bool:
         return True
 
 
-def restore() -> bool:
-    """The user's arrow back (only if this app hid it). True if it was hidden."""
+def restore(owner=None) -> bool:
+    """`owner` doesn't want it hidden any more: the user's arrow back once nobody does. With no owner
+    (a stop of everything, the app closing, the run guard's safety net): back now, whoever wanted it
+    hidden. True if it came back."""
     global _hidden
     with _lock:
-        if not _hidden:
+        if owner is None:
+            _owners.clear()
+        else:
+            _owners.discard(id(owner))
+        if not _hidden or _owners:
             return False
         backend = _get()
         try:
@@ -153,6 +203,8 @@ def restore_leftover() -> bool:
     from e7ge import appdata
 
     with _lock:
+        if _hidden:
+            return False  # hidden by this app right now (a chibi cheering after its run), not left over
         try:
             left = (appdata.data_dir() / MARKER).is_file()
         except OSError:
