@@ -88,8 +88,29 @@ def test_each_click_of_a_hero_run_says_what_it_is_for(plan):
     clicks = [c for c in inp.log if c[0] == "click"]
     assert inp.kinds.count("pick") == 2  # the weapon and the helmet
     assert inp.kinds[clicks.index(("click", *equip.CHANGE_AT))] == "press"
-    assert "think" in h.moods and h.moods[-1] == "cheer"
+    assert "think" not in h.moods and "idle" in h.moods and h.moods[-1] == "cheer"  # idle while it reads
     assert h.opened == 1 and h.depth == 0
+
+
+def test_the_chibi_thinks_only_when_a_reading_has_to_be_looked_at_again(setup, monkeypatch):  # noqa: F811
+    items, ordered, target, ctx = setup
+    game = FakeGame(items, target)
+    real, calls = equip.next_step, []
+
+    def next_step(*args, **kw):  # the tab can't be read twice, then all goes well
+        calls.append(1)
+        if len(calls) <= 2:
+            return equip.Step("wait", "Couldn't tell which tab is open.", "read-tab")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(equip, "next_step", next_step)
+    monkeypatch.setattr(equip, "USER_TIMEOUT", 0.0)
+    e, inp = _equipper(game, ctx)
+    e.helper = h = FakeHelper()
+    e.run()
+    # look (idle), wait once (idle), look (idle), the same wait again (think), look (think), then idle again
+    assert h.moods[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
+    assert h.moods.count("think") == 2
 
 
 def test_click_kind_follows_the_step():
@@ -141,7 +162,27 @@ def test_a_several_heroes_run_taps_types_and_shares_one_session():
     typed = [k for k in inp.kinds if isinstance(k, tuple)]
     assert typed and all(at is not None for _, at in typed)  # the chibi types at the search box
     assert {k for k in inp.kinds if not isinstance(k, tuple)} == {"tap"}
-    assert "think" in h.moods and h.opened == 1 and h.depth == 0
+    assert "think" not in h.moods and "idle" in h.moods and h.opened == 1 and h.depth == 0
+
+
+def test_a_several_heroes_run_thinks_when_a_reading_fails_twice(monkeypatch):
+    heroes = [("Aki", "a1", SIG)] + [(f"Filler {n}", f"f{n}", SIG) for n in range(5)] + [("Ran", "r1", SIG)]
+    game = NavGame(heroes, at=0)
+    real, calls = navigate.nav_step, []
+
+    def nav_step(shown, goal):  # the hero's name can't be read twice, then all goes well
+        calls.append(1)
+        if len(calls) <= 2:
+            return navigate.Step("wait", "Couldn't read the hero's name yet.", "read-name")
+        return real(shown, goal)
+
+    monkeypatch.setattr(navigate, "nav_step", nav_step)
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.helper = h = FakeHelper()
+    fleet.run()
+    assert fleet.status()["state"] == "finished"
+    assert h.moods[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
+    assert h.moods.count("think") == 2
 
 
 def test_three_failed_heroes_look_confused():

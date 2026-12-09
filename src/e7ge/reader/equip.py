@@ -23,7 +23,8 @@ live run. It never retries blindly.
 Chibi helper (optional `helper`, `e7ge.chibi.helper.RunHelper`): each click says what it is for
 (`click_kind`: pick a gear item, press Change, confirm the dialog, tap the rest), so the chibi plays the
 matching move; it thinks while the screen is read (live), idles while waiting, points at each step in
-Guide me, cheers when the hero is finished and looks confused when a check stops the run.
+Guide me, cheers when the hero is finished and looks confused when a check stops the run. While it reads
+the screen it stands idle; it thinks only when the same reading has to be looked at again.
 
 Positions marked GUESS are not yet checked in the game.
 """
@@ -65,6 +66,7 @@ CHANGE_PRESSES = 2  # Change pressed this often without an answer before it coun
 # doesn't read Change is looked at again every COVERED_WAIT seconds, COVERED_LOOKS times, before stopping.
 COVERED_WAIT = 1.5
 COVERED_LOOKS = 6
+THINK_AFTER = 2  # the same "look again" this many times: the chibi thinks (else it stands idle while reading)
 RESUMABLE = ("user", "game")  # who stopped a run that may go on from where it stopped
 SORT_UNKNOWN = "?"  # sort_now: the Substat 1 choice isn't known (None is "All")
 
@@ -342,6 +344,7 @@ class Equipper:
             raise ValueError("live mode needs the input layer")
         self._context, self.mode, self._inp = context, mode, inp
         self.helper = helper  # the chibi (None: off); a several-heroes run passes its own
+        self._puzzled = False  # the same reading had to be looked at again: the chibi thinks on the next look
         self._grab, self._read = grab or screen.capture, read or gearlist.read_screen
         self._on_equipped, self._allow_change = on_equipped, allow_change
         self._one_change = one_change  # pick all slots first, then one Change (see the module docstring)
@@ -453,6 +456,7 @@ class Equipper:
 
     def _run(self) -> None:
         self._update(running=True, state="running")
+        self._puzzled = False
         try:
             if self._inp is not None:
                 self._wait_for_game()
@@ -533,8 +537,10 @@ class Equipper:
         """Capture once the picture holds still, read it, and decide (`next_step` for `slot`, or
         `decide(reading)`). Returns (reading, step)."""
         from e7ge.reader import watch
-        if self.mode == "live":
-            self._mood("think")  # (Guide me keeps pointing at the step while it looks)
+        if self.mode == "live":  # (Guide me keeps pointing at the step while it looks)
+            # Idle while it reads; the thinking pose only when a reading failed more than once (Henwei,
+            # 2026-12-09: thinking on every look was too often).
+            self._mood("think" if self._puzzled else "idle")
         last, img, started = None, None, self._clock()
         while True:
             self._check()
@@ -550,6 +556,8 @@ class Equipper:
         self._sort_now = sort_seen(shown, self._sort_now)
         if decide is not None:
             step = decide(shown)
+            if step.kind != "wait":
+                self._puzzled = False
             self._show(img, step)
             self._keep(img, shown, step, slot or "all")
             return shown, step
@@ -566,6 +574,8 @@ class Equipper:
         if self._equipped_slot == slot:  # the game went back to the Weapon tab: don't reopen this slot's tab
             step = Step("next_slot", f"✓ {self._context_now.hero['displayName']} now wears the planned "
                                      f"{slot.lower()} (seen after the Change dialog).", done=True, equipped_now=True)
+        if step.kind != "wait":
+            self._puzzled = False
         self._show(img, step)
         self._keep(img, shown, step, slot)
         return shown, step
@@ -648,7 +658,8 @@ class Equipper:
                 tries[step.key] += 1
                 if tries[step.key] > MAX_SAME:
                     raise Stop(step.why)
-                self._mood("idle")
+                self._puzzled = self.mode == "live" and tries[step.key] >= THINK_AFTER
+                self._mood("think" if self._puzzled else "idle")
                 self._wait(0.3)
                 continue
             if self.mode == "guide" or (step.kind in ("change", "confirm") and not self._allow_change):

@@ -115,7 +115,7 @@
    "fps": 6,
    "play": "loop",
    "group": "moods",
-   "usedFor": "the app is reading the screen",
+   "usedFor": "the same reading had to be looked at again",
    "hotspots": [[77.5, 52.7], [77.1, 52.2], [76.4, 51.4], [76.0, 51.0], [76.4, 51.4], [77.1, 52.2]]
   },
   "point": {

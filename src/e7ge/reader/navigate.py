@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from e7ge.reader import assist, gearlist, match
-from e7ge.reader.equip import Step
+from e7ge.reader.equip import THINK_AFTER, Step
 
 BACK_AT = (43, 40)  # "<" at the top left, on every screen here
 PAGE_ICON_Y = (113, 200, 292, 377)  # the hero screen's left column of page icons
@@ -573,7 +573,8 @@ class Fleet:
 
     `helper` (optional): the chibi (`e7ge.chibi.helper.RunHelper`), shared with the heroes' Equippers:
     it thinks while a screen is read, taps every click, types the hero's name into the search box,
-    idles while waiting and looks confused when a hero can't be finished.
+    idles while it reads and waits, thinks when the same reading has to be looked at again, and looks
+    confused when a hero can't be finished.
     """
 
     def __init__(self, keys: list, context, make_equipper, inp, grab=None, read=None, save_dir=None,
@@ -591,6 +592,7 @@ class Fleet:
         self._picks = {}  # unitId -> which card of its name it was (duplicates), a first guess next time
         self._filters_ok = False  # the filter window was set to show every hero during this run
         self._woke = False  # the middle of the screen was tapped once (a lobby left alone hides its buttons)
+        self._puzzled = False  # the same reading had to be looked at again: the chibi thinks on the next look
         self._img = None
         self._shown = None  # the last reading
         self._frame = None
@@ -789,6 +791,7 @@ class Fleet:
             known = {u: p for u, p in self._picks.items() if u in twins}
             goal.pick = known.get(ctx.hero.get("unitId"), min(set(range(len(twins))) - set(known.values()) or {0}))
         tries: Counter = Counter()
+        self._puzzled = False
         tried = set()  # cards of this name found to be another unit
         unit = ctx.hero.get("unitId")
         for _ in range(MAX_STEPS):
@@ -848,6 +851,7 @@ class Fleet:
                     continue
                 if tries["unknown"] > UNKNOWN_LOOKS:
                     raise Lost(step.why)
+                self._puzzled = tries["unknown"] >= THINK_AFTER  # a transition passes in one look or two
                 self._wait(UNKNOWN_PAUSE)
                 continue
             tries["unknown"] = 0
@@ -865,7 +869,8 @@ class Fleet:
             if step.kind == "wait":
                 if step.what == "search:reread":
                     goal.rereads += 1
-                self._mood("idle")
+                self._puzzled = tries[key] >= THINK_AFTER
+                self._mood("think" if self._puzzled else "idle")
                 self._wait(0.6 if step.what in ("search:reread", "read-cards") else 0.3)
                 continue
             self._act(step, goal)
@@ -901,7 +906,7 @@ class Fleet:
 
     def _look(self, goal: Goal):
         from e7ge.reader import watch
-        self._mood("think")
+        self._mood("think" if self._puzzled else "idle")  # thinking on every look was too often (Henwei)
         last, img, started = None, None, self._clock()
         while True:
             self._check()
@@ -915,6 +920,8 @@ class Fleet:
         self._img = img
         shown = self._shown = self._read(img)
         step = nav_step(shown, goal)
+        if step.kind != "wait" and step.what != "unknown":
+            self._puzzled = False
         self._show(img, step)
         self._keep(img, shown, step)
         return shown, step
