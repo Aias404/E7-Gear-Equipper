@@ -62,7 +62,7 @@ class PickGame(FakeGame):
             s.hero_panel = {"worn": {}, "stats": {}}
         return s
 
-    def click(self, x, y):
+    def click(self, x, y, kind="click"):
         if self.dialog:
             assert (x, y) == tuple(DIALOG["change"])
             return self._confirm()
@@ -141,7 +141,7 @@ def test_a_lost_pick_is_picked_again(plan):
     game = PickGame(items, targets)
     real_click = game.click
 
-    def click(x, y):  # the weapon pick drops when the helmet is picked (once)
+    def click(x, y, kind="click"):  # the weapon pick drops when the helmet is picked (once)
         real_click(x, y)
         if game.picks.get("Helmet") and not getattr(game, "dropped", False):
             game.dropped = True
@@ -162,7 +162,7 @@ def test_change_that_does_nothing_goes_slot_by_slot(plan, monkeypatch):
     real_click = game.click
     state = {"ignored": 0}
 
-    def click(x, y):  # Change is ignored by the game (as for an item the hero wears already), every press
+    def click(x, y, kind="click"):  # Change is ignored by the game (as for an item the hero wears already), every press
         if (x, y) == equip.CHANGE_AT and state["ignored"] < equip.CHANGE_PRESSES:
             state["ignored"] += 1
             return None
@@ -185,7 +185,7 @@ def test_a_swallowed_change_is_pressed_again(plan):
     real_click = game.click
     state = {"swallowed": False}
 
-    def click(x, y):
+    def click(x, y, kind="click"):
         if (x, y) == equip.CHANGE_AT and not state["swallowed"]:
             state["swallowed"] = True
             return None

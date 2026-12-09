@@ -10,6 +10,8 @@ did, served by `server.py` on 127.0.0.1. While **Guide me** or **Equip for me** 
 - stops the run on F12 (guide mode has no input layer to do that), the same key as live mode.
 
 When the run ends, the window is enabled again; the strip shows the last message for a few seconds.
+While no run goes, the guard also makes sure the real arrow is back (`idle`: the chibi helper hides it
+during live runs; this is one of the places that always restores it, see `e7ge.cursor`).
 """
 
 from __future__ import annotations
@@ -164,8 +166,10 @@ class RunGuard:
     behind the game while it runs. `tick()` does one check; `start()` runs it every 0.1 s."""
 
     def __init__(self, status, stop, api=None, app_title: str = TITLE, strip_title: str = OVERLAY_TITLE,
-                 clock=time.monotonic, period: float = 0.1, icon=None, show_strip=None, hide_strip=None):
+                 clock=time.monotonic, period: float = 0.1, icon=None, show_strip=None, hide_strip=None,
+                 idle=None):
         self.status, self.stop_run = status, stop
+        self.idle = idle  # called on every tick while no run goes
         self.api = api
         self.app_title, self.strip_title = app_title, strip_title
         self.clock, self.period = clock, period
@@ -231,6 +235,11 @@ class RunGuard:
             self.f12_was_down = down
         else:
             self.f12_was_down = False
+            if self.idle is not None:
+                try:
+                    self.idle()
+                except Exception:  # noqa: BLE001
+                    pass
             if self.locked:
                 self._unlock()
                 self.hide_at = self.clock() + LINGER
@@ -388,13 +397,15 @@ def run(server, url: str, state, data: Path) -> None:
     main.events.closed += closed
     if getattr(state, "updater", None) is not None:  # Restart to update closes this window; the new app opens its own
         state.updater.quit = main.destroy
+    from e7ge import cursor
     guard = RunGuard(lambda: run_status(state), lambda: stop_runs(state), icon=icon_file(data),
-                     show_strip=strip.show, hide_strip=strip.hide)
+                     show_strip=strip.show, hide_strip=strip.hide, idle=cursor.restore)
     try:
         # private_mode=False keeps localStorage (the "done in game" ticks) between starts
         webview.start(guard.start, private_mode=False, storage_path=str(data / "webview"))
     finally:
         guard.close()
         stop_runs(state)
+        cursor.restore()
         server.shutdown()
         server.server_close()

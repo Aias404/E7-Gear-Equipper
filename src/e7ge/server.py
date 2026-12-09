@@ -53,6 +53,14 @@ class AppState:
         self._runs_lock = threading.Lock()
         self._start_cancelled = False
         self.updater = updater  # update.Updater: updates the release exe from GitHub
+        self.make_helper = None  # tests: () -> a chibi helper or None (default: from the settings)
+
+    def _helper(self):
+        """The chibi for a new run (chibi helper), or None while it's turned off in the settings."""
+        if self.make_helper is not None:
+            return self.make_helper()
+        from e7ge.chibi import helper
+        return helper.from_settings(appdata.load_settings())
 
     # --- optimizer save ---
     def set_save_path(self, path: Path) -> None:
@@ -106,6 +114,8 @@ class AppState:
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
         ov["autoScan"] = self.auto_status(settings)
+        from e7ge.chibi import helper
+        ov["chibi"] = helper.settings_of(settings)
         ov["update"] = self.update_status()
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         from e7ge.reader.navigate import heroes_to_change, incomplete_to_change
@@ -290,17 +300,18 @@ class AppState:
             from e7ge.reader import rec
             if read is None:
                 rec.ensure_model()
+            helper = self._helper()
             if mode == "live" and inp is None:
                 try:
                     from e7ge import inputs
                 except ImportError as e:
                     raise RuntimeError("Clicking for you needs the input layer, which isn't installed yet. "
                                        "Use Guide instead.") from e
-                inp = inputs.Input(dry_run=False)
+                inp = inputs.Input(dry_run=False, presenter=helper)
             context, equipped, finished = self._equip_parts(hero_key, undo)
             from e7ge.reader import equip
             equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
-                                      save_dir=self._run_dir("equip"), on_finished=finished)
+                                      save_dir=self._run_dir("equip"), on_finished=finished, helper=helper)
             equipper.undo = undo
             with self._launch():
                 self.equipper, self.equip_key = equipper, hero_key
@@ -362,7 +373,8 @@ class AppState:
     def equip_status(self) -> dict:
         if self.equipper is None:
             return {"running": False, "seq": 0, "state": None, "heroKey": None}
-        return {**self.equipper.status(), "heroKey": self.equip_key, "undo": getattr(self.equipper, "undo", False)}
+        return {**self.equipper.status(), "heroKey": self.equip_key, "undo": getattr(self.equipper, "undo", False),
+                "chibi": _helper_status(self.equipper)}
 
     # --- equipping several heroes in a row (reader/navigate.py) ---
     def fleet_start(self, hero_keys: list | None, grab=None, read=None, read_gear=None, inp=None) -> dict:
@@ -385,21 +397,22 @@ class AppState:
         for key in hero_keys:
             if not self.hero_context(key).hero.get("unitId"):
                 raise ValueError(f"{key} isn't in the latest scan, so the app can't find it in the game.")
+        helper = self._helper()
         if inp is None:
             try:
                 from e7ge import inputs
             except ImportError as e:
                 raise RuntimeError("Equipping several heroes needs the input layer, which isn't installed.") from e
-            inp = inputs.Input(dry_run=False)
+            inp = inputs.Input(dry_run=False, presenter=helper)
 
         def make(key, save_dir):
             context, equipped, finished = self._equip_parts(key)
             return equip.Equipper(context, mode="live", inp=inp, grab=grab, read=read_gear, on_equipped=equipped,
-                                  save_dir=save_dir, on_finished=finished)
+                                  save_dir=save_dir, on_finished=finished, helper=helper)
 
         nav_read = read or (lambda img: navigate.read_nav(img, read_gear))
         fleet = navigate.Fleet(hero_keys, self.hero_context, make, inp, grab=grab, read=nav_read,
-                               save_dir=self._run_dir("fleet"))
+                               save_dir=self._run_dir("fleet"), helper=helper)
         with self._launch():
             self.fleet = fleet
             fleet.start()
@@ -421,7 +434,7 @@ class AppState:
     def fleet_status(self) -> dict:
         if self.fleet is None:
             return {"running": False, "seq": 0, "state": None, "heroes": [], "equip": None}
-        return self.fleet.status()
+        return {**self.fleet.status(), "chibi": _helper_status(self.fleet)}
 
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():
@@ -429,6 +442,12 @@ class AppState:
         d = default_save_dir()
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+
+def _helper_status(run) -> dict | None:
+    """The chibi's state in a run's status (None: off)."""
+    helper = getattr(run, "helper", None)
+    return helper.status() if helper is not None else None
 
 
 class _Explainer:
@@ -714,6 +733,9 @@ def _make_handler(state: AppState):
                 settings["createdHeroes"] = kept
                 for h in gone:
                     settings["links"].pop(h, None)
+            if "chibi" in body:
+                from e7ge.chibi import helper
+                helper.update_settings(settings, body["chibi"])
             if "gameScreen" in body:
                 screen.set_game_size(settings, body["gameScreen"].get("width"), body["gameScreen"].get("height"))
             if "link" in body:

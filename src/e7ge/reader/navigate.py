@@ -570,12 +570,17 @@ class Fleet:
     with the same input layer. A run stops on an unknown screen (daily reset, connection lost), on F12,
     a mouse move, the game leaving the front, or the page's Stop; what was equipped so far is saved in
     the scan as it happens. A hero that can't be finished is noted and the run goes on with the next.
+
+    `helper` (optional): the chibi (`e7ge.chibi.helper.RunHelper`), shared with the heroes' Equippers:
+    it thinks while a screen is read, taps every click, types the hero's name into the search box,
+    idles while waiting and looks confused when a hero can't be finished.
     """
 
     def __init__(self, keys: list, context, make_equipper, inp, grab=None, read=None, save_dir=None,
-                 clock=time.monotonic, sleep=time.sleep):
+                 clock=time.monotonic, sleep=time.sleep, helper=None):
         from e7ge import screen
         self._keys, self._context, self._make, self._inp = list(keys), context, make_equipper, inp
+        self.helper = helper
         self._grab, self._read = grab or screen.capture, read or read_nav
         self._save_dir, self._saved = save_dir, 0
         self._clock, self._sleep = clock, sleep
@@ -607,6 +612,9 @@ class Fleet:
 
     def stop(self) -> None:
         self._stop.set()
+        stop = getattr(self._inp, "stop", None)
+        if stop is not None:
+            stop("page")  # no click sent after this, and the arrow back right away
         eq = self._equipper
         if eq is not None:
             eq.stop()
@@ -677,7 +685,17 @@ class Fleet:
             self._state["seq"] += 1
 
     # --- the run ---
+    def _mood(self, name: str) -> None:
+        if self.helper is not None:
+            self.helper.mood(name)
+
     def run(self) -> None:
+        if self.helper is None:
+            return self._run()
+        with self.helper.session():  # the heroes' Equippers share it: only this one opens and closes it
+            self._run()
+
+    def _run(self) -> None:
         from e7ge.reader.equip import Stop
         self._update(running=True, state="running")
         failed_in_row = 0
@@ -698,6 +716,8 @@ class Fleet:
         except (Stop, Lost) as e:
             by = "game" if isinstance(e, Lost) else getattr(e, "by", None) or ("user" if self._stop.is_set() else "check")
             self._update(state="stopped", message=str(e) + " What was equipped so far is saved.", stoppedBy=by)
+            if by == "check":
+                self._mood("confused")
         except Exception as e:  # noqa: BLE001  the input layer's Stopped lands here too
             name = type(e).__name__
             if name == "Stopped":
@@ -705,6 +725,7 @@ class Fleet:
                 self._update(state="stopped", message=str(e) + " What was equipped so far is saved.", stoppedBy=by)
             else:
                 self._update(state="stopped", error=f"{name}: {e}", stoppedBy="error")
+                self._mood("confused")
         finally:
             for h in self._state["heroes"]:
                 if h["state"] in ("going", "equipping"):
@@ -728,6 +749,7 @@ class Fleet:
             if self._stop.is_set():  # the page's Stop: the whole run ends (finally marks the hero stopped)
                 raise
             self._hero(n, state="failed", message=str(e))
+            self._mood("confused")
             self._tidy()
             return False
         self._hero(n, state="equipping", message=None)
@@ -843,6 +865,7 @@ class Fleet:
             if step.kind == "wait":
                 if step.what == "search:reread":
                     goal.rereads += 1
+                self._mood("idle")
                 self._wait(0.6 if step.what in ("search:reread", "read-cards") else 0.3)
                 continue
             self._act(step, goal)
@@ -852,16 +875,16 @@ class Fleet:
 
     def _act(self, step: Step, goal: Goal) -> None:
         if step.kind == "click":
-            self._inp.click(step.x, step.y)
+            self._inp.click(step.x, step.y, "tap")
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
         elif step.kind == "type":
             sc = gearlist._Scale(self._img.shape[1], self._img.shape[0])  # the capture just read
-            self._inp.click(sc(CLEAR_AT[0]), sc(CLEAR_AT[1]))  # never type on top of text the reader missed
+            self._inp.click(sc(CLEAR_AT[0]), sc(CLEAR_AT[1]), "tap")  # never type on top of text the reader missed
             self._wait(0.2)
-            self._inp.click(step.x, step.y)
+            self._inp.click(step.x, step.y, "tap")
             self._wait(0.3)
-            self._inp.type_text(goal.name)
+            self._inp.type_text(goal.name, at=(step.x, step.y))
             goal.typed, goal.rereads = True, 0
         if step.what in ("search:clear", "search:go"):
             goal.typed, goal.rereads = False, 0
@@ -878,6 +901,7 @@ class Fleet:
 
     def _look(self, goal: Goal):
         from e7ge.reader import watch
+        self._mood("think")
         last, img, started = None, None, self._clock()
         while True:
             self._check()

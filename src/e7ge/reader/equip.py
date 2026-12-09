@@ -20,6 +20,11 @@ Two modes:
 Anything unexpected (another screen, a dialog, a ✗ check, the same step tried too often) stops a
 live run. It never retries blindly.
 
+Chibi helper (optional `helper`, `e7ge.chibi.helper.RunHelper`): each click says what it is for
+(`click_kind`: pick a gear item, press Change, confirm the dialog, tap the rest), so the chibi plays the
+matching move; it thinks while the screen is read (live), idles while waiting, points at each step in
+Guide me, cheers when the hero is finished and looks confused when a check stops the run.
+
 Positions marked GUESS are not yet checked in the game.
 """
 
@@ -84,6 +89,18 @@ class Step:
     def as_dict(self) -> dict:
         return {"kind": self.kind, "why": self.why, "what": self.what, "x": self.x, "y": self.y,
                 "notches": self.notches, "done": self.done}
+
+
+def click_kind(step: Step) -> str:
+    """The chibi's animation for a click step: pick (a gear item), press (Change), confirm (the dialog's
+    Change) or tap (tabs, Substat 1, anything else)."""
+    if step.kind == "change":
+        return "press"
+    if step.kind == "confirm":
+        return "confirm"
+    if step.what.startswith("item:"):
+        return "pick"
+    return "tap"
 
 
 def _click(sc, at, what, why, **kw) -> Step:
@@ -317,13 +334,14 @@ class Equipper:
 
     def __init__(self, context, mode: str = "guide", inp=None, grab=None, read=None, on_equipped=None,
                  allow_change: bool = True, label=None, save_dir=None, on_finished=None, clock=time.monotonic, sleep=time.sleep,
-                 one_change: bool = True):
+                 one_change: bool = True, helper=None):
         from e7ge import screen
         if mode not in ("guide", "live"):
             raise ValueError("mode must be guide or live")
         if mode == "live" and inp is None:
             raise ValueError("live mode needs the input layer")
         self._context, self.mode, self._inp = context, mode, inp
+        self.helper = helper  # the chibi (None: off); a several-heroes run passes its own
         self._grab, self._read = grab or screen.capture, read or gearlist.read_screen
         self._on_equipped, self._allow_change = on_equipped, allow_change
         self._one_change = one_change  # pick all slots first, then one Change (see the module docstring)
@@ -356,6 +374,11 @@ class Equipper:
 
     def stop(self) -> None:
         self._stop.set()
+        # The input layer too: a click waiting for the chibi to walk there is never sent, and the arrow
+        # comes back now, not once the loop notices (it may be reading the screen).
+        stop = getattr(self._inp, "stop", None) if self.mode == "live" else None
+        if stop is not None:
+            stop("page")
 
     @property
     def running(self) -> bool:
@@ -418,7 +441,17 @@ class Equipper:
             self._state["seq"] += 1
 
     # --- the loop ---
+    def _mood(self, name: str) -> None:
+        if self.helper is not None:
+            self.helper.mood(name)
+
     def run(self) -> None:
+        if self.helper is None:
+            return self._run()
+        with self.helper.session():
+            self._run()
+
+    def _run(self) -> None:
         self._update(running=True, state="running")
         try:
             if self._inp is not None:
@@ -438,10 +471,13 @@ class Equipper:
             done = [s for s, v in self._state["slots"].items() if v == "done"]
             self._update(state="finished", step=None,
                          message=f"Finished: {len(done)} of 6 slots wear the planned gear.")
+            self._mood("cheer")
             if self._on_finished is not None:
                 self._on_finished(self.status())
         except Stop as e:
             self._update(state="stopped", message=str(e), stoppedBy="user" if self._stop.is_set() else "check")
+            if not self._stop.is_set():
+                self._mood("confused")
         except Exception as e:  # the input layer's Stopped (F12, mouse moved, game not in front) lands here too
             name = type(e).__name__
             by = None
@@ -449,6 +485,8 @@ class Equipper:
                 by = "game" if getattr(e, "reason", "") in ("not_in_front", "window_gone") else "user"
             self._update(state="stopped", message=(str(e) if str(e).startswith("Stopped") else f"Stopped: {e}") if name == "Stopped" else None,
                          error=None if name == "Stopped" else f"{name}: {e}", stoppedBy=by or "error")
+            if by is None:
+                self._mood("confused")
         finally:
             self._update(running=False)
 
@@ -495,6 +533,8 @@ class Equipper:
         """Capture once the picture holds still, read it, and decide (`next_step` for `slot`, or
         `decide(reading)`). Returns (reading, step)."""
         from e7ge.reader import watch
+        if self.mode == "live":
+            self._mood("think")  # (Guide me keeps pointing at the step while it looks)
         last, img, started = None, None, self._clock()
         while True:
             self._check()
@@ -608,6 +648,7 @@ class Equipper:
                 tries[step.key] += 1
                 if tries[step.key] > MAX_SAME:
                     raise Stop(step.why)
+                self._mood("idle")
                 self._wait(0.3)
                 continue
             if self.mode == "guide" or (step.kind in ("change", "confirm") and not self._allow_change):
@@ -774,6 +815,7 @@ class Equipper:
                        f"something over it, like a Steam notification?), so it wasn't pressed.")
         self._update(message=f"The Change button reads \"{label or 'nothing'}\": something may lie over it "
                              f"(a Steam notification?). Waiting for it to go…")
+        self._mood("idle")
         self._wait(COVERED_WAIT)
 
     def _record(self, slot: str) -> None:
@@ -792,13 +834,15 @@ class Equipper:
 
     def _act(self, step: Step) -> None:
         if step.kind in ("click", "change", "confirm"):
-            self._inp.click(step.x, step.y)
+            self._inp.click(step.x, step.y, click_kind(step))
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
 
     def _await_user(self, slot: str | None, step: Step, clicked_item: bool, decide=None) -> None:
         """Wait until the screen calls for a different step (the user did it, or did something else).
         While something lies over the screen (the dialog after Change, say), keep waiting."""
+        if self.helper is not None and step.x is not None and step.y is not None:
+            self.helper.point(step.x, step.y)  # Guide me: the chibi shows where to click
         started = self._clock()
         while self._clock() - started < USER_TIMEOUT:
             self._wait(0.2)

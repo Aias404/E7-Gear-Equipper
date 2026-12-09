@@ -1,0 +1,253 @@
+"""The chibi in a run (chibi helper, phase 4): one object the input layer and the equip loops talk to.
+
+`RunHelper` is the input layer's presenter (`go`, `active`) and what the loops call for moods (`mood`) and
+for Guide me's pointing (`point`). It opens the overlay when a run starts (`session`) and closes it when the
+run ends, after a last cheer or confused look has played (at most `LINGER` s). A several-heroes run and the
+one-hero runs inside it share one helper: only the outermost session opens and closes it.
+
+The real arrow is hidden while the input layer has the mouse (`active(True)`, from `Input.begin`) and the
+chibi is on screen (the overlay has drawn a frame and no drawing error came up; looked at again on every
+step), and put back on any stop, on hand over, and when the session ends (`e7ge.cursor`).
+
+If the overlay can't be made (not Windows, an old Windows, a broken pack), the run goes on without the
+chibi and with the arrow: `go` then returns 0 and nothing waits for it. Settings (`chibi` in settings.json):
+`on` (off by default), `pack`, `size`, `speed`, `dashAt`.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from contextlib import contextmanager
+
+LINGER = 3.0  # s: the longest the chibi stays after a run, to finish a cheer or a confused look
+DEFAULTS = {"on": False, "pack": "", "size": 1.0, "speed": 1.0, "dashAt": None}
+
+_packs: dict = {}  # pack id -> Pack: frames made in one run are reused by the next
+_packs_lock = threading.Lock()
+
+
+def settings_of(settings: dict | None) -> dict:
+    """The chibi settings, checked (bad values fall back to the defaults)."""
+    raw = (settings or {}).get("chibi")
+    raw = raw if isinstance(raw, dict) else {}
+    out = dict(DEFAULTS)
+    out["on"] = raw.get("on") is True
+    if isinstance(raw.get("pack"), str):
+        out["pack"] = raw["pack"][:40]
+    for key, low, high in (("size", 0.25, 3.0), ("speed", 0.25, 4.0), ("dashAt", 0.05, 1.0)):
+        v = raw.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high:
+            out[key] = float(v)
+    return out
+
+
+def update_settings(settings: dict, body: dict) -> dict:
+    """Merge `body` (from the page) into settings["chibi"]; unknown keys are ignored."""
+    if not isinstance(body, dict):
+        raise ValueError("chibi must be an object")
+    current = settings_of(settings)
+    for key in DEFAULTS:
+        if key in body:
+            current[key] = body[key]
+    settings["chibi"] = settings_of({"chibi": current})
+    return settings["chibi"]
+
+
+def _pack(ident: str):
+    """(pack, problem), loaded once per app start (a pack changed on disk is read again)."""
+    from . import pack as packs
+
+    with _packs_lock:
+        folder = packs.PLACEHOLDER if not ident or ident == packs.BUILTIN_ID else packs.packs_dir() / ident
+        try:
+            stamp = (folder / "pack.json").stat().st_mtime
+        except OSError:
+            stamp = None
+        got = _packs.get(ident)
+        if got is not None and got[0] == stamp:
+            return got[1], None
+        chosen, problem = packs.load(ident or None)
+        if problem is None:
+            _packs[ident] = (stamp, chosen)
+        return chosen, problem
+
+
+def overlay_maker(cfg: dict):
+    """A function that makes and starts the chibi's overlay window for these settings (Windows only)."""
+
+    def make():
+        from e7ge import overlay, screen
+
+        from .player import BASE_WIDTH, ChibiScene, Player
+
+        chosen, problem = _pack(cfg.get("pack") or "")
+        try:
+            w, h = screen.window_size()
+        except Exception:  # noqa: BLE001  the game isn't open yet: the overlay sets the size each frame
+            w, h = BASE_WIDTH, 840
+        scene = ChibiScene(Player(chosen, width=w, height=h, size=cfg["size"], speed=cfg["speed"],
+                                  dash_at=cfg["dashAt"]))
+        ov = overlay.Overlay(scene=scene).start()
+        ov.pack_problem = problem
+        return ov
+
+    return make
+
+
+def from_settings(settings: dict | None):
+    """A RunHelper when the chibi is turned on, else None."""
+    cfg = settings_of(settings)
+    if not cfg["on"]:
+        return None
+    return RunHelper(overlay_maker(cfg), pack=cfg["pack"])
+
+
+class RunHelper:
+    """The chibi for one run. `make_overlay()` returns a started overlay (with `go`, `clear`, `close`,
+    `status` and a `scene` with `mood` and `player`); it is called when the outermost session opens."""
+
+    def __init__(self, make_overlay, pack: str = "", linger: float = LINGER, clock=time.monotonic,
+                 cursor=None, later=None):
+        from e7ge import cursor as system_cursor
+
+        self._make, self.pack = make_overlay, pack
+        self.linger, self.clock = linger, clock
+        self._cursor = cursor or system_cursor
+        # how the overlay is closed after its last mood: a timer thread (tests run it at once)
+        self._later = later or (lambda seconds, fn: threading.Timer(seconds, fn).start())
+        self._lock = threading.RLock()
+        self._depth = 0
+        self.overlay = None
+        self._lingering = None  # the last run's overlay, still finishing its last mood
+        self.error = None
+        self.wanted = False  # the input layer has the mouse
+        self.hidden = False  # the arrow is hidden by this helper right now
+        self.opened = 0  # overlays made (one per run, and per resume)
+
+    # -- the run --
+    def open(self) -> None:
+        with self._lock:
+            self._depth += 1
+            if self._depth > 1:
+                return
+            self.error = None
+            try:
+                self._cursor.restore_leftover()
+            except Exception:  # noqa: BLE001
+                pass
+            old, self._lingering = self._lingering, None
+            if old is not None:  # a resume right after a run: never two chibis at once
+                old.close()
+            try:
+                self.overlay = self._make()
+                self.opened += 1
+                self.error = getattr(self.overlay, "pack_problem", None)
+            except Exception as e:  # noqa: BLE001  the run goes on without the chibi
+                self.overlay, self.error = None, str(e) or repr(e)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._depth == 0:
+                return
+            self._depth -= 1
+            if self._depth > 0:
+                return
+            self.active(False)
+            ov, self.overlay = self.overlay, None
+            if ov is None:
+                return
+            self._lingering = ov
+        busy = None
+        try:
+            busy = ov.scene.player.busy_until
+        except AttributeError:
+            pass
+        wait = 0.0 if busy is None else min(self.linger, max(0.0, busy - self.clock()) + 0.3)
+        if wait > 0:
+            self._later(wait, lambda: self._closed(ov))
+        else:
+            self._closed(ov)
+
+    def _closed(self, ov) -> None:
+        ov.close()
+        with self._lock:
+            if self._lingering is ov:
+                self._lingering = None
+
+    @contextmanager
+    def session(self):
+        self.open()
+        try:
+            yield self
+        finally:
+            self.close()
+
+    # -- the presenter (inputs.Input) --
+    def go(self, x, y, kind: str = "move") -> float:
+        ov = self.overlay
+        if ov is None:
+            return 0.0
+        delay = float(ov.go(x, y, kind) or 0.0)
+        self._sync()
+        return delay
+
+    def active(self, on: bool, at=None) -> None:
+        """The input layer has the mouse (on) or not. The arrow is hidden only while the chibi can be seen.
+        `at`: where the arrow was (game pixels), so a chibi not on screen yet appears there and walks off
+        (the middle of the game when the arrow wasn't over it)."""
+        with self._lock:
+            self.wanted = bool(on)
+            if on and self.overlay is not None:
+                try:
+                    player = self.overlay.scene.player
+                    if player.pose() is None:  # not on screen yet (later: it's where the last click was)
+                        player.place(*(at if at is not None else (player.width / 2, player.height * 0.6)))
+                except Exception:  # noqa: BLE001
+                    pass
+            self._sync()
+
+    def _seen(self) -> bool:
+        """The chibi is really on screen: the overlay drew a frame, and no drawing error came up."""
+        ov = self.overlay
+        return ov is not None and (getattr(ov, "frames", 0) or 0) > 0 and not getattr(ov, "error", None)
+
+    def _sync(self) -> None:
+        """Hide the arrow while the input layer has the mouse and the chibi can be seen; else show it."""
+        with self._lock:
+            want = self.wanted and self._seen()
+            if want and not self.hidden:
+                self.hidden = bool(self._cursor.hide())
+            elif not want and self.hidden:
+                self._cursor.restore()
+                self.hidden = False
+
+    # -- the loops --
+    def mood(self, name: str) -> None:
+        ov = self.overlay
+        if ov is None:
+            return
+        try:
+            ov.scene.mood(name)
+            self._sync()
+        except Exception:  # noqa: BLE001  never stops a run
+            pass
+
+    def point(self, x, y) -> None:
+        """Guide me: walk to the spot and point at it (nothing is clicked)."""
+        try:
+            self.go(x, y, "point")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def status(self) -> dict:
+        ov = self.overlay
+        out = {"on": True, "shown": ov is not None, "error": self.error, "arrowHidden": self.hidden}
+        if ov is not None:
+            try:
+                st = ov.status()
+                out.update(frames=st.get("frames"), focusTaken=st.get("focusTaken"), drawError=st.get("error"),
+                           excluded=st.get("excluded"))
+            except Exception:  # noqa: BLE001
+                pass
+        return out

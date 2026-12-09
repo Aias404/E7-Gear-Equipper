@@ -149,7 +149,7 @@ class FakeGame:
             s.details = _details_of(self.selected, wornBy=who)
         return s
 
-    def click(self, x, y):
+    def click(self, x, y, kind="click"):
         if self.popup:
             for stat in gearlist.SORT_OPTIONS:
                 x0, y0, x1, y1 = gearlist.sort_option_box(stat)
@@ -193,8 +193,9 @@ class FakeInput:
     def check(self):
         pass
 
-    def click(self, x, y):
+    def click(self, x, y, kind="click"):
         self.log.append(("click", x, y))
+        self.__dict__.setdefault("kinds", []).append(kind)  # what the chibi was told the click is for
         self.game.click(x, y)
 
     def scroll(self, x, y, notches):
@@ -519,7 +520,7 @@ def test_loop_stops_when_the_selected_item_cant_be_read(setup):
     class Inp:
         def check(self): pass
         def begin(self): pass
-        def click(self, x, y): clicks.append((x, y))
+        def click(self, x, y, kind="click"): clicks.append((x, y))
 
     def read(_img):
         s = _screen(_cells(ordered[5:15]))
