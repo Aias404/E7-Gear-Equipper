@@ -185,6 +185,27 @@ def test_a_several_heroes_run_thinks_when_a_reading_fails_twice(monkeypatch):
     assert h.moods.count("think") == 2
 
 
+def test_a_several_heroes_run_thinks_from_the_second_look_at_an_unknown_screen(monkeypatch):
+    heroes = [("Aki", "a1", SIG)] + [(f"Filler {n}", f"f{n}", SIG) for n in range(5)] + [("Ran", "r1", SIG)]
+    game = NavGame(heroes, at=0)
+    real, calls = navigate.nav_step, []
+
+    def nav_step(shown, goal):  # a screen in between for two looks, then all goes well
+        calls.append(1)
+        if len(calls) <= 2:
+            return navigate.Step("stop", "Not a screen I know.", "unknown")
+        return real(shown, goal)
+
+    monkeypatch.setattr(navigate, "nav_step", nav_step)
+    monkeypatch.setattr(navigate, "UNKNOWN_PAUSE", 0.0)
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.helper = h = FakeHelper()
+    fleet.run()
+    assert fleet.status()["state"] == "finished"
+    assert h.moods[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
+    assert h.moods.count("think") == 2
+
+
 def test_three_failed_heroes_look_confused():
     heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG), ("Kise", "k1", SIG)]
     game = NavGame(heroes, at=0)

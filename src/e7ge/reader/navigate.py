@@ -852,6 +852,7 @@ class Fleet:
                 if tries["unknown"] > UNKNOWN_LOOKS:
                     raise Lost(step.why)
                 self._puzzled = tries["unknown"] >= THINK_AFTER  # a transition passes in one look or two
+                self._mood("think" if self._puzzled else "idle")  # (like a wait: think from the 2nd look on)
                 self._wait(UNKNOWN_PAUSE)
                 continue
             tries["unknown"] = 0
