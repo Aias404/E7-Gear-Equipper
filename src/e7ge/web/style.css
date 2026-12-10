@@ -317,3 +317,6 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 button.link { background: none; border: none; padding: 0; color: var(--accent-2); cursor: pointer; font: inherit; }
 button.link:hover { text-decoration: underline; }
 .rf-more { margin-top: 10px; }
+.mouse-line { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+.mouse-mode button { font-size: 13px; padding: 4px 10px; }
+.page-tools .mouse-mode { margin-left: auto; }
