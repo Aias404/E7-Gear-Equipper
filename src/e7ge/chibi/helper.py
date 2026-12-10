@@ -80,8 +80,8 @@ def _pack(ident: str):
     with _packs_lock:
         folder = packs.PLACEHOLDER if not ident or ident == packs.BUILTIN_ID else packs.packs_dir() / ident
         try:
-            stamp = (folder / "pack.json").stat().st_mtime
-        except OSError:
+            stamp = (packs.root_of(folder) / "pack.json").stat().st_mtime
+        except (OSError, packs.PackError):
             stamp = None
         got = _packs.get(ident)
         if got is not None and got[0] == stamp:

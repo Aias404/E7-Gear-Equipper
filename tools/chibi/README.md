@@ -116,10 +116,11 @@ Krita needs no positioning by hand. Coordinates in `rig.json` are pixels of the 
 
 ## In the app
 
-`src/e7ge/chibi/` plays packs (standard library only): `pack.py` checks and loads them (imported packs: a .zip
-with only .png and .json files, frames 16 to 256 px, up to 2 MB a picture and 8 MB in all; idle, walk and tap
-are required, a missing animation plays a stand-in), `player.py` times the animations so the hotspot is on the
-spot on the `act` frame. To see a pack over the game without clicking anything:
+`src/e7ge/chibi/` plays packs (standard library only): `pack.py` checks and loads them (frames 16 to 256 px,
+up to 2 MB a picture and 8 MB in all; idle, walk and tap are required, a missing animation plays a stand-in), `player.py` times the animations so the hotspot is on the
+spot on the `act` frame. Install a pack in the app with **Settings → Chibi packs**: drop the pack's folder or a .zip on the box (the
+pack may sit deeper inside, e.g. your whole work folder; folders named `_…` are skipped and only pack.json and
+the strips it names are copied). To see a pack over the game without clicking anything:
 
 ```bash
 py -3.15 -m e7ge chibi-demo                 # the placeholder

@@ -892,10 +892,173 @@ function renderSettings() {
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
+      ${chibiSetting(ov)}
       ${updateSetting(ov.update)}
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
 }
+// ---- chibi packs: the figure that walks to each click during runs ----
+function chibiSetting(ov) {
+  const packs = ov.chibiPacks || [], want = (ov.chibi && ov.chibi.pack) || "";
+  const chosen = packs.find((p) => !p.builtin && p.id === want);
+  const inUse = chosen && !chosen.error ? chosen.id : (packs.find((p) => p.builtin) || {}).id;
+  const problem = want && !chosen ? `<p class="warn">"${esc(want)}" isn't installed any more, so the placeholder plays.</p>`
+    : chosen && chosen.error ? `<p class="warn">${esc(chosen.name)} can't be used, so the placeholder plays.</p>` : "";
+  const rows = packs.map((p) => `<li class="pack-row${p.id === inUse ? " on" : ""}">
+      <span class="pack-name" title="${esc(p.builtin ? "Comes with the app" : `Folder ${ov.chibiPacksDir || ""}\\${p.id}${p.inside ? `, pack inside ${p.inside}` : ""}`)}">${esc(p.name)}${p.author ? ` <span class="muted">by ${esc(p.author)}</span>` : ""}${p.error ? `<span class="warn pack-error">${esc(p.error)}</span>` : ""}</span>
+      ${p.id === inUse ? `<span class="tag new" title="This one walks to the clicks in runs">In use</span>`
+        : p.error ? "" : `<button type="button" data-pack-use="${esc(p.builtin ? "" : p.id)}" title="Use ${esc(p.name)} in runs from now on">Use</button>`}
+      ${p.builtin ? "" : `<button type="button" data-pack-remove="${esc(p.id)}" title="Delete this pack from the packs folder (click twice). Your own copy elsewhere stays.">Remove</button>`}
+    </li>`).join("");
+  return `<div class="setting"><h3>Chibi packs</h3>
+    <p title="A pack is a folder with pack.json and one picture strip per animation. It may sit deeper inside the folder you pick: the app takes the folder with pack.json nearest the top (folders starting with _ are skipped) and copies only the pack.">The figure that walks to each click during runs.${ov.chibi && !ov.chibi.on ? " The chibi is off at the moment." : ""}</p>
+    ${problem}<ul class="pack-list">${rows}</ul>
+    <div id="packDrop" class="pack-drop${state.packDrag ? " over" : ""}${state.packBusy ? " busy" : ""}" role="button" tabindex="0"
+      title="Drag a pack folder (or a folder that holds one) or a .zip from Explorer onto this box, or click to pick a folder. The new pack is used in runs right away.">
+      ${state.packBusy ? "Installing…" : `<b>Drop a pack folder or .zip here</b><span class="muted">or click to pick a folder</span>`}</div>
+    <div class="update-actions pack-actions">
+      <button type="button" id="packPickZip" title="Pick a .zip that holds a pack">Pick a .zip…</button>
+      <button type="button" id="packOpenFolder" title="Open ${esc(ov.chibiPacksDir || "the packs folder")} in Explorer. A folder copied in there shows up here by itself within a few seconds.">Open packs folder</button>
+    </div>
+    <form id="packPathForm" class="path-form"><input name="path" type="text" placeholder="Or paste the path to a pack folder or .zip" title="Shift + right-click the folder or .zip → Copy as path, and paste it here"><button type="submit" title="Install the pack from this folder or .zip">Install</button></form>
+  </div>`;
+}
+const PACK_DEPTH = 4; // folders deep pack.json is looked for (pack.MAX_DEPTH)
+const packSkipped = (name) => name.startsWith(".") || name.startsWith("_");
+// The folder holding the pack among the picked files' paths (arrays of parts): the same rule as
+// pack.find_pack on the app's side, so only that folder's files are sent.
+function findPackDir(paths) {
+  const found = new Map();
+  for (const parts of paths) {
+    if (!parts.length || parts[parts.length - 1].toLowerCase() !== "pack.json") continue;
+    const dir = parts.slice(0, -1);
+    if (dir.length <= PACK_DEPTH && !dir.some(packSkipped)) found.set(dir.join("/"), dir);
+  }
+  if (!found.size) return null;
+  const top = Math.min(...[...found.values()].map((d) => d.length));
+  const nearest = [...found.values()].filter((d) => d.length === top);
+  if (nearest.length > 1) throw new Error(`Found ${nearest.length} packs in there (${nearest.slice(0, 5).map((d) => d.join("/")).join(", ")}): pick one of those folders.`);
+  return nearest[0];
+}
+async function toBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+// list: [{path: "pack-test/idle.png", file}], paths relative to what was picked
+async function installPackFiles(list, name) {
+  const parts = list.map((x) => x.path.split("/").filter(Boolean));
+  const dir = findPackDir(parts);
+  let send;
+  if (dir) {
+    send = list.filter((x, i) => parts[i].length === dir.length + 1 && dir.every((d, j) => parts[i][j] === d)
+      && /\.(png|json)$/i.test(x.file.name));
+    name = dir.length ? dir[dir.length - 1] : name;
+  } else {
+    const zips = list.filter((x) => /\.zip$/i.test(x.file.name));
+    if (zips.length !== 1) throw new Error(zips.length ? "That's several .zip files: pick one." : "No pack.json found in there. A pack is a folder with pack.json and one picture per animation.");
+    send = zips;
+  }
+  if (send.reduce((n, x) => n + x.file.size, 0) > 40 * 1024 * 1024) throw new Error("That's too big for a pack (a pack is a few MB).");
+  const files = [];
+  for (const x of send) files.push({ path: x.path, data: await toBase64(x.file) });
+  return call("/api/chibi/install", { name, files });
+}
+async function installPack(work) {
+  if (state.packBusy) return;
+  state.packBusy = true; hideMessage();
+  if (state.route.page === "settings") renderSettings();
+  try {
+    const r = await work();
+    const p = r.installed, missing = p.missing && p.missing.length
+      ? ` It has no ${p.missing.join(", ")}: something close plays instead.` : "";
+    showNotice(`Installed <b>${esc(p.name)}</b>${p.author ? ` by ${esc(p.author)}` : ""}. It walks to the clicks in runs from now on.${missing}${r.chibi && !r.chibi.on ? " The chibi is off at the moment." : ""}`);
+  } catch (err) { showMessage(err.message); }
+  finally {
+    state.packBusy = false;
+    await load();
+  }
+}
+// Files of a dropped folder or .zip. The drop's items must be taken before the first await.
+async function droppedFiles(dt) {
+  const entries = [...dt.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return { list: [...dt.files].map((f) => ({ path: f.name, file: f })), name: "" };
+  const one = entries.length === 1 && entries[0].isDirectory;
+  const list = [];
+  const walk = async (entry, prefix, depth) => {
+    if (list.length > 5000) throw new Error("That folder holds too many files: pick the pack's own folder.");
+    if (entry.isFile) {
+      if (!entry.name.startsWith(".")) list.push({ path: prefix + entry.name, file: await new Promise((ok, bad) => entry.file(ok, bad)) });
+      return;
+    }
+    if (depth > PACK_DEPTH || (depth > 0 && packSkipped(entry.name))) return;
+    const reader = entry.createReader(), inside = one && depth === 0 ? "" : prefix + entry.name + "/";
+    for (;;) {
+      const batch = await new Promise((ok, bad) => reader.readEntries(ok, bad));
+      if (!batch.length) break;
+      for (const e of batch) await walk(e, inside, depth + 1);
+    }
+  };
+  for (const e of entries) await walk(e, "", one ? 0 : 1);
+  return { list, name: one ? entries[0].name : "" };
+}
+function setPackDrag(on) {
+  if (state.packDrag === on) return;
+  state.packDrag = on;
+  const zone = $("packDrop");
+  if (zone) zone.classList.toggle("over", on);
+}
+const draggingFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+// Files dropped anywhere else must not open in the window (it would leave the app).
+document.addEventListener("dragover", (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  const over = !!(e.target.closest && e.target.closest("#packDrop")) && !state.packBusy;
+  e.dataTransfer.dropEffect = over ? "copy" : "none";
+  setPackDrag(over);
+});
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) setPackDrag(false); });
+document.addEventListener("drop", (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  setPackDrag(false);
+  if (!(e.target.closest && e.target.closest("#packDrop"))) return;
+  const got = droppedFiles(e.dataTransfer);
+  installPack(async () => { const { list, name } = await got; return installPackFiles(list, name); });
+});
+$("packFolderInput").addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  // webkitRelativePath starts with the picked folder's own name: paths go from inside it
+  const root = (files[0].webkitRelativePath || "").split("/")[0];
+  const list = files.map((f) => ({ path: (f.webkitRelativePath || f.name).split("/").slice(root ? 1 : 0).join("/"), file: f }));
+  installPack(() => installPackFiles(list, root));
+});
+$("packZipInput").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) installPack(() => installPackFiles([{ path: file.name, file }], ""));
+});
+const packTarget = (e) => e.target.closest("#packDrop, #packPickZip, #packOpenFolder, [data-pack-use], [data-pack-remove]");
+async function packClick(t) {
+  if (t.id === "packDrop") { if (!state.packBusy) $("packFolderInput").click(); return; }
+  if (t.id === "packPickZip") return $("packZipInput").click();
+  if (t.id === "packOpenFolder") {
+    try { await call("/api/chibi/open-folder", {}); } catch (err) { showMessage(err.message); }
+    return;
+  }
+  if (t.dataset.packUse !== undefined) return load("/api/settings", { chibi: { pack: t.dataset.packUse } });
+  if (!t.dataset.sure) { // Remove: a second click within 4 s deletes it
+    t.dataset.sure = "1"; t.textContent = "Click again to remove"; t.classList.add("danger");
+    setTimeout(() => { if (t.isConnected) { delete t.dataset.sure; t.textContent = "Remove"; t.classList.remove("danger"); } }, 4000);
+    return;
+  }
+  try { await call("/api/chibi/remove", { id: t.dataset.packRemove }); showNotice("Pack removed."); } catch (err) { showMessage(err.message); }
+  await load();
+}
+
 function updateSetting(u) {
   if (!u || !u.enabled) return `<div class="setting"><h3>Updates</h3><p>Running from source: update with <code>git pull</code>. The app from the GitHub release updates itself.</p></div>`;
   const version = `Version ${esc(u.version)}${u.build ? `, build ${esc(u.build)}` : ""}${u.commit ? ` (${esc(u.commit)})` : ""}`;
@@ -1037,6 +1200,7 @@ $("detail").addEventListener("submit", async (e) => {
     return;
   }
   if (!path) return;
+  if (e.target.id === "packPathForm") return installPack(() => call("/api/chibi/install", { path }));
   if (e.target.id === "settingsExeForm") {
     try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }
   } else if (e.target.id === "settingsSaveForm") {
@@ -1064,6 +1228,7 @@ $("detail").addEventListener("change", async (e) => {
   }
 });
 $("detail").addEventListener("click", (e) => {
+  if (state.route.page === "settings" && packTarget(e)) return packClick(packTarget(e));
   if (START_BUTTONS.includes(e.target.id)) {
     if (state.starting) return;
     const t = e.target;
@@ -1126,7 +1291,10 @@ $("detail").addEventListener("click", (e) => {
   const n = e.target.closest("button[data-new]");
   if (n) return moveTo({ toNewHeroName: n.dataset.new });
 });
-$("detail").addEventListener("keydown", (e) => { if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur(); });
+$("detail").addEventListener("keydown", (e) => {
+  if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur();
+  if (e.target.id === "packDrop" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); if (!state.packBusy) $("packFolderInput").click(); }
+});
 $("fileInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (file) await load("/api/upload", await file.text(), { "X-File-Name": file.name });

@@ -1,12 +1,15 @@
 """Chibi packs: loading, checking, importing, and the frames ready to draw.
 
 A pack is a folder with `pack.json` and one PNG strip per animation (format in tools/chibi/README.md). The
-app ships one, the plain placeholder (`chibi/placeholder`, MIT). Hero packs are imported by the user into
-`<data>/chibi/<id>/` and are never part of the repo.
+app ships one, the plain placeholder (`chibi/placeholder`, MIT). Hero packs are installed by the user into
+`<data>/chibi/<id>/` and are never part of the repo: from a folder or a .zip, picked, dropped on the page or
+pasted as a path (`install`, `install_files`). The pack can sit deeper inside what was picked (an artist's
+whole work folder): the folder with pack.json nearest the top is taken, and only pack.json and the pictures
+it names are copied.
 
 Everything is checked when a pack loads, so a broken pack is refused with a reason (and the app falls back
-to the placeholder) instead of failing in the middle of a run. Imported .zip files may hold only .png and
-.json files, a few megabytes in all, with frames up to 256 px.
+to the placeholder) instead of failing in the middle of a run. A pack is a few megabytes at most, with
+frames up to 256 px.
 
 Frames come out as premultiplied BGRA bytes (what the overlay window draws), scaled to the game size and
 mirrored when the chibi faces left, made once and cached.
@@ -18,6 +21,7 @@ import array
 import json
 import lzma
 import math
+import os
 import re
 import shutil
 import threading
@@ -437,20 +441,44 @@ def _ident(name: str) -> str:
     return slug or "pack"
 
 
+def is_ident(ident) -> bool:
+    """A pack's id is its folder's name in the packs folder: plain enough to be safe in a path."""
+    return (isinstance(ident, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.()\-]{0,39}", ident))
+            and not ident.endswith((".", " ")) and not _reserved(ident) and ident != BUILTIN_ID)
+
+
+def root_of(folder: Path) -> Path:
+    """Where the pack in this folder really is: the folder itself, or the one inside it with pack.json
+    nearest the top (a whole art folder copied into the packs folder works as it is)."""
+    folder = Path(folder)
+    if (folder / "pack.json").is_file():
+        return folder
+    return folder.joinpath(*find_pack([e.parts for e in _folder_entries(folder)]))
+
+
 def available(folder: Path | None = None) -> list[dict]:
-    """The placeholder, then every imported pack (by name), each with `error` if it can't be used."""
+    """The placeholder, then every pack in the packs folder (by folder name), each with `error` if it can't
+    be used and `inside` when its pack.json sits in a folder inside."""
     folder = packs_dir() if folder is None else Path(folder)
     found = [{"id": BUILTIN_ID, "name": "Placeholder", "builtin": True, "error": None}]
     if folder.is_dir():
-        for sub in sorted(p for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        for sub in sorted((p for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                          key=lambda p: p.name.lower()):
             if sub.name == BUILTIN_ID:
                 continue
+            item = {"id": sub.name, "name": sub.name, "author": "", "builtin": False, "error": None, "inside": None}
             try:
-                info = _read_info(sub)
-                found.append({"id": sub.name, "name": str(info.get("name") or sub.name),
-                              "author": str(info.get("author") or ""), "builtin": False, "error": None})
+                if not is_ident(sub.name):
+                    raise PackError("rename this folder: letters, digits, spaces and dashes, up to 40")
+                root = root_of(sub)
+                info = _read_info(root)
+                item.update(name=str(info.get("name") or sub.name), author=str(info.get("author") or ""),
+                            inside="/".join(root.relative_to(sub).parts) or None)
             except PackError as e:
-                found.append({"id": sub.name, "name": sub.name, "builtin": False, "error": str(e)})
+                item["error"] = str(e)
+            except OSError as e:
+                item["error"] = f"can't be read ({e})"
+            found.append(item)
     return found
 
 
@@ -458,96 +486,204 @@ def load(ident: str | None, folder: Path | None = None) -> tuple[Pack, str | Non
     """(pack, problem): the chosen pack, or the placeholder with the reason the chosen one can't be used."""
     if ident and ident != BUILTIN_ID:
         folder = packs_dir() if folder is None else Path(folder)
-        if not re.fullmatch(r"[a-z0-9-]{1,40}", ident) or not (folder / ident).is_dir():
+        if not is_ident(ident) or not (folder / ident).is_dir():
             problem = f"The chibi pack \"{ident}\" isn't installed."
         else:
             try:
-                return Pack.load(folder / ident, ident), None
+                return Pack.load(root_of(folder / ident), ident), None
             except PackError as e:
                 problem = f"The chibi pack \"{ident}\" can't be used: {e}."
+            except OSError as e:
+                problem = f"The chibi pack \"{ident}\" can't be read ({e})."
         return Pack.load(PLACEHOLDER, BUILTIN_ID), problem
     return Pack.load(PLACEHOLDER, BUILTIN_ID), None
 
 
-def install(zip_path: Path, folder: Path | None = None) -> Pack:
-    """Import a pack from a .zip into the packs folder (replacing one with the same name). Checks it first:
-    only .png and .json files, at most one folder deep, MAX_PACK in all, and every frame readable."""
-    folder = packs_dir() if folder is None else Path(folder)
+MAX_LOOK = 5000  # files looked through to find the pack in a picked folder or .zip
+MAX_DEPTH = 4  # folders deep that pack.json is looked for
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """One file offered for an install: its path inside what was picked, its size, and how to read it."""
+    parts: tuple[str, ...]
+    size: int
+    read: object  # () -> bytes, at most MAX_FILE + 1 of them
+
+
+def _skipped(part: str) -> bool:
+    """A folder or file the pack search passes over: hidden ones, leftovers kept as `_name`, macOS extras."""
+    return part.startswith((".", "_"))
+
+
+def find_pack(paths) -> tuple[str, ...]:
+    """The folder holding the pack, among the relative paths (tuples of parts) of everything picked: the
+    one with pack.json nearest the top. Folders named `_…` or `.…` are left out (old versions, tests).
+    Raises PackError when there is none, or several equally near the top."""
+    found = {tuple(p[:-1]) for p in paths
+             if p and p[-1].lower() == "pack.json" and len(p) - 1 <= MAX_DEPTH and not any(_skipped(x) for x in p[:-1])}
+    if not found:
+        raise PackError("no pack.json found: a pack is a folder with pack.json and one picture per animation")
+    top = min(len(f) for f in found)
+    nearest = sorted(f for f in found if len(f) == top)
+    if len(nearest) > 1:
+        names = ", ".join("/".join(f) for f in nearest[:5])
+        raise PackError(f"found {len(nearest)} packs ({names}); pick one of those folders")
+    return nearest[0]
+
+
+def install(source, folder: Path | None = None, hint: str = "") -> Pack:
+    """Install a pack from a folder or a .zip (a path, or an open .zip file) into the packs folder,
+    replacing one with the same name. The pack can sit deeper inside what was picked (see `find_pack`)."""
+    if isinstance(source, (str, Path)) and Path(source).is_dir():
+        root = Path(source)
+        return _install(_folder_entries(root), root.name, folder)
     try:
-        zf = zipfile.ZipFile(zip_path)
+        zf = zipfile.ZipFile(source)
     except (OSError, zipfile.BadZipFile) as e:
-        raise PackError(f"not a .zip file ({e})") from None
+        raise PackError(f"not a .zip file or a folder ({e})") from None
     with zf:
-        names = []
-        for item in zf.infolist():
-            name = item.filename.replace("\\", "/")
-            parts = [p for p in name.split("/") if p]
-            if item.is_dir() or not parts or parts[0] == "__MACOSX" or parts[-1].startswith("."):
-                continue
-            if any(p in ("..", ".") for p in parts) or name.startswith("/") or ":" in name:
-                raise PackError(f"{item.filename}: not a plain file name")
-            if any(_reserved(p) for p in parts):
-                raise PackError(f"{item.filename}: not a plain file name")
-            if not parts[-1].lower().endswith((".png", ".json")):
-                raise PackError(f"{item.filename}: a pack may only hold .png and .json files")
-            names.append((item, parts))
-        if not names:
-            raise PackError("the .zip is empty")
-        if len(names) > MAX_FILES:
-            raise PackError(f"the pack has over {MAX_FILES} files")
-        tops = {tuple(p[:-1]) for _, p in names}
-        if len(tops) != 1 or len(next(iter(tops))) > 1:
-            raise PackError("put pack.json and the pictures together, at the top of the .zip or in one folder")
-        if sum(i.file_size for i, _ in names) > MAX_PACK:
-            raise PackError(f"the pack is over {MAX_PACK // (1024 * 1024)} MB")
-        folder.mkdir(parents=True, exist_ok=True)
-        staging = folder / ".importing"
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir()
-        try:
-            total = 0
-            for item, parts in names:
-                try:
-                    with zf.open(item) as src:
-                        data = src.read(MAX_FILE + 1)
-                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError,
-                        OSError) as e:
-                    raise PackError(f"{parts[-1]} can't be unpacked ({e})") from None
-                if len(data) > MAX_FILE:
-                    raise PackError(f"{parts[-1]} is over {MAX_FILE // (1024 * 1024)} MB")
-                total += len(data)
-                if total > MAX_PACK:
-                    raise PackError(f"the pack is over {MAX_PACK // (1024 * 1024)} MB")
-                (staging / parts[-1]).write_bytes(data)
-            info = _read_info(staging)
-            ident = _ident(str(info.get("name") or Path(zip_path).stem))
-            if ident == BUILTIN_ID:
-                ident = "placeholder-copy"
-            Pack.load(staging, ident)  # every frame read once: a broken picture is refused now, not in a run
-            target = folder / ident
-            old = folder / f".old-{ident}"
-            shutil.rmtree(old, ignore_errors=True)
+        hint = Path(source).stem if isinstance(source, (str, Path)) else hint
+        return _install(_zip_entries(zf), hint, folder)
+
+
+def install_files(files: dict[str, bytes], folder: Path | None = None, hint: str = "") -> Pack:
+    """Install a pack from files sent by the page (relative path -> contents), e.g. a dropped folder."""
+    entries = []
+    for name, data in files.items():
+        parts = _plain_parts(str(name))
+        if parts and not parts[-1].startswith("."):
+            entries.append(_Entry(parts, len(data), lambda d=data: d[:MAX_FILE + 1]))
+    return _install(entries, hint, folder)
+
+
+def _plain_parts(name: str) -> tuple[str, ...]:
+    """A path from a .zip or the page as parts; refuses anything that could point outside the pack."""
+    name = name.replace("\\", "/")
+    parts = tuple(p for p in name.split("/") if p)
+    if any(p in ("..", ".") for p in parts) or name.startswith("/") or ":" in name:
+        raise PackError(f"{name}: not a plain file name")
+    return parts
+
+
+def _zip_entries(zf: zipfile.ZipFile) -> list[_Entry]:
+    entries = []
+    for item in zf.infolist():
+        parts = _plain_parts(item.filename)
+        if item.is_dir() or not parts or parts[0] == "__MACOSX" or parts[-1].startswith("."):
+            continue
+        entries.append(_Entry(parts, item.file_size, lambda i=item: _unzip(zf, i)))
+        if len(entries) > MAX_LOOK:
+            raise PackError("the .zip holds too many files; put only the pack in it")
+    return entries
+
+
+def _unzip(zf: zipfile.ZipFile, item: zipfile.ZipInfo) -> bytes:
+    try:
+        with zf.open(item) as src:
+            return src.read(MAX_FILE + 1)
+    except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError,
+            OSError) as e:
+        raise PackError(f"{Path(item.filename).name} can't be unpacked ({e})") from None
+
+
+def _folder_entries(root: Path) -> list[_Entry]:
+    """The files under `root` (MAX_DEPTH folders deep, `_…`/`.…` folders left out), not read yet."""
+    entries = []
+    for here, dirs, files in os.walk(root):
+        rel = Path(here).relative_to(root).parts
+        dirs[:] = sorted(d for d in dirs if not _skipped(d) and len(rel) < MAX_DEPTH)
+        for name in sorted(files):
+            path = Path(here) / name
             try:
-                if target.exists():
-                    target.rename(old)  # moved aside, not deleted: it comes back if the new one can't go in
-                staging.rename(target)
-            except OSError as e:
-                if old.exists() and not target.exists():
-                    try:
-                        old.rename(target)
-                    except OSError:
-                        pass
-                raise PackError(f"the pack couldn't be put in place ({e}); is a file of the old one open?") from None
-            shutil.rmtree(old, ignore_errors=True)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
-    return Pack.load(target, ident)
+                if name.startswith(".") or not path.is_file():
+                    continue
+                size = path.stat().st_size
+            except OSError:
+                continue
+            entries.append(_Entry(rel + (name,), size, lambda f=path: _read_file(f)))
+            if len(entries) > MAX_LOOK:
+                raise PackError(f"{root} holds too many files to look through; pick the pack's own folder")
+    return entries
+
+
+def _read_file(path: Path) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            return f.read(MAX_FILE + 1)
+    except OSError as e:
+        raise PackError(f"{path.name} can't be read ({e})") from None
+
+
+def _take(entry: _Entry, limit: int, too_big: str) -> bytes:
+    data = entry.read()
+    if len(data) > limit:
+        raise PackError(too_big)
+    return data
+
+
+def _install(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
+    """Checks the pack among `entries`, stages it, loads it fully, then moves it into place."""
+    folder = packs_dir() if folder is None else Path(folder)
+    if not entries:
+        raise PackError("nothing to install: the folder or .zip is empty")
+    base = find_pack([e.parts for e in entries])
+    inside = [e for e in entries if e.parts[:-1] == base]
+    exact = {e.parts[-1]: e for e in inside}
+    here = {e.parts[-1].lower(): e for e in inside}  # Windows doesn't care about case: IDLE.PNG is idle.png
+    hint = base[-1] if base else hint
+    folder.mkdir(parents=True, exist_ok=True)
+    staging = folder / ".importing"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir()
+    try:
+        # pack.json first (checked, file names included), then only the pictures it names: anything else
+        # in the folder (previews, Thumbs.db, notes) stays behind
+        (staging / "pack.json").write_bytes(_take(exact.get("pack.json") or here["pack.json"], 256 * 1024, "pack.json is too big"))
+        wanted = sorted({entry["file"] for entry in _read_info(staging)["animations"].values()})
+        if len(wanted) > MAX_FILES:
+            raise PackError(f"the pack has over {MAX_FILES} files")
+        total = 0
+        for name in wanted:
+            e = exact.get(name) or here.get(name.lower())
+            if e is None:
+                raise PackError(f"{name} is missing")
+            if total + e.size > MAX_PACK:
+                raise PackError(f"the pack is over {MAX_PACK // (1024 * 1024)} MB")
+            data = _take(e, MAX_FILE, f"{name} is over {MAX_FILE // (1024 * 1024)} MB")
+            total += len(data)
+            if total > MAX_PACK:
+                raise PackError(f"the pack is over {MAX_PACK // (1024 * 1024)} MB")
+            (staging / name).write_bytes(data)
+        info = _read_info(staging)
+        ident = _ident(str(info.get("name") or hint))
+        if ident == BUILTIN_ID:
+            ident = "placeholder-copy"
+        staged = Pack.load(staging, ident)  # every frame read once: a broken picture is refused now, not in a run
+        target = folder / ident
+        old = folder / f".old-{ident}"
+        shutil.rmtree(old, ignore_errors=True)
+        try:
+            if target.exists():
+                target.rename(old)  # moved aside, not deleted: it comes back if the new one can't go in
+            staging.rename(target)
+        except OSError as e:
+            if old.exists() and not target.exists():
+                try:
+                    old.rename(target)
+                except OSError:
+                    pass
+            raise PackError(f"the pack couldn't be put in place ({e}); is a file of the old one open?") from None
+        shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return Pack(target, staged.info, staged._strips, ident)
 
 
 def remove(ident: str, folder: Path | None = None) -> bool:
     """Delete an imported pack (never the placeholder). True if there was one."""
     folder = packs_dir() if folder is None else Path(folder)
-    if ident == BUILTIN_ID or not re.fullmatch(r"[a-z0-9-]{1,40}", ident or ""):
+    if not is_ident(ident):
         return False
     target = folder / ident
     if not target.is_dir():

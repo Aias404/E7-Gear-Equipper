@@ -235,10 +235,8 @@ def test_importing_a_pack_puts_it_in_the_packs_folder(tmp_path):
 
 
 @pytest.mark.parametrize("extra, why", [
-    ({"run.exe": b"MZ"}, "only hold .png and .json"),
     ({"../evil.png": b"x"}, "not a plain file name"),
-    ({"deep/er/pack.png": b"x"}, "in one folder"),
-    ({"nul.json": b"{}"}, "not a plain file name"),
+    ({"C:/evil.png": b"x"}, "not a plain file name"),
 ])
 def test_an_import_refuses_strange_files(tmp_path, extra, why):
     folder = _copy_placeholder(tmp_path / "src")
@@ -246,6 +244,14 @@ def test_an_import_refuses_strange_files(tmp_path, extra, why):
     with pytest.raises(PackError, match=why):
         pack.install(_zip(tmp_path, folder, extra=extra), packs)
     assert not packs.exists() or not any(packs.iterdir())
+
+
+def test_an_import_copies_only_the_pack_and_leaves_other_files_behind(tmp_path):
+    folder = _copy_placeholder(tmp_path / "src")
+    extra = {"run.exe": b"MZ", "deep/er/pack.png": b"x", "nul.json": b"{}", "Thumbs.db": b"x", "preview.png": b"x"}
+    got = pack.install(_zip(tmp_path, folder, extra=extra), tmp_path / "packs")
+    kept = sorted(f.name for f in got.folder.iterdir())
+    assert kept == sorted(f.name for f in folder.iterdir())
 
 
 def test_an_import_refuses_a_pack_too_big_or_broken(tmp_path, monkeypatch):
@@ -259,7 +265,7 @@ def test_an_import_refuses_a_pack_too_big_or_broken(tmp_path, monkeypatch):
     with pytest.raises(PackError, match="idle.png is 4 × 4"):
         pack.install(_zip(tmp_path, folder, name="b.zip"), packs)
     assert [p.name for p in packs.iterdir()] == []
-    with pytest.raises(PackError, match="not a .zip"):
+    with pytest.raises(PackError, match="not a .zip file or a folder"):
         pack.install(folder / "pack.json", packs)
 
 
