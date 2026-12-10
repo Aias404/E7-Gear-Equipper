@@ -212,6 +212,9 @@ def test_a_crouch_bends_the_knees_to_keep_the_feet_down():
     (lambda d: d["plant"].update(hat="feet"), "plant: hat is not a bone"),
     (lambda d: d.update(outline={"width": 9, "colour": [0, 0, 0]}), "outline: width"),
     (lambda d: d.update(outline={"width": 1, "colour": "white"}), "outline: colour"),
+    (lambda d: d.update(outline={"width": 1, "colour": [True, 0, 0]}), "outline: colour"),
+    (lambda d: d["plant"].update(shin_f=["foot_f"]), "plant: shin_f needs a point's name"),
+    (lambda d: d["bones"]["shin_f"].update(parent="torso"), "shin_f: its parent must be leg_f"),
 ])
 def test_a_broken_jointed_rig_is_explained(tmp_path, change, message):
     folder = tmp_path / "stick"

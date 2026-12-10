@@ -152,9 +152,16 @@ def load_character(folder: Path) -> dict:
     joints = [b for b in JOINT_BONES if b in bones]
     if joints and len(joints) != len(JOINT_BONES):
         raise RigError(f"rig.json has some joint bones but not {', '.join(b for b in JOINT_BONES if b not in bones)}")
+    for lower, upper in (("forearm_f", "arm_f"), ("forearm_b", "arm_b"), ("shin_f", "leg_f"), ("shin_b", "leg_b")):
+        if joints and bones[lower].get("parent") != upper:
+            raise RigError(f"bone {lower}: its parent must be {upper}")
     rig["jointed"] = bool(joints)
     plant = rig.get("plant") or {}
+    if not isinstance(plant, dict):
+        raise RigError('plant must be {"bone": "point", ...}')
     for name, pt in plant.items():
+        if not isinstance(pt, str):
+            raise RigError(f"plant: {name} needs a point's name")
         if name not in bones or name == "root":
             raise RigError(f"plant: {name} is not a bone")
         if points.get(pt, {}).get("bone") != name:
@@ -165,7 +172,7 @@ def load_character(folder: Path) -> dict:
         width, colour = outline.get("width"), outline.get("colour")
         if not isinstance(width, (int, float)) or not 0 < width <= 4:
             raise RigError("outline: width must be a number of pixels, over 0 and up to 4")
-        if not isinstance(colour, list) or len(colour) not in (3, 4) or not all(isinstance(c, int) and 0 <= c <= 255 for c in colour):
+        if not isinstance(colour, list) or len(colour) not in (3, 4) or not all(type(c) is int and 0 <= c <= 255 for c in colour):
             raise RigError("outline: colour must be [r, g, b] or [r, g, b, a], 0 to 255")
     rig["order"] = _parents_first(bones)
     rig["folder"] = folder

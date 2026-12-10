@@ -339,7 +339,8 @@ function gameCheck(hero) {
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
     : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
   return `<section class="game-check"><div class="game-check-head"><h2 class="box-title">Equip in game</h2>
-    <span class="game-check-buttons">${buttons}</span></div><div class="read-body">${gameCheckBody(hero)}</div>
+    <span class="game-check-buttons">${buttons}</span></div>
+    ${q && q.running ? "" : `<div class="mouse-line">${mouseToggle()}</div>`}<div class="read-body">${gameCheckBody(hero)}</div>
     ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the next click marked">` : ""}</section>`;
 }
 
@@ -736,6 +737,7 @@ function renderFleet() {
         : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"} title="${picked.length ? "The app clicks in the game: it goes to each ticked hero and equips the planned gear. F12 or moving the mouse stops it." : "Tick at least one hero first"}">Start (${picked.length})</button>`}
       <button type="button" id="fleetAll" ${running || !heroes.length ? "disabled" : ""} title="Equip every hero in the list">Tick all</button>
       <button type="button" id="fleetNone" ${running || !heroes.length ? "disabled" : ""} title="Untick everyone, then tick only the heroes you want">Untick all</button>
+      ${running ? "" : mouseToggle()}
     </div>
     ${run}${list}${skippedNote}`;
   if (running) updateFleetFrame();
@@ -869,6 +871,64 @@ async function moveTo(body) {
   } catch (err) { showMessage(err.message); }
 }
 
+// ---- the mouse during runs: normal arrow or the animated helper (settings chibi.on) ----
+function figureName() {
+  const f = state.overview.chibiFigure || {};
+  return f.builtin || !f.name ? "the stickman" : f.name;  // the stickman: the figure the app ships
+}
+function mouseToggle() {
+  const on = !!(state.overview.chibi && state.overview.chibi.on);
+  const f = state.overview.chibiFigure || {};
+  const btn = (animated, label, tip) => `<button type="button" data-mouse="${animated ? "animated" : "normal"}" class="${on === animated ? "on" : ""}" aria-pressed="${on === animated}" title="${esc(tip)}">${label}</button>`;
+  return `<span class="seg mouse-mode" role="group" aria-label="Mouse during runs">${btn(false, "Normal mouse", "During runs the app moves your normal arrow and clicks with it. Used from the next run.")}${btn(true, "Animated", `During runs ${figureName()} walks to each spot and clicks, and the arrow is hidden while the app has the mouse.${f.problem ? " " + f.problem : ""} Used from the next run.`)}</span>`;
+}
+async function setMouseMode(animated) {
+  if (!!(state.overview.chibi && state.overview.chibi.on) === animated) return;
+  try {
+    setOverview(await call("/api/settings", { chibi: { on: animated } }));
+  } catch (err) { showMessage(err.message); }
+}
+function mouseSetting() {
+  const f = state.overview.chibiFigure || {};
+  return `<div class="setting"><h3>Mouse during runs</h3>
+    <p>${state.overview.chibi && state.overview.chibi.on
+      ? `Animated: ${figureName() === "the stickman" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
+      : "Normal: the app moves your arrow and clicks with it."} Used from the next run.</p>
+    ${f.problem ? `<p class="warn">${esc(f.problem)} The stickman is used instead.</p>` : ""}
+    ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div>`;
+}
+// The animated figure's size, speed and walk/dash cut-off (settings chibi.size, .speed, .dashAt; null dashAt =
+// the figure's own). Shown only while Animated is on. Saved when a slider is let go.
+const CHIBI_SLIDERS = [
+  { key: "size", label: "Size", min: 0.25, max: 2, step: 0.05, def: 1,
+    tip: "How big the figure is drawn over the game. 1× is its own size." },
+  { key: "speed", label: "Speed", min: 0.25, max: 3, step: 0.05, def: 1,
+    tip: "How fast it walks, dashes and clicks. Faster makes runs quicker; 1× is its normal pace." },
+  { key: "dashAt", label: "Dash after", min: 0.05, max: 1, step: 0.05, def: null,
+    tip: "Short trips are walked. Trips longer than this share of the game window's width are dashed (or ridden). Higher means more walking." },
+];
+function chibiValueText(key, v) {
+  return key === "dashAt" ? `${Math.round(v * 100)}% of the width` : `${Number(v).toFixed(2)}×`;
+}
+function chibiSliders() {
+  const c = state.overview.chibi;
+  const f = state.overview.chibiFigure || {};
+  const rows = CHIBI_SLIDERS.map((d) => {
+    const own = d.key === "dashAt" && c.dashAt == null;
+    const v = own ? (f.dashAt ?? 1 / 3) : c[d.key];
+    return `<label class="chibi-slider" title="${esc(d.tip)}"><span class="chibi-label">${d.label}</span>
+      <input type="range" data-chibi="${d.key}" min="${d.min}" max="${Math.max(d.max, v)}" step="${d.step}" value="${esc(v)}" aria-label="${d.label}">
+      <output id="chibiOut-${d.key}">${esc(chibiValueText(d.key, v))}${own ? " (default)" : ""}</output></label>`;
+  }).join("");
+  const changed = c.size !== 1 || c.speed !== 1 || c.dashAt != null;
+  return `<div class="chibi-sliders">${rows}
+    <button type="button" id="chibiReset" ${changed ? "" : "disabled"} title="Size 1×, speed 1× and the figure's own walk/dash distance">Reset to default</button></div>`;
+}
+async function saveChibi(body) {
+  try { setOverview(await call("/api/settings", { chibi: body })); }
+  catch (err) { showMessage(err.message); }
+}
+
 // ---- settings page ----
 function renderSettings() {
   const ov = state.overview;
@@ -892,6 +952,7 @@ function renderSettings() {
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
+      ${mouseSetting()}
       ${updateSetting(ov.update)}
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
@@ -1043,7 +1104,12 @@ $("detail").addEventListener("submit", async (e) => {
     await load("/api/save-path", { path });
   }
 });
+$("detail").addEventListener("input", (e) => {
+  const key = e.target.dataset && e.target.dataset.chibi;
+  if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
+});
 $("detail").addEventListener("change", async (e) => {
+  if (e.target.dataset && e.target.dataset.chibi) return saveChibi({ [e.target.dataset.chibi]: Number(e.target.value) });
   const hero = selectedHero();
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
@@ -1075,6 +1141,9 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "fleetStart" ? startFleet()
       : resumeFleet());
   }
+  if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
+  const mouse = e.target.closest("button[data-mouse]");
+  if (mouse) return setMouseMode(mouse.dataset.mouse === "animated");
   if (e.target.id === "detectGameSize") return detectGameSize();
   if (e.target.id === "updateCheck") return checkUpdate();
   if (e.target.id === "updateApply") return applyUpdate();

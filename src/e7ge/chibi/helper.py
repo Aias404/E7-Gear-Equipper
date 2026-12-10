@@ -28,6 +28,7 @@ LINGER = 3.0  # s: the longest the chibi stays after a run, to finish a confused
 HOLD_POLL = 0.03  # s between looks at the mouse while the chibi cheers after a finished run
 HOLD_SLACK = 4  # px the mouse may move before it counts as the user taking it
 HOLD_UNSEEN = 5  # looks in a row without the chibi on screen (game not in front, drawing error): arrow back
+DEFAULT_DASH_AT = 1 / 3  # a pack without its own dashAt (pack.Pack)
 DEFAULTS = {"on": False, "pack": "", "size": 1.0, "speed": 1.0, "dashAt": None}
 
 _packs: dict = {}  # pack id -> Pack: frames made in one run are reused by the next
@@ -71,6 +72,37 @@ def update_settings(settings: dict, body: dict) -> dict:
             current[key] = body[key]
     settings["chibi"] = settings_of({"chibi": current})
     return settings["chibi"]
+
+
+def figure(settings: dict | None) -> dict:
+    """Which figure an animated run shows, for the page: `{name, builtin, problem, dashAt}` (problem: why the
+    chosen pack isn't used, the built-in figure shows instead; dashAt: the figure's own walk/dash cut-off, used
+    while the setting is None). Reads only pack.json files, never the pictures; a pack whose pictures are
+    broken shows as fine here and falls back when a run starts."""
+    import re
+
+    from . import pack as packs
+
+    def own_dash_at(folder) -> float:
+        try:
+            return float(packs._read_info(folder).get("dashAt", DEFAULT_DASH_AT))
+        except (packs.PackError, TypeError, ValueError):
+            return DEFAULT_DASH_AT
+
+    ident = settings_of(settings)["pack"]
+    found = packs.available()
+    builtin = {"name": found[0]["name"], "builtin": True, "problem": None, "dashAt": own_dash_at(packs.BUILTIN)}
+    if packs.is_builtin(ident):  # also the old placeholder's id
+        return builtin
+    # the same test as pack.load: a folder whose name isn't a pack id is never used
+    if re.fullmatch(r"[a-z0-9-]{1,40}", ident):
+        for p in found:
+            if p["id"] == ident:
+                if p["error"]:
+                    return {**builtin, "problem": f"The chibi pack \"{ident}\" can't be used: {p['error']}."}
+                return {"name": p["name"], "builtin": False, "problem": None,
+                        "dashAt": own_dash_at(packs.packs_dir() / ident)}
+    return {**builtin, "problem": f"The chibi pack \"{ident}\" isn't installed."}
 
 
 def _pack(ident: str):
