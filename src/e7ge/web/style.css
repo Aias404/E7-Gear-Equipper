@@ -320,3 +320,9 @@ button.link:hover { text-decoration: underline; }
 .mouse-line { display: flex; justify-content: flex-end; margin: 0 0 8px; }
 .mouse-mode button { font-size: 13px; padding: 4px 10px; }
 .page-tools .mouse-mode { margin-left: auto; }
+.chibi-sliders { display: grid; gap: 8px; margin-top: 14px; max-width: 520px; }
+.chibi-slider { display: grid; grid-template-columns: 90px 1fr 200px; align-items: center; gap: 10px; cursor: pointer; }
+.chibi-slider .chibi-label { color: var(--text); }
+.chibi-slider input[type=range] { width: 100%; accent-color: var(--accent); }
+.chibi-slider output { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
+.chibi-sliders #chibiReset { justify-self: start; margin-top: 4px; }
