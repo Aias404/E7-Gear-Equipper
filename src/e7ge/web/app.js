@@ -874,7 +874,7 @@ async function moveTo(body) {
 // ---- the mouse during runs: normal arrow or the animated helper (settings chibi.on) ----
 function figureName() {
   const f = state.overview.chibiFigure || {};
-  return f.builtin || !f.name ? "the built-in figure" : f.name;
+  return f.builtin || !f.name ? "the stickman" : f.name;  // the stickman: the figure the app ships
 }
 function mouseToggle() {
   const on = !!(state.overview.chibi && state.overview.chibi.on);
@@ -892,9 +892,9 @@ function mouseSetting() {
   const f = state.overview.chibiFigure || {};
   return `<div class="setting"><h3>Mouse during runs</h3>
     <p>${state.overview.chibi && state.overview.chibi.on
-      ? `Animated: ${figureName() === "the built-in figure" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
+      ? `Animated: ${figureName() === "the stickman" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
       : "Normal: the app moves your arrow and clicks with it."} Used from the next run.</p>
-    ${f.problem ? `<p class="warn">${esc(f.problem)} The built-in figure is used instead.</p>` : ""}
+    ${f.problem ? `<p class="warn">${esc(f.problem)} The stickman is used instead.</p>` : ""}
     ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div>`;
 }
 // The animated figure's size, speed and walk/dash cut-off (settings chibi.size, .speed, .dashAt; null dashAt =

@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 REST = {"arm_f": {"rot": -4}, "arm_b": {"rot": 5}}
+# characters with elbows and knees (forearm_f/b, shin_f/b): elbows a little bent at rest
+JOINTED_REST = {"forearm_f": {"rot": -10}, "forearm_b": {"rot": -8}}
 
 
 @dataclass
@@ -38,10 +40,17 @@ class Anim:
     fx: dict = field(default_factory=dict)
     faces: dict = field(default_factory=dict)
     used_for: str = ""
+    joints: dict = field(default_factory=dict)  # tracks for jointed characters only (see below)
 
-    def track(self, bone: str) -> dict:
-        """The bone's channels, the rest pose filling what the animation leaves out."""
-        return {**REST.get(bone, {}), **self.tracks.get(bone, {})}
+    def track(self, bone: str, jointed: bool = False) -> dict:
+        """The bone's channels, the rest pose filling what the animation leaves out. A character with elbows
+        and knees also gets `joints`: the bends of forearm_f/b and shin_f/b (a negative rot bends an elbow so
+        the hand comes forward and up, a positive one bends a knee so the foot goes back), and, where a
+        straight-limbed pose looks wrong with joints, other bones posed again."""
+        if not jointed:
+            return {**REST.get(bone, {}), **self.tracks.get(bone, {})}
+        return {**REST.get(bone, {}), **JOINTED_REST.get(bone, {}), **self.tracks.get(bone, {}),
+                **self.joints.get(bone, {})}
 
 
 def keys(*pairs) -> list[tuple[float, float]]:
@@ -57,7 +66,11 @@ ANIMATIONS: list[Anim] = [
         "arm_f": {"rot": keys(0, -4, 3, -8, 6, -4)},
         "arm_b": {"rot": keys(0, 5, 3, 9, 6, 5)},
         "leg_f": {"rot": keys(0, 0, 1, -10, 2, 0, 6, 0)},
-    }, faces={0: "base", 4: "blink", 5: "base"}),
+    }, faces={0: "base", 4: "blink", 5: "base"}, joints={
+        "forearm_f": {"rot": keys(0, -10, 3, -16, 6, -10)},
+        "forearm_b": {"rot": keys(0, -8, 3, -13, 6, -8)},
+        "shin_f": {"rot": keys(0, 0, 1, 14, 2, 0, 6, 0)},
+    }),
 
     Anim("walk", "moving", 8, "loop", fps=12, used_for="a short trip (flipped for walking left)", tracks={
         "root": {"y": keys(0, 2.2, 2, 0, 4, 2.2, 6, 0, 8, 2.2)},
@@ -67,6 +80,11 @@ ANIMATIONS: list[Anim] = [
         "leg_b": {"rot": keys(0, 26, 4, -26, 8, 26)},
         "arm_f": {"rot": keys(0, 20, 4, -24, 8, 20)},
         "arm_b": {"rot": keys(0, -24, 4, 20, 8, -24)},
+    }, joints={
+        "shin_f": {"rot": keys(0, 4, 2, 8, 4, 14, 5, 38, 6, 56, 7, 26, 8, 4)},
+        "shin_b": {"rot": keys(0, 14, 1, 38, 2, 56, 3, 26, 4, 4, 6, 8, 8, 14)},
+        "forearm_f": {"rot": keys(0, -14, 4, -48, 8, -14)},
+        "forearm_b": {"rot": keys(0, -48, 4, -14, 8, -48)},
     }),
 
     Anim("dash", "moving", 6, "loop", fps=16, used_for="a long trip: a fast run with speed lines", tracks={
@@ -79,7 +97,12 @@ ANIMATIONS: list[Anim] = [
         "arm_b": {"rot": keys(0, -60, 3, 45, 6, -60)},
     }, fx={
         "speedlines": {"at": "back", "a": 0.9, "x": -2, "sx": keys(0, 1, 1.5, 1.35, 3, 0.9, 4.5, 1.3, 6, 1)},
-    }, faces={0: "effort"}),
+    }, faces={0: "effort"}, joints={
+        "shin_f": {"rot": keys(0, 14, 1.5, 22, 3, 30, 4, 95, 5, 70, 6, 14)},
+        "shin_b": {"rot": keys(0, 30, 1, 95, 2, 70, 3, 14, 4.5, 22, 6, 30)},
+        "forearm_f": {"rot": keys(0, -70, 3, -105, 6, -70)},
+        "forearm_b": {"rot": keys(0, -105, 3, -70, 6, -105)},
+    }),
 
     Anim("arrive", "moving", 4, "once", fps=12, used_for="skids to a stop after a dash", tracks={
         "root": {"x": keys(0, -4, 1, 0, 3, 0), "y": keys(0, 1, 1, 3, 2, 1, 3, 0)},
@@ -92,7 +115,11 @@ ANIMATIONS: list[Anim] = [
     }, fx={
         "dust": {"at": "foot_f", "a": keys(0, 0, 1, 1, 2, 0.8, 3, 0), "sx": keys(0, 0.5, 1, 0.9, 3, 1.4),
                  "sy": keys(0, 0.5, 1, 0.9, 3, 1.3), "x": keys(1, 0, 3, 5)},
-    }, faces={0: "effort", 2: "base"}),
+    }, faces={0: "effort", 2: "base"}, joints={
+        "shin_b": {"rot": keys(0, 24, 1, 30, 2, 10, 3, 0)},
+        "forearm_f": {"rot": keys(0, -50, 1, -60, 2, -24, 3, -10)},
+        "forearm_b": {"rot": keys(0, -60, 1, -40, 2, -20, 3, -8)},
+    }),
 
     # ---- clicking ----------------------------------------------------------------------------------------
     Anim("pick", "clicking", 6, "once", act=3, used_for="picking a gear item: crouches and grabs it", tracks={
@@ -105,7 +132,14 @@ ANIMATIONS: list[Anim] = [
         "arm_b": {"rot": keys(0, 5, 1, 15, 2, 30, 3, 30, 4, 10, 5, 5)},
     }, fx={
         "sparkles": {"at": "tip", "a": keys(3, 0, 4, 1, 5, 0), "sx": 0.5, "sy": 0.5, "y": -6},
-    }, faces={0: "base", 2: "effort", 4: "happy"}),
+    }, faces={0: "base", 2: "effort", 4: "happy"}, joints={
+        # a squat: the front thigh forward with its shin upright, the back knee low
+        "leg_f": {"rot": keys(0, 0, 1, -24, 2, -50, 3, -50, 4, -24, 5, 0)},
+        "leg_b": {"rot": keys(0, 0, 1, 8, 2, 16, 3, 16, 4, 8, 5, 0)},
+        "shin_f": {"rot": keys(0, 0, 1, 24, 2, 50, 3, 50, 4, 24, 5, 0)},
+        "forearm_f": {"rot": keys(0, -10, 1, -24, 2, -14, 3, -4, 4, -34, 5, -12)},
+        "forearm_b": {"rot": keys(0, -8, 2, -30, 3, -30, 5, -8)},
+    }),
 
     Anim("press", "clicking", 6, "once", act=3, used_for="pressing Change: pushes with both hands", tracks={
         "root": {"x": keys(0, 0, 1, -2, 2, 2, 3, 4, 4, 3, 5, 0),
@@ -118,7 +152,11 @@ ANIMATIONS: list[Anim] = [
         "arm_b": {"rot": keys(0, 5, 1, -54, 2, -82, 3, -90, 4, -86, 5, 0)},
     }, fx={
         "impact": {"at": "tip", "a": keys(2, 0, 3, 1, 4, 0.7, 5, 0), "sx": keys(3, 0.6, 4, 0.9), "sy": keys(3, 0.6, 4, 0.9)},
-    }, faces={0: "base", 1: "effort", 5: "base"}),
+    }, faces={0: "base", 1: "effort", 5: "base"}, joints={
+        # elbows drawn back, then the arms shoot out straight on the push
+        "forearm_f": {"rot": keys(0, -10, 1, -80, 2, -40, 3, -3, 4, -8, 5, -10)},
+        "forearm_b": {"rot": keys(0, -8, 1, -84, 2, -46, 3, -6, 4, -10, 5, -8)},
+    }),
 
     Anim("confirm", "clicking", 6, "once", act=4, hotspot="stamp.face",
          used_for="the Change button in the confirm dialog: stamps it", tracks={
@@ -132,7 +170,10 @@ ANIMATIONS: list[Anim] = [
         # the stamp turns against the arm and the body, so it stays upright and comes down flat
         "stamp": {"at": "hand_f", "a": 1, "rot": keys(0, 40, 1, 118, 2, 140, 3, 84, 4, 38, 5, 48)},
         "impact": {"at": "stamp.face", "a": keys(3, 0, 4, 1, 5, 0.6), "sx": keys(4, 0.8, 5, 1.1), "sy": keys(4, 0.8, 5, 1.1)},
-    }, faces={0: "base", 1: "effort", 5: "happy"}),
+    }, faces={0: "base", 1: "effort", 5: "happy"}, joints={
+        "forearm_f": {"rot": 0},  # a straight arm, so the stamp's own turn keeps it upright
+        "forearm_b": {"rot": keys(0, -8, 2, -40, 4, -20, 5, -10)},
+    }),
 
     Anim("tap", "clicking", 4, "once", act=2,
          used_for="tabs, the Substat 1 list, hero cards, Search, menus, back", tracks={
@@ -142,6 +183,8 @@ ANIMATIONS: list[Anim] = [
         "arm_f": {"rot": keys(0, -30, 1, -64, 2, -96, 3, -40)},
     }, fx={
         "impact": {"at": "tip", "a": keys(1, 0, 2, 1, 3, 0.3), "sx": keys(2, 0.45, 3, 0.65), "sy": keys(2, 0.45, 3, 0.65)},
+    }, joints={
+        "forearm_f": {"rot": keys(0, -34, 1, -56, 2, -3, 3, -26)},  # a jab: bent, then straight on the tap
     }),
 
     # ---- scrolling ---------------------------------------------------------------------------------------
@@ -154,7 +197,14 @@ ANIMATIONS: list[Anim] = [
         "leg_b": {"rot": keys(0, 4, 1, 12, 2, 6, 3, 0, 5, 0)},
         "arm_f": {"rot": keys(0, -36, 1, -30, 2, -64, 3, -100, 4, -122, 5, -60)},
         "arm_b": {"rot": keys(0, -30, 1, -24, 2, -58, 3, -94, 4, -116, 5, -50)},
-    }, faces={0: "base", 1: "effort", 5: "base"}),
+    }, faces={0: "base", 1: "effort", 5: "base"}, joints={
+        "leg_f": {"rot": keys(0, -14, 1, -28, 2, -16, 3, 0, 5, 0)},  # knees forward when it dips
+        "leg_b": {"rot": keys(0, -8, 1, -20, 2, -10, 3, 0, 5, 0)},
+        "shin_f": {"rot": keys(0, 14, 1, 28, 2, 16, 3, 0, 5, 0)},
+        "shin_b": {"rot": keys(0, 8, 1, 20, 2, 10, 3, 0, 5, 0)},
+        "forearm_f": {"rot": keys(0, -44, 1, -56, 2, -30, 3, -10, 4, -6, 5, -34)},
+        "forearm_b": {"rot": keys(0, -44, 1, -58, 2, -34, 3, -12, 4, -8, 5, -34)},
+    }),
 
     # ---- typing ------------------------------------------------------------------------------------------
     Anim("type", "typing", 6, "loop", fps=12, used_for="typing a hero name in the search box", tracks={
@@ -164,7 +214,13 @@ ANIMATIONS: list[Anim] = [
         "arm_b": {"rot": keys(0, -58, 1, -64, 2, -54, 3, -64, 4, -56, 5, -64, 6, -58)},
     }, fx={
         "keyboard": {"at": "front", "a": 1},
-    }, faces={0: "think"}),
+    }, faces={0: "think"}, joints={
+        # upper arms down, forearms out to the keyboard (straight arms would point at the floor)
+        "arm_f": {"rot": keys(0, -20, 1, -16, 2, -20, 3, -18, 4, -20, 5, -16, 6, -20)},
+        "forearm_f": {"rot": keys(0, -52, 1, -42, 2, -52, 3, -46, 4, -52, 5, -42, 6, -52)},
+        "arm_b": {"rot": keys(0, -27, 1, -31, 2, -25, 3, -31, 4, -27, 5, -31, 6, -27)},
+        "forearm_b": {"rot": keys(0, -46, 1, -54, 2, -44, 3, -54, 4, -46, 5, -54, 6, -46)},
+    }),
 
     # ---- moods -------------------------------------------------------------------------------------------
     Anim("think", "moods", 6, "loop", fps=6, used_for="the same reading had to be looked at again", tracks={
@@ -174,7 +230,12 @@ ANIMATIONS: list[Anim] = [
         "arm_b": {"rot": 12},
     }, fx={
         "question": {"at": "head_side", "a": 1, "x": 4, "y": keys(0, -2, 3, -4.5, 6, -2), "rot": keys(0, -8, 3, 8, 6, -8)},
-    }, faces={0: "think"}),
+    }, faces={0: "think"}, joints={
+        # hand on the chin: the upper arm down and forward, the forearm folded up
+        "arm_f": {"rot": keys(0, -34, 3, -38, 6, -34)},
+        "forearm_f": {"rot": keys(0, -134, 3, -130, 6, -134)},
+        "forearm_b": {"rot": -14},
+    }),
 
     Anim("point", "moods", 4, "hold", fps=12, used_for="Guide me: shows you where to click", tracks={
         "torso": {"rot": keys(0, 0, 2, -4, 3, -3)},
@@ -183,7 +244,10 @@ ANIMATIONS: list[Anim] = [
         "arm_b": {"rot": keys(0, 5, 2, 18, 3, 16)},
     }, fx={
         "sparkles": {"at": "tip", "a": keys(2, 0, 3, 0.9), "sx": 0.4, "sy": 0.4, "x": 4, "y": -4},
-    }, faces={0: "base", 2: "happy"}),
+    }, faces={0: "base", 2: "happy"}, joints={
+        "forearm_f": {"rot": keys(0, -10, 1, -40, 2, -6, 3, -3)},
+        "forearm_b": {"rot": keys(0, -8, 2, -20, 3, -18)},
+    }),
 
     Anim("cheer", "moods", 8, "once", fps=12, used_for="a hero is done, or the whole run", tracks={
         "root": {"y": keys(0, 4, 1, -8, 2, -12, 3, -9, 4, -2, 5, 3, 6, 0, 7, 0),
@@ -197,7 +261,15 @@ ANIMATIONS: list[Anim] = [
     }, fx={
         "sparkles": {"at": "head_side", "a": keys(0, 0, 1, 1, 6, 1, 7, 0.3), "sx": keys(1, 0.7, 4, 0.95, 7, 1),
                      "sy": keys(1, 0.7, 4, 0.95, 7, 1), "rot": keys(1, -10, 7, 15), "x": -2, "y": -7},
-    }, faces={0: "base", 1: "happy"}),
+    }, faces={0: "base", 1: "happy"}, joints={
+        # crouch (thighs forward, shins upright), leap, land in a crouch, stand
+        "leg_f": {"rot": keys(0, -36, 1, -24, 3, -20, 4, -10, 5, -32, 6, 0)},
+        "leg_b": {"rot": keys(0, -30, 1, 18, 3, 16, 4, 4, 5, -26, 6, 0)},
+        "shin_f": {"rot": keys(0, 36, 1, 10, 3, 8, 4, 0, 5, 32, 6, 0)},
+        "shin_b": {"rot": keys(0, 30, 1, 40, 3, 34, 4, 0, 5, 26, 6, 0)},
+        "forearm_f": {"rot": keys(0, -10, 1, -24, 2, -10, 4, -30, 5, -12, 6, -28, 7, -16)},
+        "forearm_b": {"rot": keys(0, -8, 1, 22, 2, 10, 4, 28, 5, 12, 6, 26, 7, 16)},
+    }),
 
     Anim("confused", "moods", 6, "once", fps=10, used_for="a check stopped the run", tracks={
         "torso": {"rot": keys(0, 0, 1, -4, 5, -4)},
@@ -207,7 +279,10 @@ ANIMATIONS: list[Anim] = [
     }, fx={
         "sweat": {"at": "head_side", "a": keys(0, 0, 1, 1, 5, 1), "y": keys(1, -2, 5, 3)},
         "swirl": {"at": "head_top", "a": keys(1, 0, 2, 1, 5, 1), "rot": keys(1, 0, 5, -120), "sx": 0.8, "sy": 0.8},
-    }, faces={0: "base", 1: "confused"}),
+    }, faces={0: "base", 1: "confused"}, joints={
+        "forearm_f": {"rot": keys(0, -10, 1, -30, 5, -26)},
+        "forearm_b": {"rot": keys(0, -8, 1, 70, 2, 84, 3, 72, 4, 86, 5, 76)},  # scratching the back of the head
+    }),
 ]
 
 BY_NAME = {a.name: a for a in ANIMATIONS}

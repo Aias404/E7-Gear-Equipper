@@ -1,12 +1,12 @@
 {
  "format": 1,
- "name": "Placeholder",
+ "name": "Stickman",
  "author": "E7 Gear Equipper",
  "license": "MIT",
  "frameSize": [128, 128],
  "facing": "right",
- "hotspot": [60.8, 94.5],
- "feet": [54.0, 118.0],
+ "hotspot": [65.2, 85.0],
+ "feet": [60.0, 118.0],
  "dashAt": 0.333,
  "animations": {
   "idle": {
@@ -16,7 +16,7 @@
    "play": "loop",
    "group": "moving",
    "usedFor": "waiting, between steps (taps its foot)",
-   "hotspots": [[60.8, 94.5], [61.3, 94.6], [62.2, 94.9], [62.7, 94.9], [62.2, 94.9], [61.3, 94.6]]
+   "hotspots": [[65.2, 85.0], [66.3, 84.9], [68.3, 84.8], [69.3, 84.7], [68.3, 84.8], [66.3, 84.9]]
   },
   "walk": {
    "file": "walk.png",
@@ -25,9 +25,9 @@
    "play": "loop",
    "group": "moving",
    "usedFor": "a short trip (flipped for walking left)",
-   "hotspots": [[50.5, 94.9], [53.2, 94.9], [60.0, 95.1], [66.9, 95.6], [69.7, 95.9], [66.9, 95.6], [60.0, 95.1], [53.2, 94.9]],
-   "travel": 38.6,
-   "speed": 57.9
+   "hotspots": [[52.3, 86.0], [57.3, 85.9], [69.5, 83.6], [79.8, 78.9], [83.2, 76.6], [79.8, 78.9], [69.5, 83.6], [57.3, 85.9]],
+   "travel": 76.5,
+   "speed": 114.8
   },
   "dash": {
    "file": "dash.png",
@@ -36,9 +36,9 @@
    "play": "loop",
    "group": "moving",
    "usedFor": "a long trip: a fast run with speed lines",
-   "hotspots": [[44.3, 87.5], [51.8, 92.3], [74.0, 96.4], [84.2, 94.9], [74.0, 96.4], [51.8, 92.3]],
-   "travel": 58.6,
-   "speed": 156.3
+   "hotspots": [[56.0, 81.9], [70.0, 79.1], [88.3, 62.7], [88.2, 55.4], [88.3, 62.7], [70.0, 79.1]],
+   "travel": 108.3,
+   "speed": 288.8
   },
   "arrive": {
    "file": "arrive.png",
@@ -47,7 +47,7 @@
    "play": "once",
    "group": "moving",
    "usedFor": "skids to a stop after a dash",
-   "hotspots": [[43.6, 90.4], [41.3, 94.2], [54.5, 95.2], [60.8, 94.5]]
+   "hotspots": [[53.1, 82.7], [56.0, 84.6], [61.6, 85.7], [65.2, 85.0]]
   },
   "pick": {
    "file": "pick.png",
@@ -56,7 +56,7 @@
    "play": "once",
    "group": "clicking",
    "usedFor": "picking a gear item: crouches and grabs it",
-   "hotspots": [[60.8, 94.5], [72.4, 98.0], [85.4, 102.7], [79.7, 106.5], [90.0, 68.0], [63.4, 94.2]],
+   "hotspots": [[65.2, 85.0], [81.8, 83.9], [94.0, 87.2], [84.6, 94.0], [92.7, 39.9], [69.1, 84.0]],
    "act": 3
   },
   "press": {
@@ -66,7 +66,7 @@
    "play": "once",
    "group": "clicking",
    "usedFor": "pressing Change: pushes with both hands",
-   "hotspots": [[60.8, 94.5], [77.5, 79.0], [91.7, 78.9], [98.1, 80.9], [94.2, 78.9], [63.4, 94.2]],
+   "hotspots": [[65.2, 85.0], [79.4, 45.1], [99.4, 51.9], [106.6, 64.6], [102.9, 60.9], [68.6, 84.2]],
    "act": 3
   },
   "confirm": {
@@ -76,7 +76,7 @@
    "play": "once",
    "group": "clicking",
    "usedFor": "the Change button in the confirm dialog: stamps it",
-   "hotspots": [[72.5, 101.1], [73.7, 71.8], [66.8, 63.5], [83.6, 88.2], [80.0, 108.1], [79.2, 101.3]],
+   "hotspots": [[79.3, 91.5], [82.8, 51.4], [73.8, 40.2], [93.5, 71.9], [86.7, 97.7], [86.9, 90.0]],
    "act": 4
   },
   "tap": {
@@ -86,7 +86,7 @@
    "play": "once",
    "group": "clicking",
    "usedFor": "tabs, the Substat 1 list, hero cards, Search, menus, back",
-   "hotspots": [[71.8, 91.2], [84.0, 83.2], [90.2, 72.1], [75.7, 89.4]],
+   "hotspots": [[83.3, 73.8], [92.4, 54.2], [98.6, 54.3], [86.1, 72.6]],
    "act": 2
   },
   "pull": {
@@ -96,7 +96,7 @@
    "play": "once",
    "group": "scrolling",
    "usedFor": "scrolling a list: lifts it with both hands (played backwards to scroll up)",
-   "hotspots": [[74.7, 93.6], [72.4, 99.0], [83.0, 84.2], [80.8, 60.6], [73.3, 51.4], [80.7, 80.9]],
+   "hotspots": [[87.4, 73.1], [86.8, 77.0], [92.7, 62.6], [87.9, 39.8], [78.7, 29.6], [90.1, 58.3]],
    "act": 3,
    "reverseFor": "up"
   },
@@ -107,7 +107,7 @@
    "play": "loop",
    "group": "typing",
    "usedFor": "typing a hero name in the search box",
-   "hotspots": [[79.6, 88.1], [76.1, 90.9], [79.6, 88.1], [78.3, 89.3], [79.6, 88.1], [76.1, 90.9]]
+   "hotspots": [[82.2, 75.1], [78.9, 78.9], [82.2, 75.1], [80.5, 77.3], [82.2, 75.1], [78.9, 78.9]]
   },
   "think": {
    "file": "think.png",
@@ -116,7 +116,7 @@
    "play": "loop",
    "group": "moods",
    "usedFor": "the same reading had to be looked at again",
-   "hotspots": [[77.5, 52.7], [77.1, 52.2], [76.4, 51.4], [76.0, 51.0], [76.4, 51.4], [77.1, 52.2]]
+   "hotspots": [[70.9, 48.5], [71.1, 48.4], [71.6, 48.0], [71.8, 47.8], [71.6, 48.0], [71.1, 48.4]]
   },
   "point": {
    "file": "point.png",
@@ -125,7 +125,7 @@
    "play": "hold",
    "group": "moods",
    "usedFor": "Guide me: shows you where to click",
-   "hotspots": [[60.8, 94.5], [82.4, 76.8], [79.7, 56.7], [81.1, 58.8]]
+   "hotspots": [[65.2, 85.0], [90.1, 51.1], [86.4, 35.5], [88.6, 38.8]]
   },
   "cheer": {
    "file": "cheer.png",
@@ -134,7 +134,7 @@
    "play": "once",
    "group": "moods",
    "usedFor": "a hero is done, or the whole run",
-   "hotspots": [[54.6, 100.1], [81.6, 47.9], [80.2, 42.7], [80.9, 46.8], [81.6, 55.0], [84.5, 67.3], [79.7, 54.0], [82.7, 59.4]]
+   "hotspots": [[57.1, 91.9], [85.6, 21.3], [85.5, 19.7], [84.4, 22.0], [83.1, 28.6], [90.9, 46.6], [80.4, 27.8], [88.2, 36.0]]
   },
   "confused": {
    "file": "confused.png",
@@ -143,7 +143,7 @@
    "play": "once",
    "group": "moods",
    "usedFor": "a check stopped the run",
-   "hotspots": [[60.8, 94.5], [74.2, 87.7], [75.2, 86.8], [76.1, 85.8], [75.5, 86.5], [74.9, 87.1]]
+   "hotspots": [[65.2, 85.0], [85.0, 69.7], [85.8, 68.4], [86.5, 67.4], [85.9, 68.8], [85.2, 69.9]]
   }
  }
 }
