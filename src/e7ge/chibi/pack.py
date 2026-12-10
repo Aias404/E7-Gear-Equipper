@@ -440,7 +440,8 @@ def packs_dir() -> Path:
 
 def _ident(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:35] or "pack"
-    return slug if is_ident(slug) else f"{slug}-pack"  # "Aux", "Con": Windows device names
+    # "Aux", "Con": Windows device names; a pack named like the built-in figure gets "-copy" in _install_now
+    return slug if is_ident(slug) or is_builtin(slug) else f"{slug}-pack"
 
 
 def is_ident(ident) -> bool:

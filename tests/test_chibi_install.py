@@ -213,3 +213,10 @@ def test_a_locked_file_is_reported_not_dropped(server, tmp_path, monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as e:
         _post(server, "/api/chibi/install", {"path": str(_art_folder(tmp_path))})
     assert e.value.code == 409 and "Windows refused that" in json.loads(e.value.read())["error"]
+
+
+@pytest.mark.parametrize("name, ident", [("Stickman", "stickman-copy"), ("Placeholder", "placeholder-copy")])
+def test_a_pack_named_like_the_built_in_figure_gets_a_copy_id(tmp_path, name, ident):
+    folder = _copy_placeholder(tmp_path)
+    _edit(folder, lambda i: i.update(name=name))
+    assert pack.install(folder, tmp_path / "packs").id == ident
