@@ -124,7 +124,7 @@ class AppState:
             ov["chibiPacks"] = chibi_pack.available()  # read once: the figure comes from the same list
             ov["chibiFigure"] = helper.figure(settings, ov["chibiPacks"])
         except Exception as e:  # noqa: BLE001  a broken packs folder mustn't break the page
-            ov["chibiPacks"] = [{"id": chibi_pack.BUILTIN_ID, "name": "Placeholder", "builtin": True, "error": None}]
+            ov["chibiPacks"] = [{"id": chibi_pack.BUILTIN_ID, "name": "Stickman", "builtin": True, "error": None}]
             ov["chibiPacksError"] = f"The packs folder can't be read: {e}"
             ov["chibiFigure"] = {"name": "", "builtin": True, "problem": ov["chibiPacksError"]}
         ov["update"] = self.update_status()

@@ -25,6 +25,7 @@ from animations import ANIMATIONS, Anim  # noqa: E402
 
 FX_DIR = HERE / "fx"
 STANDARD_BONES = ("root", "torso", "head", "arm_f", "arm_b", "leg_f", "leg_b")
+JOINT_BONES = ("forearm_f", "forearm_b", "shin_f", "shin_b")  # elbows and knees: optional, all four or none
 STANDARD_POINTS = ("tip", "hand_f", "head_top", "head_side", "back", "front", "feet", "foot_f", "foot_b")
 DEFAULTS = {"rot": 0.0, "x": 0.0, "y": 0.0, "sx": 1.0, "sy": 1.0}
 PACK_FORMAT = 1
@@ -148,6 +149,31 @@ def load_character(folder: Path) -> dict:
     for name, pt in points.items():
         if pt.get("bone") not in bones or len(pt.get("at") or ()) != 2:
             raise RigError(f"point {name}: needs a bone and at: [x, y]")
+    joints = [b for b in JOINT_BONES if b in bones]
+    if joints and len(joints) != len(JOINT_BONES):
+        raise RigError(f"rig.json has some joint bones but not {', '.join(b for b in JOINT_BONES if b not in bones)}")
+    for lower, upper in (("forearm_f", "arm_f"), ("forearm_b", "arm_b"), ("shin_f", "leg_f"), ("shin_b", "leg_b")):
+        if joints and bones[lower].get("parent") != upper:
+            raise RigError(f"bone {lower}: its parent must be {upper}")
+    rig["jointed"] = bool(joints)
+    plant = rig.get("plant") or {}
+    if not isinstance(plant, dict):
+        raise RigError('plant must be {"bone": "point", ...}')
+    for name, pt in plant.items():
+        if not isinstance(pt, str):
+            raise RigError(f"plant: {name} needs a point's name")
+        if name not in bones or name == "root":
+            raise RigError(f"plant: {name} is not a bone")
+        if points.get(pt, {}).get("bone") != name:
+            raise RigError(f"plant: {name} needs a point on that bone, not {pt!r}")
+    rig["plant"] = plant
+    outline = rig.get("outline")
+    if outline is not None:
+        width, colour = outline.get("width"), outline.get("colour")
+        if not isinstance(width, (int, float)) or not 0 < width <= 4:
+            raise RigError("outline: width must be a number of pixels, over 0 and up to 4")
+        if not isinstance(colour, list) or len(colour) not in (3, 4) or not all(type(c) is int and 0 <= c <= 255 for c in colour):
+            raise RigError("outline: colour must be [r, g, b] or [r, g, b, a], 0 to 255")
     rig["order"] = _parents_first(bones)
     rig["folder"] = folder
     rig.setdefault("size", 128)
@@ -185,12 +211,15 @@ def load_fx() -> dict:
 def pose(rig: dict, fx: dict, anim: Anim, frame: int) -> dict:
     """World matrices (in frame pixels) of every bone and effect on this frame, plus each one's opacity."""
     bones = rig["bones"]
+    jointed = rig.get("jointed", False)
     world, alpha = {}, {}
     for name in rig["order"]:
-        ch = channels(anim.track(name), frame, 1.0)
+        ch = channels(anim.track(name, jointed), frame, 1.0)
         parent = bones[name].get("parent")
         m = local(bones[name]["pivot"], ch)
         world[name] = mul(world[parent], m) if parent else m
+        if name in rig.get("plant", {}):
+            world[name] = _planted(rig, name, world[parent], ch)
         alpha[name] = ch["a"] * (alpha[parent] if parent else 1.0)
     fx_world = {}
     for name, spec in anim.fx.items():
@@ -209,6 +238,37 @@ def pose(rig: dict, fx: dict, anim: Anim, frame: int) -> dict:
             m = mul(translate(*at), own)
         fx_world[name] = (mul(m, translate(-ox, -oy)), ch["a"])
     return {"bones": world, "alpha": alpha, "fx": fx_world}
+
+
+def _planted(rig: dict, name: str, parent_m, ch: dict):
+    """The bone's world matrix, bent back at its joint (a knee) just enough that its point (the foot) doesn't go
+    below the ground: the rest pose's feet line. A crouch or a bounce then bends the knees instead of pushing
+    the feet through the floor. Feet above the ground (a jump, a stride) are left alone."""
+    pivot = rig["bones"][name]["pivot"]
+    at = rig["points"][rig["plant"][name]]["at"]
+    ground = rig["bones"]["root"]["pivot"][1] + 1e-6
+
+    def bent(extra: float):
+        m = mul(parent_m, local(pivot, {**ch, "rot": ch["rot"] + extra}))
+        return m, apply(m, at)[1]
+
+    m, y = bent(0.0)
+    if y <= ground:
+        return m
+    best, before = (y, 0.0), 0.0
+    for step in range(1, 81):  # up to 160 degrees, 2 at a time, then halved down to the exact bend
+        extra = 2.0 * step
+        m, y = bent(extra)
+        if y <= ground:
+            lo, hi = before, extra
+            for _ in range(24):
+                mid = (lo + hi) / 2
+                lo, hi = (lo, mid) if bent(mid)[1] <= ground else (mid, hi)
+            return bent(hi)[0]
+        if y < best[0]:
+            best = (y, extra)
+        before = extra
+    return bent(best[1])[0]  # can't reach the ground (the thigh itself is below it): as high as it goes
 
 
 def point(rig: dict, fx: dict, world: dict, fx_world: dict, name: str):
@@ -264,13 +324,14 @@ def render_frame(rig: dict, fx: dict, anim: Anim, frame: int, images: Images):
         if face != "base" and (bone.get("faces") or {}).get(face):
             img = bone["faces"][face]
         if img:
-            layers.append((bone.get("z", 0), rig["folder"] / img, p["bones"][name], p["alpha"][name]))
+            layers.append((bone.get("z", 0), rig["folder"] / img, p["bones"][name], p["alpha"][name], True))
     for name, (m, a) in p["fx"].items():
         part = fx["parts"][name]
-        layers.append((part.get("z", 0), fx["folder"] / part["image"], m, a))
+        layers.append((part.get("z", 0), fx["folder"] / part["image"], m, a, False))
 
     canvas = Image.new("RGBA", (size * ss, size * ss), (0, 0, 0, 0))
-    for _, path, m, a in sorted(layers, key=lambda layer: layer[0]):
+    body = None  # the figure's own coverage (effects left out), for the outline
+    for _, path, m, a, is_body in sorted(layers, key=lambda layer: layer[0]):
         if a <= 0.001:
             continue
         src = images.get(path)
@@ -281,8 +342,28 @@ def render_frame(rig: dict, fx: dict, anim: Anim, frame: int, images: Images):
         part = part.convert("RGBA")
         if a < 0.999:
             part.putalpha(part.getchannel("A").point(lambda v: round(v * a)))
+        if is_body and rig.get("outline"):
+            from PIL import ImageChops
+            cover = part.getchannel("A")
+            body = cover if body is None else ImageChops.lighter(body, cover)
         canvas.alpha_composite(part)
+    if body is not None:
+        canvas = _outlined(canvas, body, rig["outline"], ss)
     return canvas.convert("RGBa").resize((size, size), Image.Resampling.LANCZOS).convert("RGBA")
+
+
+def _outlined(canvas, body, outline: dict, ss: int):
+    """A thin rim of `colour` around the figure, drawn behind it, so a dark figure still shows on the game's
+    dark screens. Round: the coverage blurred and cut at a low level, which widens it evenly in every direction."""
+    from PIL import Image, ImageFilter
+    r = outline["width"] * ss
+    grown = body.filter(ImageFilter.GaussianBlur(r * 0.55)).point(lambda v: min(255, v * 9))
+    colour = list(outline["colour"])
+    opacity = colour[3] / 255 if len(colour) == 4 else 1.0
+    rim = Image.new("RGBA", canvas.size, (*colour[:3], 255))
+    rim.putalpha(grown.point(lambda v: round(v * opacity)))
+    rim.alpha_composite(canvas)
+    return rim
 
 
 # ---- the pack ----------------------------------------------------------------------------------------------------

@@ -111,7 +111,7 @@ def placeholder():
 
 
 def test_the_placeholder_loads_with_all_fourteen_animations(placeholder):
-    assert placeholder.id == "placeholder" and placeholder.frame_size == (128, 128)
+    assert placeholder.id == "stickman" and placeholder.frame_size == (128, 128)
     assert set(placeholder.animations) == set(pack.ANIMATIONS)
     assert not any(a.stand_in for a in placeholder.animations.values())
     assert placeholder.describe()["missing"] == [] and placeholder.describe()["builtin"]
@@ -150,7 +150,7 @@ def test_scales_are_rounded_so_a_pixel_smaller_window_reuses_the_frames():
 
 def _copy_placeholder(tmp_path, name="mine"):
     folder = tmp_path / name
-    shutil.copytree(pack.PLACEHOLDER, folder)
+    shutil.copytree(pack.BUILTIN, folder)
     return folder
 
 
@@ -225,13 +225,13 @@ def test_importing_a_pack_puts_it_in_the_packs_folder(tmp_path):
     assert got.id == "lone-wolf-test" and (packs / "lone-wolf-test" / "pack.json").is_file()
     assert not (packs / ".importing").exists()
     listed = pack.available(packs)
-    assert [p["id"] for p in listed] == ["placeholder", "lone-wolf-test"] and listed[1]["author"] == "me"
+    assert [p["id"] for p in listed] == ["stickman", "lone-wolf-test"] and listed[1]["author"] == "me"
     chosen, problem = pack.load("lone-wolf-test", packs)
     assert chosen.name == "Lone Wolf (test)" and problem is None
     # importing it again replaces it
     assert pack.install(_zip(tmp_path, folder, name="again.zip"), packs).id == "lone-wolf-test"
     assert pack.remove("lone-wolf-test", packs) and not (packs / "lone-wolf-test").exists()
-    assert not pack.remove("placeholder", packs) and not pack.remove("../x", packs)
+    assert not pack.remove("stickman", packs) and not pack.remove("placeholder", packs) and not pack.remove("../x", packs)
 
 
 @pytest.mark.parametrize("extra, why", [
@@ -273,9 +273,9 @@ def test_a_pack_that_cant_be_used_falls_back_to_the_placeholder(tmp_path):
     folder = _copy_placeholder(tmp_path, "broken")
     (folder / "walk.png").unlink()
     chosen, problem = pack.load("broken", tmp_path)
-    assert chosen.id == "placeholder" and "walk.png is missing" in problem
+    assert chosen.id == "stickman" and "walk.png is missing" in problem
     chosen, problem = pack.load("nothere", tmp_path)
-    assert chosen.id == "placeholder" and "isn't installed" in problem
+    assert chosen.id == "stickman" and "isn't installed" in problem
     assert pack.available(tmp_path)[1]["error"] is None  # pack.json itself is fine
     _edit(folder, lambda i: i.update(frameSize="big"))
     assert "frameSize" in pack.available(tmp_path)[1]["error"]
@@ -478,7 +478,7 @@ def test_the_scene_cuts_the_figure_at_the_game_edges(chibi):
     pl, clock = chibi
     scene = ChibiScene(pl)
     assert scene.picture(1493, 840, clock.t) is None  # nothing yet
-    clock.t += scene.go(30, 20, "click")  # near the top-left corner: part of the frame is outside
+    clock.t += scene.go(4, 20, "click")  # in the top-left corner: part of the frame is outside
     key, left, top, w, h, px = scene.picture(1493, 840, clock.t)
     assert left == 0 and top == 0 and (w < 128 or h < 128) and len(px) == w * h * 4
     full = pl.pack.frame(pl.pose().anim, pl.pose().index, 1.0, pl.pose().flip)
@@ -525,7 +525,7 @@ def test_the_overlay_draws_a_frame_sized_window_that_moves_with_the_chibi(chibi)
     o.window.view = overlay.GameView(100, 50, 1493, 840, False)
     o.tick()
     assert o.window.hides == 1 and not o.shown
-    assert o.status()["scene"]["pack"] == "placeholder"
+    assert o.status()["scene"]["pack"] == "stickman"
 
 
 def test_the_overlay_warms_the_frames_on_its_thread(chibi):

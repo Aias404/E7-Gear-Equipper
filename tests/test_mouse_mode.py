@@ -10,7 +10,7 @@ from test_server import _get, _post, server  # noqa: F401  (the server fixture)
 
 def _install(name="Lone Wolf (test)", ident="lone-wolf-test"):
     folder = pack.packs_dir() / ident
-    shutil.copytree(pack.PLACEHOLDER, folder)
+    shutil.copytree(pack.BUILTIN, folder)
     info = json.loads((folder / "pack.json").read_text())
     info["name"] = name
     (folder / "pack.json").write_text(json.dumps(info))
@@ -20,6 +20,9 @@ def _install(name="Lone Wolf (test)", ident="lone-wolf-test"):
 def test_the_figure_is_the_chosen_pack_or_the_built_in_one_with_the_reason():
     builtin = pack.available()[0]["name"]
     assert helper.figure({}) == {"name": builtin, "builtin": True, "problem": None, "dashAt": 0.333}
+    assert builtin == "Stickman"
+    # the old placeholder's id (settings from before the stickman) still means the built-in figure
+    assert helper.figure({"chibi": {"pack": "placeholder"}}) == helper.figure({"chibi": {"pack": "stickman"}}) == helper.figure({})
     assert helper.figure({"chibi": {"pack": "gone"}}) == {"name": builtin, "builtin": True, "problem": 'The chibi pack "gone" isn\'t installed.', "dashAt": 0.333}
     folder = _install()
     assert helper.figure({"chibi": {"on": True, "pack": "lone-wolf-test"}}) == {"name": "Lone Wolf (test)", "builtin": False, "problem": None,

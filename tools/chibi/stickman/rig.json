@@ -1,0 +1,35 @@
+{
+  "name": "Stickman",
+  "author": "E7 Gear Equipper",
+  "license": "MIT",
+  "size": 128,
+  "scale": 4,
+  "outline": {"width": 1.3, "colour": [246, 246, 250]},
+  "plant": {"shin_f": "foot_f", "shin_b": "foot_b"},
+  "bones": {
+    "root":      {"pivot": [60, 118]},
+    "leg_b":     {"parent": "root",  "pivot": [60, 79],  "image": "parts/leg_b.png",     "z": 20},
+    "shin_b":    {"parent": "leg_b", "pivot": [60, 98.5], "image": "parts/shin_b.png",    "z": 21},
+    "leg_f":     {"parent": "root",  "pivot": [60, 79],  "image": "parts/leg_f.png",     "z": 30},
+    "shin_f":    {"parent": "leg_f", "pivot": [60, 98.5], "image": "parts/shin_f.png",    "z": 31},
+    "torso":     {"parent": "root",  "pivot": [60, 79],  "image": "parts/torso.png",     "z": 40},
+    "arm_b":     {"parent": "torso", "pivot": [60, 52.5], "image": "parts/arm_b.png",     "z": 10},
+    "forearm_b": {"parent": "arm_b", "pivot": [60, 68.5], "image": "parts/forearm_b.png", "z": 11},
+    "head":      {"parent": "torso", "pivot": [60, 48],  "image": "parts/head.png",      "z": 50,
+                  "faces": {"blink": "parts/head_blink.png", "happy": "parts/head_happy.png", "think": "parts/head_think.png",
+                            "confused": "parts/head_confused.png", "effort": "parts/head_effort.png"}},
+    "arm_f":     {"parent": "torso", "pivot": [60, 52.5], "image": "parts/arm_f.png",     "z": 60},
+    "forearm_f": {"parent": "arm_f", "pivot": [60, 68.5], "image": "parts/forearm_f.png", "z": 61}
+  },
+  "points": {
+    "tip":       {"bone": "forearm_f", "at": [60, 85.5]},
+    "hand_f":    {"bone": "forearm_f", "at": [60, 82.5]},
+    "head_top":  {"bone": "head",  "at": [64, 17]},
+    "head_side": {"bone": "head",  "at": [76, 25]},
+    "back":      {"bone": "torso", "at": [51, 64]},
+    "front":     {"bone": "root",  "at": [84, 79]},
+    "feet":      {"bone": "root",  "at": [60, 118]},
+    "foot_f":    {"bone": "shin_f", "at": [60, 118]},
+    "foot_b":    {"bone": "shin_b", "at": [60, 118]}
+  }
+}

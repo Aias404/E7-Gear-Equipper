@@ -50,9 +50,9 @@ def test_installing_from_a_whole_art_folder_copies_only_the_pack(tmp_path):
     packs = tmp_path / "packs"
     got = pack.install(_art_folder(tmp_path), packs)
     assert got.id == "peira" and got.name == "Peira" and got.folder == packs / "peira"
-    assert sorted(f.name for f in got.folder.iterdir()) == sorted(f.name for f in pack.PLACEHOLDER.iterdir())
+    assert sorted(f.name for f in got.folder.iterdir()) == sorted(f.name for f in pack.BUILTIN.iterdir())
     assert pack.load("peira", packs)[1] is None
-    assert [p["id"] for p in pack.available(packs)] == ["placeholder", "peira"]
+    assert [p["id"] for p in pack.available(packs)] == ["stickman", "peira"]
 
 
 def test_installing_from_a_zip_with_the_pack_deep_inside(tmp_path):
@@ -106,7 +106,7 @@ def test_a_folder_copied_into_the_packs_folder_works_as_it_is(tmp_path):
 
 
 @pytest.mark.parametrize("ident, ok", [("peira", True), ("Peira anim (2)", True), ("../x", False), ("a/b", False),
-                                       ("nul", False), ("x.", False), ("placeholder", False), ("", False)])
+                                       ("nul", False), ("x.", False), ("placeholder", False), ("stickman", False), ("", False)])
 def test_pack_ids_are_safe_folder_names(ident, ok):
     assert pack.is_ident(ident) is ok
 
@@ -134,10 +134,10 @@ def test_the_app_installs_from_a_path_and_uses_the_new_pack(server, tmp_path):
     assert got["installed"]["name"] == "Peira" and got["chibi"]["pack"] == "peira"
     assert helper.settings_of(appdata.load_settings())["pack"] == "peira"
     ov = json.loads(urllib.request.urlopen(server + "/api/overview").read())
-    assert [p["id"] for p in ov["chibiPacks"]] == ["placeholder", "peira"] and ov["chibiPacksDir"]
-    # removing the pack in use goes back to the placeholder
+    assert [p["id"] for p in ov["chibiPacks"]] == ["stickman", "peira"] and ov["chibiPacksDir"]
+    # removing the pack in use goes back to the stickman
     got = _post(server, "/api/chibi/remove", {"id": "peira"})
-    assert got["chibi"]["pack"] == "" and [p["id"] for p in got["packs"]] == ["placeholder"]
+    assert got["chibi"]["pack"] == "" and [p["id"] for p in got["packs"]] == ["stickman"]
     with pytest.raises(urllib.error.HTTPError) as e:
         _post(server, "/api/chibi/remove", {"id": "peira"})
     assert e.value.code == 404
@@ -198,7 +198,7 @@ def test_leftovers_never_block_an_install_and_read_only_packs_can_be_removed(tmp
 
 def test_the_app_removes_packs_and_says_when_opening_the_folder_cant_work(server, tmp_path, monkeypatch):
     _post(server, "/api/chibi/install", {"path": str(_art_folder(tmp_path))})
-    assert _post(server, "/api/chibi/remove", {"id": "peira"})["packs"][-1]["id"] == "placeholder"
+    assert _post(server, "/api/chibi/remove", {"id": "peira"})["packs"][-1]["id"] == "stickman"
     import os
     if not hasattr(os, "startfile"):
         with pytest.raises(urllib.error.HTTPError) as e:

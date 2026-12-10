@@ -1,15 +1,15 @@
 """Chibi packs: loading, checking, importing, and the frames ready to draw.
 
 A pack is a folder with `pack.json` and one PNG strip per animation (format in tools/chibi/README.md). The
-app ships one, the plain placeholder (`chibi/placeholder`, MIT). Hero packs are installed by the user into
-`<data>/chibi/<id>/` and are never part of the repo: from a folder or a .zip, picked, dropped on the page or
-pasted as a path (`install`, `install_files`). The pack can sit deeper inside what was picked (an artist's
-whole work folder): the folder with pack.json nearest the top is taken, and only pack.json and the pictures
-it names are copied.
+app ships one, a plain black stickman (`chibi/stickman`, MIT), used whenever no other pack is chosen or the
+chosen one can't be used. Hero packs are installed by the user into `<data>/chibi/<id>/` and are never part
+of the repo: from a folder or a .zip, picked, dropped on the page or pasted as a path (`install`,
+`install_files`). The pack can sit deeper inside what was picked (an artist's whole work folder): the folder
+with pack.json nearest the top is taken, and only pack.json and the pictures it names are copied.
 
 Everything is checked when a pack loads, so a broken pack is refused with a reason (and the app falls back
-to the placeholder) instead of failing in the middle of a run. A pack is a few megabytes at most, with
-frames up to 256 px.
+to the stickman) instead of failing in the middle of a run. A pack is a few megabytes at most, with frames
+up to 256 px.
 
 Frames come out as premultiplied BGRA bytes (what the overlay window draws), scaled to the game size and
 mirrored when the chibi faces left, made once and cached.
@@ -34,8 +34,9 @@ from pathlib import Path
 from . import png
 
 FORMAT = 1
-PLACEHOLDER = Path(__file__).resolve().parent / "placeholder"
-BUILTIN_ID = "placeholder"
+BUILTIN = Path(__file__).resolve().parent / "stickman"
+BUILTIN_ID = "stickman"
+OLD_BUILTIN_IDS = ("placeholder",)  # the hooded figure the app shipped before the stickman: means the built-in
 
 ANIMATIONS = ("idle", "walk", "dash", "arrive", "pick", "press", "confirm", "tap", "pull", "type", "think",
               "point", "cheer", "confused")
@@ -48,7 +49,7 @@ PLAYS = ("loop", "once", "hold")
 
 MIN_FRAME, MAX_FRAME = 16, 256  # px, each side
 MAX_FRAMES = 32  # per animation
-MAX_TOTAL_FRAMES = 160  # in the whole pack (the placeholder has 82)
+MAX_TOTAL_FRAMES = 160  # in the whole pack (the stickman has 82)
 MAX_DRAWN = 320  # px: a frame is never drawn bigger than this, whatever the size setting
 MAX_FPS = 60
 MAX_FILE = 2 * 1024 * 1024  # one PNG strip
@@ -445,7 +446,7 @@ def _ident(name: str) -> str:
 def is_ident(ident) -> bool:
     """A pack's id is its folder's name in the packs folder: plain enough to be safe in a path."""
     return (isinstance(ident, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.()\-]{0,39}", ident))
-            and not ident.endswith((".", " ")) and not _reserved(ident) and ident != BUILTIN_ID)
+            and not ident.endswith((".", " ")) and not _reserved(ident) and not is_builtin(ident))
 
 
 def root_of(folder: Path) -> Path:
@@ -458,14 +459,14 @@ def root_of(folder: Path) -> Path:
 
 
 def available(folder: Path | None = None) -> list[dict]:
-    """The placeholder, then every pack in the packs folder (by folder name), each with `error` if it can't
-    be used and `inside` when its pack.json sits in a folder inside."""
+    """The stickman, then every pack in the packs folder (by folder name), each with `error` if it can't be
+    used and `inside` when its pack.json sits in a folder inside."""
     folder = packs_dir() if folder is None else Path(folder)
-    found = [{"id": BUILTIN_ID, "name": "Placeholder", "builtin": True, "error": None}]
+    found = [{"id": BUILTIN_ID, "name": "Stickman", "builtin": True, "error": None}]
     if folder.is_dir():
         for sub in sorted((p for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".")),
                           key=lambda p: p.name.lower()):
-            if sub.name == BUILTIN_ID:
+            if is_builtin(sub.name):
                 continue
             item = {"id": sub.name, "name": sub.name, "author": "", "builtin": False, "error": None, "inside": None}
             try:
@@ -483,9 +484,14 @@ def available(folder: Path | None = None) -> list[dict]:
     return found
 
 
+def is_builtin(ident: str | None) -> bool:
+    """No pack chosen, or the built-in stickman (also by the old placeholder's id)."""
+    return not ident or ident == BUILTIN_ID or ident in OLD_BUILTIN_IDS
+
+
 def load(ident: str | None, folder: Path | None = None) -> tuple[Pack, str | None]:
-    """(pack, problem): the chosen pack, or the placeholder with the reason the chosen one can't be used."""
-    if ident and ident != BUILTIN_ID:
+    """(pack, problem): the chosen pack, or the stickman with the reason the chosen one can't be used."""
+    if not is_builtin(ident):
         folder = packs_dir() if folder is None else Path(folder)
         if not is_ident(ident) or not (folder / ident).is_dir():
             problem = f"The chibi pack \"{ident}\" isn't installed."
@@ -496,8 +502,8 @@ def load(ident: str | None, folder: Path | None = None) -> tuple[Pack, str | Non
                 problem = f"The chibi pack \"{ident}\" can't be used: {e}."
             except OSError as e:
                 problem = f"The chibi pack \"{ident}\" can't be read ({e})."
-        return Pack.load(PLACEHOLDER, BUILTIN_ID), problem
-    return Pack.load(PLACEHOLDER, BUILTIN_ID), None
+        return Pack.load(BUILTIN, BUILTIN_ID), problem
+    return Pack.load(BUILTIN, BUILTIN_ID), None
 
 
 MAX_LOOK = 5000  # files looked through to find the pack in a picked folder or .zip
@@ -675,8 +681,8 @@ def _install_now(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
             (staging / name).write_bytes(data)
         info = _read_info(staging)
         ident = _ident(str(info.get("name") or hint))
-        if ident == BUILTIN_ID:
-            ident = "placeholder-copy"
+        if is_builtin(ident):
+            ident = f"{ident}-copy"
         staged = Pack.load(staging, ident)  # every frame read once: a broken picture is refused now, not in a run
         target = folder / ident
         old = _aside(folder, f".old-{ident}")
@@ -701,7 +707,7 @@ def _install_now(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
 
 
 def remove(ident: str, folder: Path | None = None) -> bool:
-    """Delete an imported pack (never the placeholder). True if there was one."""
+    """Delete an imported pack (never the stickman). True if there was one."""
     folder = packs_dir() if folder is None else Path(folder)
     if not is_ident(ident):
         return False

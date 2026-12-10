@@ -8,29 +8,35 @@ tools/chibi/
   rig.py               parts + rig.json -> pack (pack.json + one PNG strip per animation), previews
   animations.py        the fourteen animations, as keyframes
   render_parts.mjs     SVG parts sheet -> one PNG per part (only for the placeholder and the effects)
-  placeholder/         the plain stand-in figure: parts.svg, rendered parts/, rig.json
+  stickman/            the figure the app ships: draw.py (draws parts/), rig.json, with elbows and knees
+  placeholder/         the hooded stand-in the app shipped before: parts.svg, rendered parts/, rig.json
   fx/                  effects and props any chibi gets: fx.svg, rendered parts/, fx.json
-src/e7ge/chibi/placeholder/   the placeholder pack the app ships (built by rig.py, committed)
+src/e7ge/chibi/stickman/   the stickman pack the app ships (built by rig.py, committed)
 ```
+
+The app plays the stickman whenever no pack is chosen, or the chosen pack can't be used. The placeholder is
+no longer in the app; build it like any character to try it as an imported pack.
 
 ## Building a pack
 
 ```bash
 py -3.15 -m pip install pillow
-py -3.15 tools/chibi/rig.py build tools/chibi/placeholder --out src/e7ge/chibi/placeholder --preview build/chibi
+py -3.15 tools/chibi/rig.py build tools/chibi/stickman --out src/e7ge/chibi/stickman --preview build/chibi
 ```
 
 `--preview` also writes `preview.gif` (every animation playing, the click point flashing) and `sheet.png`
 (every frame). `rig.py preview <pack> --out <folder>` previews a pack that already exists.
 
-After changing `parts.svg` or `fx.svg`, render the parts again (Node and Playwright with Chromium):
+After changing `stickman/draw.py`, draw the parts again with `py -3.15 tools/chibi/stickman/draw.py` (keep its
+numbers and rig.json's pivots and points the same). After changing `parts.svg` or `fx.svg`, render the parts
+again (Node and Playwright with Chromium):
 
 ```bash
 node tools/chibi/render_parts.mjs tools/chibi/placeholder/parts.svg tools/chibi/placeholder/parts 4
 node tools/chibi/render_parts.mjs tools/chibi/fx/fx.svg tools/chibi/fx/parts 4
 ```
 
-Then rebuild the placeholder pack. `tests/test_chibi_rig.py` checks that the committed `pack.json` is what the
+Then rebuild the stickman pack. `tests/test_chibi_rig.py` checks that the committed `pack.json` is what the
 rig makes, so a change to the animations or the rig without a rebuild fails the tests.
 
 ## A character (rig.json)
@@ -59,6 +65,15 @@ Krita needs no positioning by hand. Coordinates in `rig.json` are pixels of the 
   neck), `arm_f` and `arm_b` (front and back arm, at the shoulder), `leg_f` and `leg_b` (at the hip). `pivot`
   is where the part turns, `z` the drawing order (higher is in front). Extra bones are allowed (a weapon, a
   cape): they have no animation of their own and move with their parent.
+- **Elbows and knees** (optional, all four or none): `forearm_f` and `forearm_b` (parent: the arm, pivot at the
+  elbow) and `shin_f` and `shin_b` (parent: the leg, pivot at the knee). A rig with them is *jointed*: the
+  animations' `joints` tracks bend them (and re-pose a bone where a straight-limbed pose looks wrong with
+  joints, like typing), and `tip`, `hand_f` and the feet points then sit on these bones.
+- **plant** (optional): `{"shin_f": "foot_f", "shin_b": "foot_b"}`. On every frame each named bone is bent
+  back at its joint just enough that its point doesn't go below the floor (the rest pose's feet line), so a
+  crouch or a bounce bends the knees instead of pushing the feet through the floor.
+- **outline** (optional): `{"width": 1.3, "colour": [246, 246, 250]}`: a rim around the figure (effects left
+  out), drawn behind it, so a dark figure still shows on the game's dark screens.
 - **Faces** (optional): other head pictures the animations switch to: `blink`, `happy`, `think`,
   `confused`, `effort`. A missing face keeps the normal head.
 - **Points** it must have: `tip` (the fingertip of the front hand: what lands on a click), `hand_f` (the
@@ -123,11 +138,11 @@ pack may sit deeper inside, e.g. your whole work folder; folders named `_…` ar
 the strips it names are copied). To see a pack over the game without clicking anything:
 
 ```bash
-py -3.15 -m e7ge chibi-demo                 # the placeholder
+py -3.15 -m e7ge chibi-demo                 # the stickman
 py -3.15 -m e7ge chibi-demo --chibi <id>    # an imported pack (its folder name in <data>/chibi/)
 ```
 
 ## Art and licensing
 
-Only art we drew ourselves goes in this repo (the placeholder and the effects, MIT). A pack of an Epic Seven
+Only art we drew ourselves goes in this repo (the stickman, the placeholder and the effects, MIT). A pack of an Epic Seven
 hero stays on the user's PC, in the app's data folder, and is never committed.

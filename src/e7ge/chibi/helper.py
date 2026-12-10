@@ -89,8 +89,8 @@ def figure(settings: dict | None, found: list | None = None) -> dict:
 
     ident = settings_of(settings)["pack"]
     found = packs.available() if found is None else found
-    builtin = {"name": found[0]["name"], "builtin": True, "problem": None, "dashAt": own_dash_at(packs.PLACEHOLDER)}
-    if not ident or ident == packs.BUILTIN_ID:
+    builtin = {"name": found[0]["name"], "builtin": True, "problem": None, "dashAt": own_dash_at(packs.BUILTIN)}
+    if packs.is_builtin(ident):  # also the old placeholder's id
         return builtin
     # the same test as pack.load: a folder whose name isn't a pack id is never used
     if packs.is_ident(ident):
@@ -108,7 +108,7 @@ def _pack(ident: str):
     from . import pack as packs
 
     with _packs_lock:
-        folder = packs.PLACEHOLDER if not ident or not packs.is_ident(ident) else packs.packs_dir() / ident
+        folder = packs.BUILTIN if packs.is_builtin(ident) or not packs.is_ident(ident) else packs.packs_dir() / ident
         try:
             stamp = (packs.root_of(folder) / "pack.json").stat().st_mtime
         except (OSError, packs.PackError):
