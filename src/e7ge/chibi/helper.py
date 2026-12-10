@@ -78,7 +78,7 @@ def _pack(ident: str):
     from . import pack as packs
 
     with _packs_lock:
-        folder = packs.PLACEHOLDER if not ident or ident == packs.BUILTIN_ID else packs.packs_dir() / ident
+        folder = packs.BUILTIN if packs.is_builtin(ident) else packs.packs_dir() / ident
         try:
             stamp = (folder / "pack.json").stat().st_mtime
         except OSError:

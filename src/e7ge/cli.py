@@ -260,12 +260,12 @@ def _input_test(args, inp, helper, w, h) -> int:
 
 
 def _chibi_scene(args, width: int, height: int):
-    """The chibi for --chibi / chibi-demo: the pack asked for (or the placeholder), at the game's size."""
+    """The chibi for --chibi / chibi-demo: the pack asked for (or the stickman), at the game's size."""
     from e7ge.chibi import pack, player
 
     chosen, problem = pack.load(args.chibi or None)
     if problem:
-        print(problem + " Using the placeholder.", file=sys.stderr)
+        print(problem + " Using the stickman.", file=sys.stderr)
     print(f"Chibi: {chosen.name}" + (f" by {chosen.author}" if chosen.author else ""))
     return player.ChibiScene(player.Player(chosen, width=width, height=height, size=args.size, speed=args.speed,
                                            dash_at=args.dash_at))
@@ -391,12 +391,12 @@ def main(argv: list[str] | None = None) -> int:
                       help="draw a dot over the game at each spot first, then check it stays out of captures")
     test.add_argument("--dwell", type=float, default=0.6, help="seconds to stay on each spot (default 0.6)")
     test.add_argument("--chibi", nargs="?", const="", default=None, metavar="PACK",
-                      help="the chibi walks to each spot instead of the dot (an imported pack's id, or the placeholder)")
+                      help="the chibi walks to each spot instead of the dot (an imported pack's id, or the stickman)")
     _chibi_options(test)
     test.set_defaults(func=cmd_input_test)
 
     cd = sub.add_parser("chibi-demo", help="the chibi plays every animation over the game (sends nothing to the game)")
-    cd.add_argument("--chibi", default="", metavar="PACK", help="an imported pack's id (default: the placeholder)")
+    cd.add_argument("--chibi", default="", metavar="PACK", help="an imported pack's id (default: the stickman)")
     cd.add_argument("--wait", type=int, default=20, help="seconds to wait for the game to come to the front")
     cd.add_argument("--dwell", type=float, default=1.0, help="seconds to stay after each animation (default 1)")
     cd.add_argument("--repeat", type=int, default=1, help="play the demo this many times")
