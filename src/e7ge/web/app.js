@@ -895,7 +895,38 @@ function mouseSetting() {
       ? `Animated: ${figureName() === "the built-in figure" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
       : "Normal: the app moves your arrow and clicks with it."} Used from the next run.</p>
     ${f.problem ? `<p class="warn">${esc(f.problem)} The built-in figure is used instead.</p>` : ""}
-    ${mouseToggle()}</div>`;
+    ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div>`;
+}
+// The animated figure's size, speed and walk/dash cut-off (settings chibi.size, .speed, .dashAt; null dashAt =
+// the figure's own). Shown only while Animated is on. Saved when a slider is let go.
+const CHIBI_SLIDERS = [
+  { key: "size", label: "Size", min: 0.25, max: 2, step: 0.05, def: 1,
+    tip: "How big the figure is drawn over the game. 1× is its own size." },
+  { key: "speed", label: "Speed", min: 0.25, max: 3, step: 0.05, def: 1,
+    tip: "How fast it walks, dashes and clicks. Faster makes runs quicker; 1× is its normal pace." },
+  { key: "dashAt", label: "Dash after", min: 0.05, max: 1, step: 0.05, def: null,
+    tip: "Short trips are walked. Trips longer than this share of the game window's width are dashed (or ridden). Higher means more walking." },
+];
+function chibiValueText(key, v) {
+  return key === "dashAt" ? `${Math.round(v * 100)}% of the width` : `${Number(v).toFixed(2)}×`;
+}
+function chibiSliders() {
+  const c = state.overview.chibi;
+  const f = state.overview.chibiFigure || {};
+  const rows = CHIBI_SLIDERS.map((d) => {
+    const own = d.key === "dashAt" && c.dashAt == null;
+    const v = own ? (f.dashAt ?? 1 / 3) : c[d.key];
+    return `<label class="chibi-slider" title="${esc(d.tip)}"><span class="chibi-label">${d.label}</span>
+      <input type="range" data-chibi="${d.key}" min="${d.min}" max="${Math.max(d.max, v)}" step="${d.step}" value="${esc(v)}" aria-label="${d.label}">
+      <output id="chibiOut-${d.key}">${esc(chibiValueText(d.key, v))}${own ? " (default)" : ""}</output></label>`;
+  }).join("");
+  const changed = c.size !== 1 || c.speed !== 1 || c.dashAt != null;
+  return `<div class="chibi-sliders">${rows}
+    <button type="button" id="chibiReset" ${changed ? "" : "disabled"} title="Size 1×, speed 1× and the figure's own walk/dash distance">Reset to default</button></div>`;
+}
+async function saveChibi(body) {
+  try { setOverview(await call("/api/settings", { chibi: body })); }
+  catch (err) { showMessage(err.message); }
 }
 
 // ---- settings page ----
@@ -1239,7 +1270,12 @@ $("detail").addEventListener("submit", async (e) => {
     await load("/api/save-path", { path });
   }
 });
+$("detail").addEventListener("input", (e) => {
+  const key = e.target.dataset && e.target.dataset.chibi;
+  if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
+});
 $("detail").addEventListener("change", async (e) => {
+  if (e.target.dataset && e.target.dataset.chibi) return saveChibi({ [e.target.dataset.chibi]: Number(e.target.value) });
   const hero = selectedHero();
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
@@ -1272,6 +1308,7 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "fleetStart" ? startFleet()
       : resumeFleet());
   }
+  if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
   const mouse = e.target.closest("button[data-mouse]");
   if (mouse) return setMouseMode(mouse.dataset.mouse === "animated");
   if (e.target.id === "detectGameSize") return detectGameSize();
