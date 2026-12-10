@@ -37,7 +37,7 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 ### Other buttons
 
 - **Guide me** (hero page): shows one step at a time while you click yourself. Never clicks.
-- **Normal mouse / Animated** (hero page, several heroes page, Settings): how the app's clicks look during a run. *Normal mouse* moves your arrow. *Animated* hides the arrow while the app has the mouse and a little figure walks to each spot and clicks instead. Takes effect from the next run.
+- **Normal mouse / Animated** (hero page, several heroes page, Settings): how the app's clicks look during a run. *Normal mouse* moves your arrow. *Animated* hides the arrow while the app has the mouse and a little figure walks to each spot and clicks instead. Takes effect from the next run. With *Animated* on, **Settings → Mouse during runs** also sets the figure's size, its speed and how long a trip must be before it dashes instead of walking.
 - **Reload gear** (menu): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
 - **Gear to reforge** (menu): every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
 - **Move build…** (hero page): gives a build to another hero. Then **☰ Menu → Export to Fribbels** and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
