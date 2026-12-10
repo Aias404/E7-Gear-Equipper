@@ -118,17 +118,15 @@ class AppState:
         ov["autoScan"] = self.auto_status(settings)
         from e7ge.chibi import helper
         ov["chibi"] = helper.settings_of(settings)
-        try:
-            ov["chibiFigure"] = helper.figure(settings)
-        except Exception as e:  # noqa: BLE001  a broken packs folder mustn't break the page
-            ov["chibiFigure"] = {"name": "", "builtin": True, "problem": f"The chibi packs can't be read: {e}"}
         from e7ge.chibi import pack as chibi_pack
         ov["chibiPacksDir"] = str(chibi_pack.packs_dir())
         try:
-            ov["chibiPacks"] = chibi_pack.available()
+            ov["chibiPacks"] = chibi_pack.available()  # read once: the figure comes from the same list
+            ov["chibiFigure"] = helper.figure(settings, ov["chibiPacks"])
         except Exception as e:  # noqa: BLE001  a broken packs folder mustn't break the page
             ov["chibiPacks"] = [{"id": chibi_pack.BUILTIN_ID, "name": "Placeholder", "builtin": True, "error": None}]
             ov["chibiPacksError"] = f"The packs folder can't be read: {e}"
+            ov["chibiFigure"] = {"name": "", "builtin": True, "problem": ov["chibiPacksError"]}
         ov["update"] = self.update_status()
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         from e7ge.reader.navigate import heroes_to_change, incomplete_to_change
@@ -835,6 +833,15 @@ def _make_handler(state: AppState):
         def _chibi(self, action: str, body: dict) -> None:
             """Chibi packs: install (a path to a folder or .zip, or the files of a dropped/picked folder or
             .zip, base64), remove, and opening the packs folder in Explorer."""
+            try:
+                self._chibi_now(action, body)
+            except FileNotFoundError:
+                raise  # "no such pack": a 404 like elsewhere
+            except OSError as e:  # a locked or read-only file, a full disk: say so instead of dropping the request
+                self._error(f"Windows refused that ({e}). Close Explorer windows showing the pack and try again.",
+                            HTTPStatus.CONFLICT)
+
+        def _chibi_now(self, action: str, body: dict) -> None:
             from e7ge.chibi import helper, pack as packs
 
             settings = state.settings()

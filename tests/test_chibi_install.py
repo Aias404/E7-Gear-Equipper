@@ -167,3 +167,49 @@ def test_the_app_explains_a_failed_install(server, body, why):
         _post(server, "/api/chibi/install", body)
     assert e.value.code == 422 and why in json.loads(e.value.read())["error"]
     assert helper.settings_of(appdata.load_settings())["pack"] == ""
+
+
+def test_a_pack_named_like_a_windows_device_gets_a_safe_id(tmp_path):
+    folder = _copy_placeholder(tmp_path)
+    _edit(folder, lambda i: i.update(name="Aux"))
+    assert pack.install(folder, tmp_path / "packs").id == "aux-pack"
+
+
+def test_strip_names_differing_only_in_case_are_refused(tmp_path):
+    folder = _copy_placeholder(tmp_path)
+    _edit(folder, lambda i: i["animations"]["walk"].update(file="Idle.png"))
+    with pytest.raises(PackError, match="used twice"):
+        pack.Pack.load(folder)
+
+
+def test_leftovers_never_block_an_install_and_read_only_packs_can_be_removed(tmp_path):
+    packs = tmp_path / "packs"
+    folder = _copy_placeholder(tmp_path)
+    _edit(folder, lambda i: i.update(name="Peira"))
+    pack.install(folder, packs)
+    for leftover in (".importing", ".old-peira"):  # a crash halfway, or files that couldn't be deleted
+        (packs / leftover).mkdir()
+        (packs / leftover / "x.png").write_bytes(b"x")
+    assert pack.install(folder, packs).id == "peira"
+    for f in (packs / "peira").iterdir():
+        f.chmod(0o444)
+    assert pack.remove("peira", packs) and not (packs / "peira").exists()
+
+
+def test_the_app_removes_packs_and_says_when_opening_the_folder_cant_work(server, tmp_path, monkeypatch):
+    _post(server, "/api/chibi/install", {"path": str(_art_folder(tmp_path))})
+    assert _post(server, "/api/chibi/remove", {"id": "peira"})["packs"][-1]["id"] == "placeholder"
+    import os
+    if not hasattr(os, "startfile"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _post(server, "/api/chibi/open-folder", {})
+        assert e.value.code == 409 and "only works on Windows" in json.loads(e.value.read())["error"]
+
+
+def test_a_locked_file_is_reported_not_dropped(server, tmp_path, monkeypatch):
+    def locked(*a, **k):
+        raise PermissionError(13, "The process cannot access the file")
+    monkeypatch.setattr(pack, "_install", locked)
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(server, "/api/chibi/install", {"path": str(_art_folder(tmp_path))})
+    assert e.value.code == 409 and "Windows refused that" in json.loads(e.value.read())["error"]

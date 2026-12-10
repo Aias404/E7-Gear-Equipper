@@ -24,6 +24,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import threading
 import zipfile
 import zlib
@@ -381,9 +382,9 @@ def _read_info(folder: Path) -> dict:
         if not isinstance(file, str) or not re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}\.png", file) or file.startswith(".") \
                 or _reserved(file):
             raise PackError(f"{what}: file must be a plain .png name in the pack's folder")
-        if file in files:
+        if file.lower() in files:  # Idle.png and idle.png are one file on Windows
             raise PackError(f"{what}: {file} is used twice")
-        files.add(file)
+        files.add(file.lower())
         frames = entry.get("frames")
         if not isinstance(frames, int) or isinstance(frames, bool) or not 1 <= frames <= MAX_FRAMES:
             raise PackError(f"{what}: frames must be 1 to {MAX_FRAMES}")
@@ -437,8 +438,8 @@ def packs_dir() -> Path:
 
 
 def _ident(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40]
-    return slug or "pack"
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:35] or "pack"
+    return slug if is_ident(slug) else f"{slug}-pack"  # "Aux", "Con": Windows device names
 
 
 def is_ident(ident) -> bool:
@@ -622,8 +623,26 @@ def _take(entry: _Entry, limit: int, too_big: str) -> bytes:
     return data
 
 
+_install_lock = threading.Lock()  # the app's server runs requests on threads: one install at a time
+
+
 def _install(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
     """Checks the pack among `entries`, stages it, loads it fully, then moves it into place."""
+    with _install_lock:
+        return _install_now(entries, hint, folder)
+
+
+def _aside(folder: Path, name: str) -> Path:
+    """A free hidden name to move an old folder to (a leftover one may not be deletable, e.g. read-only)."""
+    for n in range(100):
+        path = folder / (name if n == 0 else f"{name}-{n}")
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return path
+    raise PackError(f"clear the leftover {name} folders in {folder} first")
+
+
+def _install_now(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
     folder = packs_dir() if folder is None else Path(folder)
     if not entries:
         raise PackError("nothing to install: the folder or .zip is empty")
@@ -633,8 +652,7 @@ def _install(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
     here = {e.parts[-1].lower(): e for e in inside}  # Windows doesn't care about case: IDLE.PNG is idle.png
     hint = base[-1] if base else hint
     folder.mkdir(parents=True, exist_ok=True)
-    staging = folder / ".importing"
-    shutil.rmtree(staging, ignore_errors=True)
+    staging = _aside(folder, ".importing")
     staging.mkdir()
     try:
         # pack.json first (checked, file names included), then only the pictures it names: anything else
@@ -661,8 +679,7 @@ def _install(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
             ident = "placeholder-copy"
         staged = Pack.load(staging, ident)  # every frame read once: a broken picture is refused now, not in a run
         target = folder / ident
-        old = folder / f".old-{ident}"
-        shutil.rmtree(old, ignore_errors=True)
+        old = _aside(folder, f".old-{ident}")
         try:
             if target.exists():
                 target.rename(old)  # moved aside, not deleted: it comes back if the new one can't go in
@@ -674,7 +691,10 @@ def _install(entries: list[_Entry], hint: str, folder: Path | None) -> Pack:
                 except OSError:
                     pass
             raise PackError(f"the pack couldn't be put in place ({e}); is a file of the old one open?") from None
-        shutil.rmtree(old, ignore_errors=True)
+        try:
+            shutil.rmtree(old, onexc=_force_remove)
+        except OSError:
+            pass  # the new pack is in; a leftover .old folder is skipped everywhere and cleared next time
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return Pack(target, staged.info, staged._strips, ident)
@@ -688,5 +708,14 @@ def remove(ident: str, folder: Path | None = None) -> bool:
     target = folder / ident
     if not target.is_dir():
         return False
-    shutil.rmtree(target)
+    shutil.rmtree(target, onexc=_force_remove)
     return True
+
+
+def _force_remove(func, path, exc) -> None:
+    """rmtree's error handler: a read-only file (Windows won't delete those) is made writable and tried again."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        raise exc from None

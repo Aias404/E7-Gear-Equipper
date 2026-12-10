@@ -73,13 +73,13 @@ def update_settings(settings: dict, body: dict) -> dict:
     return settings["chibi"]
 
 
-def figure(settings: dict | None) -> dict:
+def figure(settings: dict | None, found: list | None = None) -> dict:
     """Which figure an animated run shows, for the page: `{name, builtin, problem}` (problem: why the chosen
     pack isn't used; the built-in figure shows instead). Reads only pack.json files, never the pictures."""
     from . import pack as packs
 
     ident = settings_of(settings)["pack"]
-    found = packs.available()
+    found = packs.available() if found is None else found
     builtin = found[0]["name"]
     if not ident or ident == packs.BUILTIN_ID:
         return {"name": builtin, "builtin": True, "problem": None}
@@ -97,7 +97,7 @@ def _pack(ident: str):
     from . import pack as packs
 
     with _packs_lock:
-        folder = packs.PLACEHOLDER if not ident or ident == packs.BUILTIN_ID else packs.packs_dir() / ident
+        folder = packs.PLACEHOLDER if not ident or not packs.is_ident(ident) else packs.packs_dir() / ident
         try:
             stamp = (packs.root_of(folder) / "pack.json").stat().st_mtime
         except (OSError, packs.PackError):

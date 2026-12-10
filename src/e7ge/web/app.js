@@ -932,7 +932,9 @@ function chibiSetting(ov) {
   const packs = ov.chibiPacks || [], want = (ov.chibi && ov.chibi.pack) || "";
   const chosen = packs.find((p) => !p.builtin && p.id === want);
   const inUse = chosen && !chosen.error ? chosen.id : (packs.find((p) => p.builtin) || {}).id;
-  const problem = ov.chibiPacksError ? `<p class="warn">${esc(ov.chibiPacksError)}</p>` : ""; // a chosen pack that can't be used: Mouse during runs says so
+  // a chosen pack that can't be used: Mouse during runs says so. The last failed install or removal stays here
+  // until the next try (the page's 5 s refresh clears the message bar).
+  const problem = [ov.chibiPacksError, state.packError].filter(Boolean).map((t) => `<p class="warn pack-problem">${esc(t)}</p>`).join("");
   const rows = packs.map((p) => `<li class="pack-row${p.id === inUse ? " on" : ""}">
       <span class="pack-name" title="${esc(p.builtin ? "Comes with the app" : `Folder ${ov.chibiPacksDir || ""}\\${p.id}${p.inside ? `, pack inside ${p.inside}` : ""}`)}">${esc(p.name)}${p.author ? ` <span class="muted">by ${esc(p.author)}</span>` : ""}${p.error ? `<span class="warn pack-error">${esc(p.error)}</span>` : ""}</span>
       ${p.id === inUse ? `<span class="tag new" title="This one walks to the clicks in runs">In use</span>`
@@ -996,18 +998,18 @@ async function installPackFiles(list, name) {
 }
 async function installPack(work) {
   if (state.packBusy) return;
-  state.packBusy = true; hideMessage();
+  state.packBusy = true; state.packError = null; hideMessage();
   if (state.route.page === "settings") renderSettings();
+  let error = null;
   try {
     const r = await work();
     const p = r.installed, missing = p.missing && p.missing.length
       ? ` It has no ${p.missing.join(", ")}: something close plays instead.` : "";
     showNotice(`Installed <b>${esc(p.name)}</b>${p.author ? ` by ${esc(p.author)}` : ""}. It walks to the clicks in runs from now on.${missing}${r.chibi && !r.chibi.on ? " To see it, set Mouse during runs to Animated." : ""}`);
-  } catch (err) { showMessage(err.message); }
-  finally {
-    state.packBusy = false;
-    await load();
-  }
+  } catch (err) { error = err.message; }
+  state.packBusy = false;
+  state.packError = error;
+  await load();
 }
 // Files of a dropped folder or .zip. The drop's items must be taken before the first await.
 async function droppedFiles(dt) {
@@ -1078,13 +1080,14 @@ async function packClick(t) {
     try { await call("/api/chibi/open-folder", {}); } catch (err) { showMessage(err.message); }
     return;
   }
-  if (t.dataset.packUse !== undefined) return load("/api/settings", { chibi: { pack: t.dataset.packUse } });
+  if (t.dataset.packUse !== undefined) { state.packError = null; return load("/api/settings", { chibi: { pack: t.dataset.packUse } }); }
   if (!t.dataset.sure) { // Remove: a second click within 4 s deletes it
     t.dataset.sure = "1"; t.textContent = "Click again to remove"; t.classList.add("danger");
     setTimeout(() => { if (t.isConnected) { delete t.dataset.sure; t.textContent = "Remove"; t.classList.remove("danger"); } }, 4000);
     return;
   }
-  try { await call("/api/chibi/remove", { id: t.dataset.packRemove }); showNotice("Pack removed."); } catch (err) { showMessage(err.message); }
+  state.packError = null;
+  try { await call("/api/chibi/remove", { id: t.dataset.packRemove }); showNotice("Pack removed."); } catch (err) { state.packError = err.message; }
   await load();
 }
 
