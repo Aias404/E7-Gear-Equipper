@@ -73,6 +73,25 @@ def update_settings(settings: dict, body: dict) -> dict:
     return settings["chibi"]
 
 
+def figure(settings: dict | None) -> dict:
+    """Which figure an animated run shows, for the page: `{name, builtin, problem}` (problem: why the chosen
+    pack isn't used; the built-in figure shows instead). Reads only pack.json files, never the pictures."""
+    from . import pack as packs
+
+    ident = settings_of(settings)["pack"]
+    found = packs.available()
+    builtin = found[0]["name"]
+    if not ident or ident == packs.BUILTIN_ID:
+        return {"name": builtin, "builtin": True, "problem": None}
+    for p in found:
+        if p["id"] == ident:
+            if p["error"]:
+                return {"name": builtin, "builtin": True,
+                        "problem": f"The chibi pack \"{ident}\" can't be used: {p['error']}."}
+            return {"name": p["name"], "builtin": False, "problem": None}
+    return {"name": builtin, "builtin": True, "problem": f"The chibi pack \"{ident}\" isn't installed."}
+
+
 def _pack(ident: str):
     """(pack, problem), loaded once per app start (a pack changed on disk is read again)."""
     from . import pack as packs

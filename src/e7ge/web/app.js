@@ -339,7 +339,8 @@ function gameCheck(hero) {
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
     : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
   return `<section class="game-check"><div class="game-check-head"><h2 class="box-title">Equip in game</h2>
-    <span class="game-check-buttons">${buttons}</span></div><div class="read-body">${gameCheckBody(hero)}</div>
+    <span class="game-check-buttons">${buttons}</span></div>
+    ${q && q.running ? "" : `<div class="mouse-line">${mouseToggle()}</div>`}<div class="read-body">${gameCheckBody(hero)}</div>
     ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the next click marked">` : ""}</section>`;
 }
 
@@ -736,6 +737,7 @@ function renderFleet() {
         : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"} title="${picked.length ? "The app clicks in the game: it goes to each ticked hero and equips the planned gear. F12 or moving the mouse stops it." : "Tick at least one hero first"}">Start (${picked.length})</button>`}
       <button type="button" id="fleetAll" ${running || !heroes.length ? "disabled" : ""} title="Equip every hero in the list">Tick all</button>
       <button type="button" id="fleetNone" ${running || !heroes.length ? "disabled" : ""} title="Untick everyone, then tick only the heroes you want">Untick all</button>
+      ${running ? "" : mouseToggle()}
     </div>
     ${run}${list}${skippedNote}`;
   if (running) updateFleetFrame();
@@ -869,6 +871,33 @@ async function moveTo(body) {
   } catch (err) { showMessage(err.message); }
 }
 
+// ---- the mouse during runs: normal arrow or the animated helper (settings chibi.on) ----
+function figureName() {
+  const f = state.overview.chibiFigure || {};
+  return f.builtin || !f.name ? "the built-in figure" : f.name;
+}
+function mouseToggle() {
+  const on = !!(state.overview.chibi && state.overview.chibi.on);
+  const f = state.overview.chibiFigure || {};
+  const btn = (animated, label, tip) => `<button type="button" data-mouse="${animated ? "animated" : "normal"}" class="${on === animated ? "on" : ""}" aria-pressed="${on === animated}" title="${esc(tip)}">${label}</button>`;
+  return `<span class="seg mouse-mode" role="group" aria-label="Mouse during runs">${btn(false, "Normal mouse", "During runs the app moves your normal arrow and clicks with it. Used from the next run.")}${btn(true, "Animated", `During runs ${figureName()} walks to each spot and clicks, and the arrow is hidden while the app has the mouse.${f.problem ? " " + f.problem : ""} Used from the next run.`)}</span>`;
+}
+async function setMouseMode(animated) {
+  if (!!(state.overview.chibi && state.overview.chibi.on) === animated) return;
+  try {
+    setOverview(await call("/api/settings", { chibi: { on: animated } }));
+  } catch (err) { showMessage(err.message); }
+}
+function mouseSetting() {
+  const f = state.overview.chibiFigure || {};
+  return `<div class="setting"><h3>Mouse during runs</h3>
+    <p>${state.overview.chibi && state.overview.chibi.on
+      ? `Animated: ${figureName() === "the built-in figure" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
+      : "Normal: the app moves your arrow and clicks with it."} Used from the next run.</p>
+    ${f.problem ? `<p class="warn">${esc(f.problem)} The built-in figure is used instead.</p>` : ""}
+    ${mouseToggle()}</div>`;
+}
+
 // ---- settings page ----
 function renderSettings() {
   const ov = state.overview;
@@ -892,6 +921,7 @@ function renderSettings() {
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
+      ${mouseSetting()}
       ${chibiSetting(ov)}
       ${updateSetting(ov.update)}
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
@@ -902,8 +932,7 @@ function chibiSetting(ov) {
   const packs = ov.chibiPacks || [], want = (ov.chibi && ov.chibi.pack) || "";
   const chosen = packs.find((p) => !p.builtin && p.id === want);
   const inUse = chosen && !chosen.error ? chosen.id : (packs.find((p) => p.builtin) || {}).id;
-  const problem = want && !chosen ? `<p class="warn">"${esc(want)}" isn't installed any more, so the placeholder plays.</p>`
-    : chosen && chosen.error ? `<p class="warn">${esc(chosen.name)} can't be used, so the placeholder plays.</p>` : "";
+  const problem = ov.chibiPacksError ? `<p class="warn">${esc(ov.chibiPacksError)}</p>` : ""; // a chosen pack that can't be used: Mouse during runs says so
   const rows = packs.map((p) => `<li class="pack-row${p.id === inUse ? " on" : ""}">
       <span class="pack-name" title="${esc(p.builtin ? "Comes with the app" : `Folder ${ov.chibiPacksDir || ""}\\${p.id}${p.inside ? `, pack inside ${p.inside}` : ""}`)}">${esc(p.name)}${p.author ? ` <span class="muted">by ${esc(p.author)}</span>` : ""}${p.error ? `<span class="warn pack-error">${esc(p.error)}</span>` : ""}</span>
       ${p.id === inUse ? `<span class="tag new" title="This one walks to the clicks in runs">In use</span>`
@@ -911,7 +940,7 @@ function chibiSetting(ov) {
       ${p.builtin ? "" : `<button type="button" data-pack-remove="${esc(p.id)}" title="Delete this pack from the packs folder (click twice). Your own copy elsewhere stays.">Remove</button>`}
     </li>`).join("");
   return `<div class="setting"><h3>Chibi packs</h3>
-    <p title="A pack is a folder with pack.json and one picture strip per animation. It may sit deeper inside the folder you pick: the app takes the folder with pack.json nearest the top (folders starting with _ are skipped) and copies only the pack.">The figure that walks to each click during runs.${ov.chibi && !ov.chibi.on ? " The chibi is off at the moment." : ""}</p>
+    <p title="A pack is a folder with pack.json and one picture strip per animation. It may sit deeper inside the folder you pick: the app takes the folder with pack.json nearest the top (folders starting with _ are skipped) and copies only the pack.">The figure that walks to each click when the mouse is set to Animated.</p>
     ${problem}<ul class="pack-list">${rows}</ul>
     <div id="packDrop" class="pack-drop${state.packDrag ? " over" : ""}${state.packBusy ? " busy" : ""}" role="button" tabindex="0"
       title="Drag a pack folder (or a folder that holds one) or a .zip from Explorer onto this box, or click to pick a folder. The new pack is used in runs right away.">
@@ -973,7 +1002,7 @@ async function installPack(work) {
     const r = await work();
     const p = r.installed, missing = p.missing && p.missing.length
       ? ` It has no ${p.missing.join(", ")}: something close plays instead.` : "";
-    showNotice(`Installed <b>${esc(p.name)}</b>${p.author ? ` by ${esc(p.author)}` : ""}. It walks to the clicks in runs from now on.${missing}${r.chibi && !r.chibi.on ? " The chibi is off at the moment." : ""}`);
+    showNotice(`Installed <b>${esc(p.name)}</b>${p.author ? ` by ${esc(p.author)}` : ""}. It walks to the clicks in runs from now on.${missing}${r.chibi && !r.chibi.on ? " To see it, set Mouse during runs to Animated." : ""}`);
   } catch (err) { showMessage(err.message); }
   finally {
     state.packBusy = false;
@@ -1240,6 +1269,8 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "fleetStart" ? startFleet()
       : resumeFleet());
   }
+  const mouse = e.target.closest("button[data-mouse]");
+  if (mouse) return setMouseMode(mouse.dataset.mouse === "animated");
   if (e.target.id === "detectGameSize") return detectGameSize();
   if (e.target.id === "updateCheck") return checkUpdate();
   if (e.target.id === "updateApply") return applyUpdate();
