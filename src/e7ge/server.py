@@ -116,6 +116,10 @@ class AppState:
         ov["autoScan"] = self.auto_status(settings)
         from e7ge.chibi import helper
         ov["chibi"] = helper.settings_of(settings)
+        try:
+            ov["chibiFigure"] = helper.figure(settings)
+        except Exception as e:  # noqa: BLE001  a broken packs folder mustn't break the page
+            ov["chibiFigure"] = {"name": "", "builtin": True, "problem": f"The chibi packs can't be read: {e}"}
         ov["update"] = self.update_status()
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         from e7ge.reader.navigate import heroes_to_change, incomplete_to_change
