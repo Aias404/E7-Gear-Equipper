@@ -717,5 +717,5 @@ def _force_remove(func, path, exc) -> None:
     try:
         os.chmod(path, stat.S_IWRITE)
         func(path)
-    except OSError:
+    except Exception:  # noqa: BLE001  (on Linux func can be os.open, which needs more than a path)
         raise exc from None
