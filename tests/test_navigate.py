@@ -1062,3 +1062,61 @@ def test_server_equip_live_finds_the_hero_first(save_file, monkeypatch):
     st = state.equip_status()
     assert st["state"] == "finished" and st["heroKey"] == "u:r1" and st["undo"] is False, st
     assert game.equipped == ["ran"] and inp.log[-1] == ("click", *navigate.MANAGE_AT)
+
+
+def test_one_hero_status_while_equipping_is_the_equippers():
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)], at=0)
+    run, inp = _hero_run(game, "u:r1")
+    seen = {}
+
+    class Mid(FakeEquipper):
+        def run(self):
+            super().run()
+            seen.update(run.status())
+
+        def status(self):
+            if not seen:
+                return {"state": "running", "slot": "Ring", "message": "Click the ring.", "slots": {"Weapon": "done"},
+                        "step": {"kind": "click"}, "seq": 7, "log": [{"why": "Click the ring.", "slot": "Ring", "t": 99}]}
+            return super().status()
+
+    run.fleet._make = lambda key, d: Mid(game, key)
+    run.run()
+    assert seen["phase"] == "equipping" and seen["state"] == "running" and seen["slot"] == "Ring", seen
+    assert seen["message"] == "Click the ring." and seen["log"][-1]["slot"] == "Ring"
+    assert run.status()["state"] == "finished"
+
+
+def test_one_hero_status_changes_when_its_thread_ends():
+    """The fleet's last change comes before its thread ends: the page must still see running turn False."""
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)], at=1)
+    run, inp = _hero_run(game, "u:r1")
+    run.run()
+    run.fleet._thread = SimpleNamespace(is_alive=lambda: True)  # winding down (closing the chibi)
+    before = run.status()
+    assert before["running"]
+    run.fleet._thread = SimpleNamespace(is_alive=lambda: False)
+    after = run.status()
+    assert not after["running"] and after["seq"] != before["seq"]
+
+
+def test_one_hero_run_goes_to_an_unlevelled_copy_asked_for_by_name():
+    game = NavGame([("Aki", "a1", SIG), ("Zio", "z1", SIG)], at=0)
+    run, inp = _hero_run(game, "u:z1")
+    real = run.fleet._context
+    run.fleet._context = lambda key: (lambda c: (c.hero.update(spare=True), c)[1])(real(key))
+    run.run()
+    assert run.status()["state"] == "finished" and game.equipped == [("u:z1", "z1")]
+
+
+def test_server_equip_live_without_a_unit_id_stays_where_the_user_is(save_file, monkeypatch):
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)], at=0)
+    fleet, inp = _fleet(game, ["u:r1"])
+    ctx = fleet._context("u:r1")
+    ctx.hero["unitId"] = None  # not in the scan: which copy of the name it is can't be told
+    monkeypatch.setattr(state, "hero_context", lambda key: ctx)
+    monkeypatch.setattr(equip.Equipper, "start", lambda self: None)
+    state.equip_start("u:r1", "live", grab=lambda: (1493, 840, b""), read=lambda img: None, inp=inp)
+    assert isinstance(state.equipper, equip.Equipper) and not inp.log

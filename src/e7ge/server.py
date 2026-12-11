@@ -303,9 +303,9 @@ class AppState:
                     undo: bool = False, nav_read=None) -> dict:
         """Guide mode shows each step for the user to do on the hero's Manage Equipment screen; live mode
         clicks (with the input layer) and first finds the hero from whatever screen the game shows
-        (`navigate.HeroRun`; Henwei, 2026-12-11). The gear the hero wears before its first run is kept;
-        `undo` equips that gear again (and forgets it once every slot is back). `read` reads the gear
-        list, `nav_read` (live) any screen on the way."""
+        (`navigate.HeroRun`; Henwei, 2026-12-11), if the hero is in the scan. The gear the hero wears
+        before its first run is kept; `undo` equips that gear again (and forgets it once every slot is
+        back). `read` reads the gear list, `nav_read` (live) any screen on the way."""
         with self._starting():
             from e7ge import reader
             if read is None:
@@ -323,7 +323,9 @@ class AppState:
                 inp = inputs.Input(dry_run=False, presenter=helper)
             context, equipped, finished = self._equip_parts(hero_key, undo)
             from e7ge.reader import equip
-            if mode == "live":
+            # Live: find the hero first, when it's in the scan. Without a unit ID the app can't tell which
+            # copy of a name it is (a second build of a hero owned twice), so the user opens its screen.
+            if mode == "live" and self.hero_context(hero_key).hero.get("unitId"):
                 from e7ge.reader import navigate
 
                 def make(key, save_dir):

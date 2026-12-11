@@ -389,6 +389,7 @@ function gameCheckBody(hero) {
     return `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>${resultBlock(res, hero)}
       <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
   }
+  if (!hero.unitId) return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game first (it isn't in your last gear load, so the app can't look for it).</div>`;
   return `<div class="note"><b>Equip</b> finds <b>${esc(hero.name)}</b> from any screen in the game. For <b>Guide me</b> and <b>Read screen</b>, open its Manage Equipment screen first.</div>`;
 }
 

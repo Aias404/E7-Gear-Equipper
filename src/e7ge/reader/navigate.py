@@ -594,6 +594,7 @@ class Fleet:
         from e7ge import screen
         self._keys, self._context, self._make, self._inp = list(keys), context, make_equipper, inp
         self.helper = helper
+        self.skip_spare = True  # an unlevelled copy isn't gone to (a one-hero run asked for by name is)
         self._grab, self._read = grab or screen.capture, read or read_nav
         self._save_dir, self._saved = save_dir, 0
         self._clock, self._sleep = clock, sleep
@@ -754,13 +755,11 @@ class Fleet:
         from e7ge.reader.equip import Stop
         ctx = self._context(key)
         name = ctx.hero["name"]
-        if ctx.hero.get("spare"):
+        if ctx.hero.get("spare") and self.skip_spare:
             self._hero(n, state="failed", message=f"{ctx.hero['displayName']} isn't levelled: another {name} is.")
             return False
         twins = {u: unit_signature(ctx.items, u) for u, nm in ctx.unit_names.items()
                  if nm and match._norm(nm) == match._norm(name)}
-        if not ctx.hero.get("unitId"):  # not in a scan (a one-hero run without one): go by the name alone
-            twins = {}
         self._hero(n, state="going", message=f"Going to {ctx.hero['displayName']}.")
         try:
             self._go(n, ctx, twins)
@@ -821,8 +820,10 @@ class Fleet:
                         sc = gearlist._Scale(shown.width, shown.height)
                         step = Step("click", "An item is selected, so the hero's gear can't be compared: go back "
                                              "and come in again.", "back", sc(BACK_AT[0]), sc(BACK_AT[1]))
+                        self._update(step=step.as_dict(), message=step.why)
                     elif not gear.hero_panel:
                         step = Step("wait", "The hero's gear can't be read yet.", "twin")
+                        self._update(step=step.as_dict(), message=step.why)
                     else:
                         seen = which_twin(gear.hero_panel, twins)
                         if seen is None:
@@ -1054,12 +1055,14 @@ class HeroRun:
     A `Fleet` of this one hero does the work (so the chibi is the same as in a several-heroes run: it taps
     and presses its way there, cheers or looks confused at the end); its status is shown the way a one-hero
     run's is (`Equipper.status`), with `phase` "finding" until the hero's Manage Equipment screen is reached,
-    then "equipping". A hero that can't be found or finished stops the run (a check stop: no Resume)."""
+    then "equipping". A hero that can't be found or finished stops the run (a check stop: no Resume).
+    Only for a hero in the scan (with a unitId): one without is equipped where the user opened it."""
 
     mode = "live"
 
     def __init__(self, key: str, context, make_equipper, inp, **kw):
         self.fleet = Fleet([key], context, make_equipper, inp, **kw)
+        self.fleet.skip_spare = False  # the user asked for this very hero
         self.undo = False
         self._lock = threading.Lock()
         self._seq, self._seen = 0, None
@@ -1116,7 +1119,9 @@ class HeroRun:
         nav = [{**entry, "slot": None} for entry in f["log"]]
         out["log"] = sorted(nav + list((eq or {}).get("log") or []), key=lambda e: e.get("t") or 0)[-40:]
         with self._lock:  # one counter for the page, whichever part changed (a resumed run has a new Equipper)
-            seen = (f["seq"], id(self.fleet._equipper), (eq or {}).get("seq"))
+            # (running too: the fleet's last change comes before its thread ends, and the page stops
+            # polling only once it sees running False)
+            seen = (f["seq"], id(self.fleet._equipper), (eq or {}).get("seq"), out["running"], out["canResume"])
             if seen != self._seen:
                 self._seen, self._seq = seen, self._seq + 1
             out["seq"] = self._seq
