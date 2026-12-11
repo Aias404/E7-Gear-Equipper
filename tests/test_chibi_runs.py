@@ -161,8 +161,49 @@ def test_a_several_heroes_run_taps_types_and_shares_one_session():
     assert fleet.status()["state"] == "finished"
     typed = [k for k in inp.kinds if isinstance(k, tuple)]
     assert typed and all(at is not None for _, at in typed)  # the chibi types at the search box
-    assert {k for k in inp.kinds if not isinstance(k, tuple)} == {"tap"}
+    assert {k for k in inp.kinds if not isinstance(k, tuple)} == {"tap", "press"}
     assert "think" not in h.moods and "idle" in h.moods and h.opened == 1 and h.depth == 0
+    assert h.moods[-1] == "cheer"  # the run's own end
+
+
+def test_the_way_to_a_hero_presses_the_buttons_that_lead_on_and_taps_the_rest():
+    heroes = [("Aki", "a1", SIG)] + [(f"Filler {n}", f"f{n}", SIG) for n in range(5)] + [("Ran", "r1", SIG)]
+    game = NavGame(heroes, at=0)
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.helper = FakeHelper()
+    fleet.run()
+    assert fleet.status()["state"] == "finished"
+    kind = {c[1:]: k for c, k in zip([c for c in inp.log if c[0] in ("click", "type")], inp.kinds) if c[0] == "click"}
+    assert kind[navigate.MANAGE_AT] == "press" and kind[navigate.GO_AT] == "press"
+    for at in (navigate.BACK_AT, navigate.SEARCH_AT, navigate.CLEAR_AT, navigate.INPUT_AT):
+        assert kind[at] == "tap"
+
+
+def test_nav_click_kinds():
+    step = navigate.Step
+    assert navigate.click_kind(step("click", "", "manage")) == "press"
+    assert navigate.click_kind(step("click", "", "search:go")) == "press"
+    for what in ("back", "lobby:menu", "lobby:wake", "menu:hero", "search:open", "search:cancel", "search:clear",
+                 "page:gear", "filter:open", "filter:Element", "filter:close", "card:0", "card-walk:1"):
+        assert navigate.click_kind(step("click", "", what)) == "tap"
+
+
+def test_a_several_heroes_run_cheers_at_its_end_when_any_hero_got_its_gear():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
+    game = NavGame(heroes, at=0)
+    fleet, inp = _fleet(game, ["u:r1", "u:z1"], failing={"u:z1"})  # the last hero fails, the first is done
+    fleet.helper = h = FakeHelper()
+    fleet.run()
+    assert fleet.status()["state"] == "finished" and h.moods[-1] == "cheer"
+
+
+def test_a_several_heroes_run_where_no_hero_got_its_gear_ends_confused():
+    heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG)]
+    game = NavGame(heroes, at=0)
+    fleet, inp = _fleet(game, ["u:r1"], failing={"u:r1"})
+    fleet.helper = h = FakeHelper()
+    fleet.run()
+    assert fleet.status()["state"] == "finished" and h.moods[-1] == "confused"
 
 
 def test_a_several_heroes_run_thinks_when_a_reading_fails_twice(monkeypatch):
@@ -716,3 +757,61 @@ def test_keep_is_per_owner_and_hide_without_a_backend_keeps_no_owner(fake_cursor
     import sys
     if sys.platform != "win32":
         assert not cursor.hide(a) and not cursor._owners
+
+
+def test_a_cheer_asked_twice_in_a_row_plays_once():
+    ov = FakeOverlay()
+    h, _, _ = _helper(ov)
+    with h.session():
+        h.mood("cheer")  # the last hero's Equipper
+        h.mood("cheer")  # then the several-heroes run's own end
+        assert ov.scene.moods == ["cheer"]
+        h.go(5, 5, "tap")
+        h.mood("cheer")  # after a click it plays again
+        assert ov.scene.moods == ["cheer", "cheer"]
+
+
+# --- the app's other click in the game: Confirm when Reload closes the game ---
+
+def test_reloads_confirm_click_shows_the_chibi(fake_cursor):
+    pytest.importorskip("numpy")
+    from e7ge.scanner import auto
+    from test_auto import Game, _quit_dialog_picture
+
+    class G(Game):
+        def to_front(self):
+            self.front = True
+
+    ov, made = FakeOverlay(), []
+    h, opened, later = _helper(ov)
+
+    def make_input():
+        made.append(Input(backend=FakeBackend(), dry_run=True, watch=False))
+        return made[0]
+
+    assert auto.confirm_quit(G(running=True), grab=_quit_dialog_picture, make_input=make_input,
+                             make_helper=lambda: h) is True
+    assert made[0].presenter is h and opened == [ov]
+    assert ov.spots == [(896, ov.spots[0][1], "confirm")]
+    assert h._depth == 0 and (ov.closed or later)  # the session ended with the click
+
+
+def test_reloads_confirm_click_without_the_chibi_is_a_plain_click():
+    pytest.importorskip("numpy")
+    from e7ge.scanner import auto
+    from test_auto import Game, _quit_dialog_picture
+
+    class G(Game):
+        def to_front(self):
+            self.front = True
+
+    made = []
+
+    def make_input():
+        made.append(Input(backend=FakeBackend(), dry_run=True, watch=False))
+        return made[0]
+
+    assert auto.confirm_quit(G(running=True), grab=_quit_dialog_picture, make_input=make_input,
+                             make_helper=lambda: None) is True
+    assert made[0].presenter is None
+    assert [e["kind"] for e in made[0].log if e["action"] == "click"] == ["confirm"]
