@@ -300,10 +300,12 @@ class AppState:
 
     # --- equipping one hero (reader/equip.py) ---
     def equip_start(self, hero_key: str | None, mode: str = "guide", grab=None, read=None, inp=None,
-                    undo: bool = False) -> dict:
-        """Guide mode shows each step for the user to do; live mode clicks (with the input layer).
-        The gear the hero wears before its first run is kept; `undo` equips that gear again
-        (and forgets it once every slot is back)."""
+                    undo: bool = False, nav_read=None) -> dict:
+        """Guide mode shows each step for the user to do on the hero's Manage Equipment screen; live mode
+        clicks (with the input layer) and first finds the hero from whatever screen the game shows
+        (`navigate.HeroRun`; Henwei, 2026-12-11), if the hero is in the scan. The gear the hero wears
+        before its first run is kept; `undo` equips that gear again (and forgets it once every slot is
+        back). `read` reads the gear list, `nav_read` (live) any screen on the way."""
         with self._starting():
             from e7ge import reader
             if read is None:
@@ -321,8 +323,21 @@ class AppState:
                 inp = inputs.Input(dry_run=False, presenter=helper)
             context, equipped, finished = self._equip_parts(hero_key, undo)
             from e7ge.reader import equip
-            equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
-                                      save_dir=self._run_dir("equip"), on_finished=finished, helper=helper)
+            # Live: find the hero first, when it's in the scan. Without a unit ID the app can't tell which
+            # copy of a name it is (a second build of a hero owned twice), so the user opens its screen.
+            if mode == "live" and self.hero_context(hero_key).hero.get("unitId"):
+                from e7ge.reader import navigate
+
+                def make(key, save_dir):
+                    return equip.Equipper(context, mode="live", inp=inp, grab=grab, read=read, on_equipped=equipped,
+                                          save_dir=save_dir, on_finished=finished, helper=helper)
+
+                equipper = navigate.HeroRun(hero_key, self.hero_context, make, inp, grab=grab,
+                                            read=nav_read or (lambda img: navigate.read_nav(img, read)),
+                                            save_dir=self._run_dir("equip"), helper=helper)
+            else:
+                equipper = equip.Equipper(context, mode=mode, inp=inp, grab=grab, read=read, on_equipped=equipped,
+                                          save_dir=self._run_dir("equip"), on_finished=finished, helper=helper)
             equipper.undo = undo
             with self._launch():
                 self.equipper, self.equip_key = equipper, hero_key

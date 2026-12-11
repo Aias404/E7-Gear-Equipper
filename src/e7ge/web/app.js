@@ -332,9 +332,9 @@ function gameCheck(hero) {
     : w
     ? `<button type="button" id="watchStop" class="watching" title="Stop reading the game screen">■ Stop</button>`
     : `${q && q.st && q.st.canResume ? `<button type="button" id="equipResume" class="primary" title="Go on from where it stopped; finished slots are left alone">▶ Resume</button>` : ""}
-       <button type="button" id="equipLive" class="${q && q.st && q.st.canResume ? "" : "primary"}" title="The app clicks in the game and equips the planned gear, slot by slot, checking each item's stats before pressing Change. Open the hero's Manage Equipment screen first. F12 or moving the mouse stops it.">Equip</button>
-       <button type="button" id="equipGuide" title="Shows each step (tab, sort, scroll, item, Change); you click in the game and the app checks it. It never clicks.">Guide me</button>
-       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back what ${esc(hero.displayName)} wore before. Pieces from other heroes go to the inventory.">↩ Undo</button>` : ""}
+       <button type="button" id="equipLive" class="${q && q.st && q.st.canResume ? "" : "primary"}" title="The app clicks in the game: it finds the hero from any screen (the lobby, the hero list or Manage Equipment), then equips the planned gear, checking each item's stats before pressing Change. F12 or moving the mouse stops it.">Equip</button>
+       <button type="button" id="equipGuide" title="Open the hero's Manage Equipment screen first. Shows each step (tab, sort, scroll, item, Change); you click in the game and the app checks it. It never clicks.">Guide me</button>
+       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back what ${esc(hero.displayName)} wore before, from any screen like Equip. Pieces from other heroes go to the inventory.">↩ Undo</button>` : ""}
        <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""} title="Reads the game window once: where the planned item of the open tab is, and whether the selected item is the right one. It never clicks.">Read screen</button>`;
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
     : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
@@ -347,7 +347,9 @@ function gameCheck(hero) {
 function equipBody(q) {
   const st = q.st || {};
   const live = st.mode === "live";
-  const head = `<div class="read-when">${st.undo ? "Undoing" : live ? "Equipping" : "Guide: you click, the app checks"} · F12 stops</div>`;
+  const what = st.undo ? "Undoing" : live ? "Equipping" : "Guide: you click, the app checks";
+  const finding = live && st.phase === "finding" && st.running;
+  const head = `<div class="read-when">${finding ? `Finding ${esc(st.hero || "the hero")} in the game` : what} · F12 stops</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
   const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
@@ -362,7 +364,7 @@ function equipBody(q) {
     return `<span>${s} ${m}</span>`;
   }).join("")}</div>`;
   const log = (st.log || []).slice(-8).reverse().map((l) =>
-    `<li>${l.slot === "all" ? "" : esc(l.slot) + ": "}${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
+    `<li>${!l.slot || l.slot === "all" ? "" : esc(l.slot) + ": "}${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
   const learned = st.notchesPerRow ? "" : "";
   return head + now + err + resume + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
 }
@@ -387,7 +389,8 @@ function gameCheckBody(hero) {
     return `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>${resultBlock(res, hero)}
       <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
   }
-  return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game first.</div>`;
+  if (!hero.unitId) return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game first (it isn't in your last gear load, so the app can't look for it).</div>`;
+  return `<div class="note"><b>Equip</b> finds <b>${esc(hero.name)}</b> from any screen in the game. For <b>Guide me</b> and <b>Read screen</b>, open its Manage Equipment screen first.</div>`;
 }
 
 // Watch mode saves the frames around each change (a dialog, Change turning grey, an equip) for checking later.
