@@ -56,13 +56,28 @@ class AppState:
         self._start_cancelled = False
         self.updater = updater  # update.Updater: updates the release exe from GitHub
         self.make_helper = None  # tests: () -> a chibi helper or None (default: from the settings)
+        self._new_helper = None  # the helper made for the latest run start (`chibi_changed`)
 
     def _helper(self):
         """The chibi for a new run (chibi helper), or None while it's turned off in the settings."""
         if self.make_helper is not None:
             return self.make_helper()
         from e7ge.chibi import helper
-        return helper.from_settings(appdata.load_settings())
+        made = helper.for_run(appdata.load_settings())
+        self._new_helper = made  # a settings change before the run is launched reaches it too
+        return made
+
+    def chibi_changed(self, settings: dict) -> None:
+        """The chibi settings changed (pack, Normal/Animated, size, speed, dash): the runs' chibis follow at
+        once, mid-run or cheering after one (Henwei, 2026-12-11)."""
+        from e7ge.chibi import helper
+        cfg = helper.settings_of(settings)
+        seen = set()
+        for run in (self.equipper, self.fleet, self):
+            h = getattr(run, "_new_helper" if run is self else "helper", None)
+            if h is not None and id(h) not in seen and hasattr(h, "apply"):
+                seen.add(id(h))
+                h.apply(cfg)
 
     # --- optimizer save ---
     def set_save_path(self, path: Path) -> None:
@@ -473,7 +488,7 @@ class AppState:
 def _helper_status(run) -> dict | None:
     """The chibi's state in a run's status (None: off)."""
     helper = getattr(run, "helper", None)
-    return helper.status() if helper is not None else None
+    return helper.status() if helper is not None and getattr(helper, "on", True) else None
 
 
 class _Explainer:
@@ -781,6 +796,8 @@ def _make_handler(state: AppState):
                 if hero_id:
                     settings["links"][str(hero_id)] = uid
             appdata.save_settings(settings)
+            if "chibi" in body:
+                state.chibi_changed(settings)
             return target
 
         def _move(self, settings: dict, move: dict) -> None:
@@ -868,6 +885,7 @@ def _make_handler(state: AppState):
                     return
                 helper.update_settings(settings, {"pack": got.id})  # installing one means wanting to see it
                 appdata.save_settings(settings)
+                state.chibi_changed(settings)
                 self._json({"installed": got.describe(), **self._packs(settings)})
             elif action == "remove":
                 ident = str(body.get("id") or "")
@@ -876,6 +894,7 @@ def _make_handler(state: AppState):
                 if helper.settings_of(settings)["pack"] == ident:
                     helper.update_settings(settings, {"pack": ""})
                     appdata.save_settings(settings)
+                    state.chibi_changed(settings)
                 self._json(self._packs(settings))
             elif action == "open-folder":
                 folder = packs.packs_dir()

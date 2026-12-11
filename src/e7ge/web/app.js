@@ -883,7 +883,7 @@ function mouseToggle() {
   const on = !!(state.overview.chibi && state.overview.chibi.on);
   const f = state.overview.chibiFigure || {};
   const btn = (animated, label, tip) => `<button type="button" data-mouse="${animated ? "animated" : "normal"}" class="${on === animated ? "on" : ""}" aria-pressed="${on === animated}" title="${esc(tip)}">${label}</button>`;
-  return `<span class="seg mouse-mode" role="group" aria-label="Mouse during runs">${btn(false, "Normal mouse", "During runs the app moves your normal arrow and clicks with it. Used from the next run.")}${btn(true, "Animated", `During runs ${figureName()} walks to each spot and clicks, and the arrow is hidden while the app has the mouse.${f.problem ? " " + f.problem : ""} Used from the next run.`)}</span>`;
+  return `<span class="seg mouse-mode" role="group" aria-label="Mouse during runs">${btn(false, "Normal mouse", "During runs the app moves your normal arrow and clicks with it. Also switches a run that is going.")}${btn(true, "Animated", `During runs ${figureName()} walks to each spot and clicks, and the arrow is hidden while the app has the mouse.${f.problem ? " " + f.problem : ""} Also switches a run that is going.`)}</span>`;
 }
 async function setMouseMode(animated) {
   if (!!(state.overview.chibi && state.overview.chibi.on) === animated) return;
@@ -896,7 +896,7 @@ function mouseSetting() {
   return `<div class="setting"><h3>Mouse during runs</h3>
     <p>${state.overview.chibi && state.overview.chibi.on
       ? `Animated: ${figureName() === "the stickman" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
-      : "Normal: the app moves your arrow and clicks with it."} Used from the next run.</p>
+      : "Normal: the app moves your arrow and clicks with it."} Changes here also reach a run that is going.</p>
     ${f.problem ? `<p class="warn">${esc(f.problem)} The stickman is used instead.</p>` : ""}
     ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div>`;
 }

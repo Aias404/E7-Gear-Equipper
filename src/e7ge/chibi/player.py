@@ -90,6 +90,12 @@ class Player:
     def scale(self) -> float:
         return self.width / BASE_WIDTH * self.size
 
+    def retime(self, speed: float, dash_at: float | None) -> None:
+        """New speed and walk/dash cut-off (settings changed mid-run): they count from the next step."""
+        with self._lock:
+            self.speed = min(4.0, max(0.25, float(speed)))
+            self.dash_at = float(dash_at) if dash_at is not None else self.pack.dash_at
+
     def set_view(self, width: int, height: int) -> None:
         with self._lock:  # never in the middle of planning a trip
             self.width, self.height = int(width), int(height)
@@ -361,9 +367,23 @@ class ChibiScene:
     def clear(self) -> None:
         self.player.clear()
 
+    def use(self, player: Player, stop: threading.Event | None = None) -> None:
+        """Draw another player from now on (another pack or size, picked mid-run), its frames made ahead of
+        time on a thread of its own."""
+        self.player = player
+        threading.Thread(target=self.warm, args=(stop,), name="e7ge-chibi-warm", daemon=True).start()
+
     def warm(self, stop: threading.Event | None = None) -> None:
-        """Make every frame at the current size ahead of time (call on a background thread)."""
-        self.player.pack.warm(self.player.scale, stop)
+        """Make every frame at the current size ahead of time (call on a background thread). Stops when
+        `stop` is set or another player takes over."""
+        player = self.player
+
+        class _Until:
+            @staticmethod
+            def is_set() -> bool:
+                return (stop is not None and stop.is_set()) or self.player is not player
+
+        player.pack.warm(player.scale, _Until())
 
     def picture(self, width: int, height: int, now: float):
         p = self.player
@@ -383,7 +403,7 @@ class ChibiScene:
             from .pack import crop
 
             pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
-        key = (pose.anim, pose.index, pose.flip, round(p.scale, 4), x0, y0, x1, y1)
+        key = (id(p), pose.anim, pose.index, pose.flip, round(p.scale, 4), x0, y0, x1, y1)  # id: a figure swapped mid-run
         return key, x0, y0, x1 - x0, y1 - y0, pixels
 
     def status(self) -> dict:
