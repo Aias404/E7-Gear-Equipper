@@ -351,6 +351,16 @@ class RunHelper:
         except Exception:  # noqa: BLE001  never stops a run
             pass
 
+    def still(self) -> None:
+        """The screen has stopped moving (the loops' looks): a scroll's pull pauses until the next step."""
+        ov = self.overlay
+        if ov is None:
+            return
+        try:
+            ov.scene.pause_scroll()
+        except Exception:  # noqa: BLE001  never stops a run
+            pass
+
     def point(self, x, y) -> None:
         """Guide me: walk to the spot and point at it (nothing is clicked)."""
         try:
