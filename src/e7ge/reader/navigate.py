@@ -364,6 +364,16 @@ def search_holds(read: str, name: str, typed: bool = False) -> bool:
                if len(got) - i - j > 0)
 
 
+PRESSES = ("manage", "search:go")  # the big buttons that lead on: the chibi presses them like Change
+
+
+def click_kind(step: Step) -> str:
+    """The chibi's animation for a click on the way to a hero: press for the buttons that lead on (Manage
+    Equipment, the green Search), tap for the rest (the lobby's menu, Hero, "<", Search/Cancel, ✖, the
+    page icon, filters, hero cards; Henwei, 2026-12-08: cards and menus are taps)."""
+    return "press" if step.what in PRESSES else "tap"
+
+
 def nav_step(shown: NavScreen, goal: Goal) -> Step:
     """The one next step towards the goal hero's Manage Equipment screen. kind "arrived" once there."""
     sc = gearlist._Scale(shown.width, shown.height)
@@ -571,10 +581,12 @@ class Fleet:
     a mouse move, the game leaving the front, or the page's Stop; what was equipped so far is saved in
     the scan as it happens. A hero that can't be finished is noted and the run goes on with the next.
 
-    `helper` (optional): the chibi (`e7ge.chibi.helper.RunHelper`), shared with the heroes' Equippers:
-    it thinks while a screen is read, taps every click, types the hero's name into the search box,
-    idles while it reads and waits, thinks when the same reading has to be looked at again, and looks
-    confused when a hero can't be finished.
+    `helper` (optional): the chibi (`e7ge.chibi.helper.RunHelper`), shared with the heroes' Equippers, so
+    it is on screen the whole way (lobby, menu, hero list, search, filters, cards, Manage Equipment): it
+    presses Manage Equipment and the green Search and taps every other click (`click_kind`), types the
+    hero's name into the search box, scrolls the hero list, idles while it reads and waits, thinks when
+    the same reading has to be looked at again, looks confused when a hero can't be finished, and at the
+    end cheers if any hero got its gear (else looks confused).
     """
 
     def __init__(self, keys: list, context, make_equipper, inp, grab=None, read=None, save_dir=None,
@@ -715,6 +727,9 @@ class Fleet:
             done = sum(h["state"] == "done" for h in self._state["heroes"])
             self._update(state="finished", current=None, step=None,
                          message=f"Finished: {done} of {len(self._keys)} heroes wear their planned gear.")
+            # the run's own last mood, whatever the last hero did: a cheer if any hero got gear
+            self._mood("cheer" if any(h["state"] in ("done", "partly") for h in self._state["heroes"])
+                       else "confused")
         except (Stop, Lost) as e:
             by = "game" if isinstance(e, Lost) else getattr(e, "by", None) or ("user" if self._stop.is_set() else "check")
             self._update(state="stopped", message=str(e) + " What was equipped so far is saved.", stoppedBy=by)
@@ -881,7 +896,7 @@ class Fleet:
 
     def _act(self, step: Step, goal: Goal) -> None:
         if step.kind == "click":
-            self._inp.click(step.x, step.y, "tap")
+            self._inp.click(step.x, step.y, click_kind(step))
         elif step.kind == "scroll":
             self._inp.scroll(step.x, step.y, step.notches)
         elif step.kind == "type":

@@ -9,6 +9,7 @@ later, so storage opened in the first minutes is included.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -139,9 +140,19 @@ def game_launch(settings: dict, finder=find_in_steam) -> dict:
     return {"how": None, "appId": None, "exe": exe}
 
 
-def confirm_quit(game, grab=None, make_input=None) -> bool:
+def _chibi():
+    """The chibi for the app's own clicks (None while Settings say Normal mouse)."""
+    try:
+        from e7ge.chibi import helper
+        return helper.from_settings(appdata.load_settings())
+    except Exception:  # noqa: BLE001  the click goes on without it
+        return None
+
+
+def confirm_quit(game, grab=None, make_input=None, make_helper=_chibi) -> bool:
     """Closing the window makes the game ask "Are you sure you want to quit the game?". If that
-    dialog shows, bring the game to the front and click its Confirm. False if it isn't there."""
+    dialog shows, bring the game to the front and click its Confirm. False if it isn't there.
+    With the animated mouse on, the chibi walks there and plays its Confirm (like in an equip run)."""
     try:
         from e7ge.reader import gearlist
         from e7ge.reader.assist import to_bgr
@@ -162,8 +173,11 @@ def confirm_quit(game, grab=None, make_input=None) -> bool:
         if time.monotonic() > deadline:
             return False
         time.sleep(0.1)
-    with inp:
-        inp.click(*at)
+    chibi = make_helper() if make_helper is not None else None
+    if chibi is not None and getattr(inp, "presenter", None) is None:
+        inp.presenter = chibi
+    with chibi.session() if chibi is not None else contextlib.nullcontext(), inp:
+        inp.click(*at, "confirm")
     return True
 
 

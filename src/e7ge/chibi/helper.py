@@ -343,6 +343,8 @@ class RunHelper:
         if ov is None:
             return
         try:
+            if name in ("cheer", "confused") and self._last_mood == name:
+                return  # asked again with nothing in between (a hero's end, then the run's): play it once
             self._last_mood = name
             ov.scene.mood(name)
             self._sync()

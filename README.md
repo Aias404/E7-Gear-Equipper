@@ -47,7 +47,7 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 
 ### A chibi instead of the mouse
 
-During a run a little figure can walk to each click. To use your own animation pack, open **☰ Menu → Settings → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
+During a run a little figure can walk to each click: in **Equip** for one hero, the whole way of **Equip several heroes** (lobby menu, hero list, search, hero cards, Manage Equipment), and the Confirm click when **Reload gear** closes the game. Turn it on with **Animated** (hero page, several-heroes page or Settings). To use your own animation pack, open **☰ Menu → Settings → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
 
 The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
 

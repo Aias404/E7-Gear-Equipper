@@ -252,12 +252,15 @@ class Input:
     # -- starting and stopping --
 
     def begin(self) -> "Input":
+        if self.stopped is not None and self._thread is not None:
+            self._thread.join(timeout=1)  # a watcher that saw the stop is ending: let it, a new one starts below
         self.stopped, self._paused = None, False
         self._expected = self.backend.cursor()
         self._running = True
         if not self.dry_run:  # before the watcher: a stop it sees right away must find the arrow taken
             self._active(True, self._game_point(self._expected))
-        if self.watch:
+        # A several-heroes run begins again for each hero: one watcher is enough (a stopped one has ended)
+        if self.watch and (self._thread is None or not self._thread.is_alive()):
             self._thread = threading.Thread(target=self._watch, name="e7ge-input-watch", daemon=True)
             self._thread.start()
         self._note("begin")
