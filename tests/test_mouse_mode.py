@@ -61,9 +61,12 @@ def test_the_figure_gives_its_own_dash_distance_and_refuses_a_folder_name_that_i
     info["dashAt"] = 0.5
     (folder / "pack.json").write_text(json.dumps(info))
     assert helper.figure({"chibi": {"pack": "lone-wolf-test"}})["dashAt"] == 0.5
-    # a folder copied in by hand with capitals is never loaded by a run (pack.load), so not shown as fine
+    # a folder copied in by hand keeps its own name, capitals too (pack.is_ident), and is used as it is
     _install(ident="Peira")
     got = helper.figure({"chibi": {"pack": "Peira"}})
+    assert not got["builtin"] and got["problem"] is None
+    # a name that isn't a safe folder name never is
+    got = helper.figure({"chibi": {"pack": "../Peira"}})
     assert got["builtin"] and "isn't installed" in got["problem"]
 
 

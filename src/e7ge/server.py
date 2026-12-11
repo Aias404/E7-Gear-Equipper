@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import tempfile
@@ -116,10 +118,15 @@ class AppState:
         ov["autoScan"] = self.auto_status(settings)
         from e7ge.chibi import helper
         ov["chibi"] = helper.settings_of(settings)
+        from e7ge.chibi import pack as chibi_pack
+        ov["chibiPacksDir"] = str(chibi_pack.packs_dir())
         try:
-            ov["chibiFigure"] = helper.figure(settings)
+            ov["chibiPacks"] = chibi_pack.available()  # read once: the figure comes from the same list
+            ov["chibiFigure"] = helper.figure(settings, ov["chibiPacks"])
         except Exception as e:  # noqa: BLE001  a broken packs folder mustn't break the page
-            ov["chibiFigure"] = {"name": "", "builtin": True, "problem": f"The chibi packs can't be read: {e}"}
+            ov["chibiPacks"] = [{"id": chibi_pack.BUILTIN_ID, "name": "Stickman", "builtin": True, "error": None}]
+            ov["chibiPacksError"] = f"The packs folder can't be read: {e}"
+            ov["chibiFigure"] = {"name": "", "builtin": True, "problem": ov["chibiPacksError"]}
         ov["update"] = self.update_status()
         ov["undoHeroes"] = sorted((appdata.read_json(UNDO_FILE, {}) or {}).keys())
         from e7ge.reader.navigate import heroes_to_change, incomplete_to_change
@@ -703,6 +710,8 @@ def _make_handler(state: AppState):
                     self._json(state.fleet_stop())
                 elif path == "/api/fleet/resume":
                     self._json(state.fleet_resume())
+                elif path.startswith("/api/chibi/"):
+                    self._chibi(path[len("/api/chibi/"):], self._body_json())
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
@@ -821,7 +830,80 @@ def _make_handler(state: AppState):
                 return
             self._json({"started": str(exe)})
 
+        def _chibi(self, action: str, body: dict) -> None:
+            """Chibi packs: install (a path to a folder or .zip, or the files of a dropped/picked folder or
+            .zip, base64), remove, and opening the packs folder in Explorer."""
+            try:
+                self._chibi_now(action, body)
+            except FileNotFoundError:
+                raise  # "no such pack": a 404 like elsewhere
+            except OSError as e:  # a locked or read-only file, a full disk: say so instead of dropping the request
+                self._error(f"Windows refused that ({e}). Close Explorer windows showing the pack and try again.",
+                            HTTPStatus.CONFLICT)
+
+        def _chibi_now(self, action: str, body: dict) -> None:
+            from e7ge.chibi import helper, pack as packs
+
+            settings = state.settings()
+            if action == "install":
+                try:
+                    got = _install_pack(body)
+                except packs.PackError as e:
+                    self._error(f"That pack can't be installed: {e}.", HTTPStatus.UNPROCESSABLE_ENTITY)
+                    return
+                helper.update_settings(settings, {"pack": got.id})  # installing one means wanting to see it
+                appdata.save_settings(settings)
+                self._json({"installed": got.describe(), **self._packs(settings)})
+            elif action == "remove":
+                ident = str(body.get("id") or "")
+                if not packs.remove(ident):
+                    raise FileNotFoundError(f"There's no chibi pack \"{ident}\" to remove.")
+                if helper.settings_of(settings)["pack"] == ident:
+                    helper.update_settings(settings, {"pack": ""})
+                    appdata.save_settings(settings)
+                self._json(self._packs(settings))
+            elif action == "open-folder":
+                folder = packs.packs_dir()
+                folder.mkdir(parents=True, exist_ok=True)
+                if not hasattr(os, "startfile"):
+                    raise RuntimeError(f"Open {folder} yourself: this only works on Windows.")
+                os.startfile(folder)  # Explorer
+                self._json({"folder": str(folder)})
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+
+        def _packs(self, settings: dict) -> dict:
+            from e7ge.chibi import helper, pack as packs
+
+            return {"packs": packs.available(), "folder": str(packs.packs_dir()), "chibi": helper.settings_of(settings)}
+
     return Handler
+
+
+def _install_pack(body: dict):
+    """The pack from POST /api/chibi/install: `{path}` (a folder or .zip on this PC) or `{name, files: [{path,
+    data}]}` (base64; one .zip file, or the files of a folder, as picked or dropped on the page)."""
+    from e7ge.chibi import pack as packs
+
+    if body.get("path"):
+        source = fribbels.clean_path(body["path"])
+        if not source.exists():
+            raise packs.PackError(f"there's nothing at {source}")
+        return packs.install(source)
+    files = body.get("files")
+    if not isinstance(files, list) or not files or not all(
+            isinstance(f, dict) and isinstance(f.get("path"), str) and isinstance(f.get("data"), str) for f in files):
+        raise packs.PackError("pick a pack folder or a .zip")
+    if len(files) > packs.MAX_LOOK:
+        raise packs.PackError("too many files; pick the pack's own folder")
+    try:
+        got = {f["path"]: base64.b64decode(f["data"], validate=True) for f in files}
+    except ValueError:
+        raise packs.PackError("a file didn't arrive whole; try again") from None
+    if len(got) == 1 and next(iter(got)).lower().endswith(".zip"):
+        name = next(iter(got))
+        return packs.install(io.BytesIO(got[name]), hint=Path(name.replace("\\", "/")).stem)
+    return packs.install_files(got, hint=str(body.get("name") or ""))
 
 
 class _Server(ThreadingHTTPServer):

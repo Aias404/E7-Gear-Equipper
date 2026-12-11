@@ -74,28 +74,26 @@ def update_settings(settings: dict, body: dict) -> dict:
     return settings["chibi"]
 
 
-def figure(settings: dict | None) -> dict:
+def figure(settings: dict | None, found: list | None = None) -> dict:
     """Which figure an animated run shows, for the page: `{name, builtin, problem, dashAt}` (problem: why the
     chosen pack isn't used, the built-in figure shows instead; dashAt: the figure's own walk/dash cut-off, used
     while the setting is None). Reads only pack.json files, never the pictures; a pack whose pictures are
-    broken shows as fine here and falls back when a run starts."""
-    import re
-
+    broken shows as fine here and falls back when a run starts. `found`: `pack.available()`, if already read."""
     from . import pack as packs
 
     def own_dash_at(folder) -> float:
         try:
-            return float(packs._read_info(folder).get("dashAt", DEFAULT_DASH_AT))
-        except (packs.PackError, TypeError, ValueError):
+            return float(packs._read_info(packs.root_of(folder)).get("dashAt", DEFAULT_DASH_AT))
+        except (packs.PackError, OSError, TypeError, ValueError):
             return DEFAULT_DASH_AT
 
     ident = settings_of(settings)["pack"]
-    found = packs.available()
+    found = packs.available() if found is None else found
     builtin = {"name": found[0]["name"], "builtin": True, "problem": None, "dashAt": own_dash_at(packs.BUILTIN)}
     if packs.is_builtin(ident):  # also the old placeholder's id
         return builtin
     # the same test as pack.load: a folder whose name isn't a pack id is never used
-    if re.fullmatch(r"[a-z0-9-]{1,40}", ident):
+    if packs.is_ident(ident):
         for p in found:
             if p["id"] == ident:
                 if p["error"]:
@@ -110,10 +108,10 @@ def _pack(ident: str):
     from . import pack as packs
 
     with _packs_lock:
-        folder = packs.BUILTIN if packs.is_builtin(ident) else packs.packs_dir() / ident
+        folder = packs.BUILTIN if packs.is_builtin(ident) or not packs.is_ident(ident) else packs.packs_dir() / ident
         try:
-            stamp = (folder / "pack.json").stat().st_mtime
-        except OSError:
+            stamp = (packs.root_of(folder) / "pack.json").stat().st_mtime
+        except (OSError, packs.PackError):
             stamp = None
         got = _packs.get(ident)
         if got is not None and got[0] == stamp:
