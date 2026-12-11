@@ -49,11 +49,17 @@ class FakeCursors:
         self.calls.append("restore")
 
 
+def _moods(h):
+    """The moods asked for, without the "the screen holds still" calls."""
+    return [m for m in h.moods if m != "still"]
+
+
 class FakeHelper:
     """What the loops talk to; records it all."""
 
     def __init__(self):
         self.moods, self.points, self.depth, self.opened = [], [], 0, 0
+        self.stills = 0
 
     @contextmanager
     def session(self):
@@ -69,6 +75,10 @@ class FakeHelper:
 
     def point(self, x, y):
         self.points.append((x, y))
+
+    def still(self):
+        self.stills += 1
+        self.moods.append("still")  # in order with the moods
 
     def status(self):
         return {"on": True}
@@ -88,8 +98,10 @@ def test_each_click_of_a_hero_run_says_what_it_is_for(plan):
     clicks = [c for c in inp.log if c[0] == "click"]
     assert inp.kinds.count("pick") == 2  # the weapon and the helmet
     assert inp.kinds[clicks.index(("click", *equip.CHANGE_AT))] == "press"
-    assert "think" not in h.moods and "idle" in h.moods and h.moods[-1] == "cheer"  # idle while it reads
+    assert "think" not in _moods(h) and "idle" in _moods(h) and _moods(h)[-1] == "cheer"  # idle while it reads
     assert h.opened == 1 and h.depth == 0
+    # every look tells the chibi once the picture holds still (a scroll's pull pauses then), after its idle
+    assert h.stills >= 3 and h.moods.index("idle") < h.moods.index("still")
 
 
 def test_the_chibi_thinks_only_when_a_reading_has_to_be_looked_at_again(setup, monkeypatch):  # noqa: F811
@@ -109,8 +121,8 @@ def test_the_chibi_thinks_only_when_a_reading_has_to_be_looked_at_again(setup, m
     e.helper = h = FakeHelper()
     e.run()
     # look (idle), wait once (idle), look (idle), the same wait again (think), look (think), then idle again
-    assert h.moods[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
-    assert h.moods.count("think") == 2
+    assert _moods(h)[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
+    assert _moods(h).count("think") == 2
 
 
 def test_click_kind_follows_the_step():
@@ -129,12 +141,12 @@ def test_a_check_stop_looks_confused_and_a_user_stop_doesnt(setup):  # noqa: F81
     e, inp = _equipper(game, ctx)
     e.helper = h = FakeHelper()
     e.run()
-    assert e.status()["stoppedBy"] == "check" and h.moods[-1] == "confused"
+    assert e.status()["stoppedBy"] == "check" and _moods(h)[-1] == "confused"
     e, inp = _equipper(FakeGame(items, target), ctx)
     e.helper = h = FakeHelper()
     e.stop()
     e.run()
-    assert "confused" not in h.moods and h.depth == 0
+    assert "confused" not in _moods(h) and h.depth == 0
 
 
 def test_guide_me_points_at_each_step(setup, monkeypatch):  # noqa: F811
@@ -146,7 +158,7 @@ def test_guide_me_points_at_each_step(setup, monkeypatch):  # noqa: F811
     e.run()
     step = e.status()["log"][-1]
     assert h.points == [(step["x"], step["y"])] and step["what"] == "tab:Weapon"
-    assert "think" not in h.moods  # pointing isn't cut off by thinking while it waits
+    assert "think" not in _moods(h)  # pointing isn't cut off by thinking while it waits
 
 
 # --- several heroes ---
@@ -162,8 +174,9 @@ def test_a_several_heroes_run_taps_types_and_shares_one_session():
     typed = [k for k in inp.kinds if isinstance(k, tuple)]
     assert typed and all(at is not None for _, at in typed)  # the chibi types at the search box
     assert {k for k in inp.kinds if not isinstance(k, tuple)} == {"tap", "press"}
-    assert "think" not in h.moods and "idle" in h.moods and h.opened == 1 and h.depth == 0
-    assert h.moods[-1] == "cheer"  # the run's own end
+    assert "think" not in _moods(h) and "idle" in _moods(h) and h.opened == 1 and h.depth == 0
+    assert _moods(h)[-1] == "cheer"  # the run's own end
+    assert h.stills >= 3  # the way to each hero's looks too
 
 
 def test_the_way_to_a_hero_presses_the_buttons_that_lead_on_and_taps_the_rest():
@@ -194,7 +207,7 @@ def test_a_several_heroes_run_cheers_at_its_end_when_any_hero_got_its_gear():
     fleet, inp = _fleet(game, ["u:r1", "u:z1"], failing={"u:z1"})  # the last hero fails, the first is done
     fleet.helper = h = FakeHelper()
     fleet.run()
-    assert fleet.status()["state"] == "finished" and h.moods[-1] == "cheer"
+    assert fleet.status()["state"] == "finished" and _moods(h)[-1] == "cheer"
 
 
 def test_a_several_heroes_run_where_no_hero_got_its_gear_ends_confused():
@@ -203,7 +216,7 @@ def test_a_several_heroes_run_where_no_hero_got_its_gear_ends_confused():
     fleet, inp = _fleet(game, ["u:r1"], failing={"u:r1"})
     fleet.helper = h = FakeHelper()
     fleet.run()
-    assert fleet.status()["state"] == "finished" and h.moods[-1] == "confused"
+    assert fleet.status()["state"] == "finished" and _moods(h)[-1] == "confused"
 
 
 def test_a_several_heroes_run_thinks_when_a_reading_fails_twice(monkeypatch):
@@ -222,8 +235,8 @@ def test_a_several_heroes_run_thinks_when_a_reading_fails_twice(monkeypatch):
     fleet.helper = h = FakeHelper()
     fleet.run()
     assert fleet.status()["state"] == "finished"
-    assert h.moods[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
-    assert h.moods.count("think") == 2
+    assert _moods(h)[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
+    assert _moods(h).count("think") == 2
 
 
 def test_a_several_heroes_run_thinks_from_the_second_look_at_an_unknown_screen(monkeypatch):
@@ -243,8 +256,8 @@ def test_a_several_heroes_run_thinks_from_the_second_look_at_an_unknown_screen(m
     fleet.helper = h = FakeHelper()
     fleet.run()
     assert fleet.status()["state"] == "finished"
-    assert h.moods[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
-    assert h.moods.count("think") == 2
+    assert _moods(h)[:6] == ["idle", "idle", "idle", "think", "think", "idle"]
+    assert _moods(h).count("think") == 2
 
 
 def test_three_failed_heroes_look_confused():
@@ -254,7 +267,7 @@ def test_three_failed_heroes_look_confused():
     fleet, inp = _fleet(game, keys, failing=set(keys))
     fleet.helper = h = FakeHelper()
     fleet.run()
-    assert fleet.status()["stoppedBy"] == "check" and h.moods[-1] == "confused"
+    assert fleet.status()["stoppedBy"] == "check" and _moods(h)[-1] == "confused"
 
 
 # --- the helper itself ---

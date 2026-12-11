@@ -14,7 +14,10 @@ Scrolling keeps the figure pulling until the next step that isn't a scroll (Henw
 scroll animation until it has found the gear"): Pull loops instead of going back to idle, the idle asked for
 while the loop reads the screen doesn't stop it, and the next scroll at the same spot and the same way goes
 on with the pull already playing (no restart), timed to its next act frame. Each pull started finishes
-before the figure walks off, like any click.
+before the figure walks off, like any click. Once the list has stopped moving (`pause_scroll`, called when
+the loop's look finds the picture still) the pull stands still on the frame it was at while the app reads
+and works out the next step, and the next scroll goes on from that frame (Henwei, 2026-12-11: "pause the
+animation when we are calculating, only scroll when the screen is indeed scrolling").
 
 Positions are game-picture pixels; the figure's place is the top-left corner of its frame.
 """
@@ -54,6 +57,7 @@ class Segment:
     reverse: bool = False
     loop: bool = False  # a one-off animation played over and over (`repeat`, scrolling)
     until: float | None = None  # an open loop isn't cut before this (the pull of the last scroll ends)
+    frozen: int | None = None  # a paused pull: this frame (before `reverse`) stands still
 
 
 @dataclass(frozen=True)
@@ -154,8 +158,9 @@ class Player:
 
     @staticmethod
     def _scrolling(seg: Segment | None) -> bool:
-        """The open Pull loop that scrolling leaves playing."""
-        return seg is not None and seg.anim == "pull" and seg.loop and seg.t1 is None
+        """The open Pull loop that scrolling leaves playing, or that pull paused."""
+        return (seg is not None and seg.anim == "pull" and seg.t1 is None
+                and (seg.loop or seg.frozen is not None))
 
     def _keep_scrolling(self, x: float, y: float, reverse: bool, ref: int, now: float) -> float | None:
         """Another scroll at the spot the figure is already pulling at, the same way: go on with that pull and
@@ -168,6 +173,10 @@ class Player:
         a = self.pack.animation("pull")
         per_frame = 1 / (a.fps * last.rate)
         act = ref if not reverse else a.frames - 1 - ref
+        if last.frozen is not None:  # paused: the pull goes on from the frame it stands on
+            last.t1 = now
+            last = self._add(Segment("pull", now - last.frozen * per_frame, None, last.p1, last.p1, last.flip,
+                                     last.rate, reverse, loop=True))
         n = max(0, math.ceil(((now - last.t0) / per_frame - act) / a.frames - 1e-9))
         at = last.t0 + (act + n * a.frames) * per_frame
         last.until = max(last.until or 0.0, last.t0 + (n + 1) * a.frames * per_frame)  # this pull finishes
@@ -229,6 +238,19 @@ class Player:
                 self._then_idle(done, end, flip)
             act = ref if not reverse else a.frames - 1 - ref
             return max(0.0, t + self._seconds(anim, act) - now)
+
+    def pause_scroll(self) -> None:
+        """The list has stopped moving: a pull playing stands still on its frame of the moment, until the
+        next step (a scroll goes on from there; anything else starts as after any loop)."""
+        with self._lock:
+            now = self.clock()
+            last = self._segments[-1] if self._segments else None
+            if last is None or not last.loop or not self._scrolling(last) or last.t0 > now:
+                return
+            a = self.pack.animation("pull")
+            raw = math.floor((now - last.t0) * a.fps * last.rate + 1e-6) % a.frames
+            last.t1 = now
+            self._add(Segment("pull", now, None, last.p1, last.p1, last.flip, last.rate, last.reverse, frozen=raw))
 
     def mood(self, name: str) -> None:
         """Play a mood where the figure stands: idle, think (loops), cheer or confused (once, then idle)."""
@@ -300,7 +322,7 @@ class Player:
             seg = replace(seg)
         a = self.pack.animation(seg.anim)
         elapsed = max(0.0, now - seg.t0)
-        i = math.floor(elapsed * a.fps * seg.rate + 1e-6)
+        i = math.floor(elapsed * a.fps * seg.rate + 1e-6) if seg.frozen is None else seg.frozen
         if a.play == "loop" or seg.loop:
             i %= a.frames
         else:
@@ -338,6 +360,9 @@ class ChibiScene:
 
     def mood(self, name: str) -> None:
         self.player.mood(name)
+
+    def pause_scroll(self) -> None:
+        self.player.pause_scroll()
 
     def clear(self) -> None:
         self.player.clear()
@@ -378,7 +403,7 @@ class ChibiScene:
             from .pack import crop
 
             pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
-        key = (pose.anim, pose.index, pose.flip, round(p.scale, 4), x0, y0, x1, y1)
+        key = (id(p), pose.anim, pose.index, pose.flip, round(p.scale, 4), x0, y0, x1, y1)  # id: a figure swapped mid-run
         return key, x0, y0, x1 - x0, y1 - y0, pixels
 
     def status(self) -> dict:

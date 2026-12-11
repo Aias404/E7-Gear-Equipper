@@ -56,13 +56,16 @@ class AppState:
         self._start_cancelled = False
         self.updater = updater  # update.Updater: updates the release exe from GitHub
         self.make_helper = None  # tests: () -> a chibi helper or None (default: from the settings)
+        self._new_helper = None  # the helper made for the latest run start (`chibi_changed`)
 
     def _helper(self):
         """The chibi for a new run (chibi helper), or None while it's turned off in the settings."""
         if self.make_helper is not None:
             return self.make_helper()
         from e7ge.chibi import helper
-        return helper.for_run(appdata.load_settings())
+        made = helper.for_run(appdata.load_settings())
+        self._new_helper = made  # a settings change before the run is launched reaches it too
+        return made
 
     def chibi_changed(self, settings: dict) -> None:
         """The chibi settings changed (pack, Normal/Animated, size, speed, dash): the runs' chibis follow at
@@ -70,8 +73,8 @@ class AppState:
         from e7ge.chibi import helper
         cfg = helper.settings_of(settings)
         seen = set()
-        for run in (self.equipper, self.fleet):
-            h = getattr(run, "helper", None)
+        for run in (self.equipper, self.fleet, self):
+            h = getattr(run, "_new_helper" if run is self else "helper", None)
             if h is not None and id(h) not in seen and hasattr(h, "apply"):
                 seen.add(id(h))
                 h.apply(cfg)

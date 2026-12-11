@@ -191,6 +191,7 @@ class RunHelper:
         self._pending = None  # the latest settings not applied yet (the sliders send one change after another)
         self._applying = False
         self._pending_lock = threading.Lock()
+        self._last_go = None  # the last spot the input layer was about to act at (a figure swapped mid-trip)
         self.linger, self.clock = linger, clock
         self._cursor = cursor or system_cursor
         # how the overlay is closed after its last mood: a timer thread (tests run it at once)
@@ -399,15 +400,20 @@ class RunHelper:
         if old is None or not hasattr(old, "pack") or not hasattr(scene, "use"):
             return
         chosen, problem = self._load(cfg["pack"])
-        if chosen is old.pack and abs(old.size - max(0.25, cfg["size"])) < 1e-9:
+        # a fallback (the built-in figure, with the reason) isn't cached, but it never changes
+        same = chosen is old.pack or (problem is not None and chosen.id == old.pack.id)
+        if same and abs(old.size - max(0.25, cfg["size"])) < 1e-9:
             old.retime(cfg["speed"], cfg["dashAt"])
         else:
             new = make_player(chosen, cfg, old.width, old.height, clock=old.clock)
             tip = old.tip()
             if tip is not None:
                 new.place(*tip)
+            busy = old.busy_until
             if self.holding:
                 new.repeat("cheer")
+            elif self._last_go is not None and busy is not None and busy > old.clock():
+                new.go(*self._last_go)  # mid-trip or mid-click: the new figure goes on to the same spot
             scene.use(new, getattr(ov, "_stop", None))
         self.error = problem
 
@@ -425,6 +431,7 @@ class RunHelper:
         if ov is None:
             return 0.0
         self._last_mood = None
+        self._last_go = (x, y, kind)
         delay = float(ov.go(x, y, kind) or 0.0)
         self._sync()
         return delay
@@ -470,6 +477,16 @@ class RunHelper:
             self._last_mood = name
             ov.scene.mood(name)
             self._sync()
+        except Exception:  # noqa: BLE001  never stops a run
+            pass
+
+    def still(self) -> None:
+        """The screen has stopped moving (the loops' looks): a scroll's pull pauses until the next step."""
+        ov = self.overlay
+        if ov is None:
+            return
+        try:
+            ov.scene.pause_scroll()
         except Exception:  # noqa: BLE001  never stops a run
             pass
 

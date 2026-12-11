@@ -225,3 +225,41 @@ def test_a_run_gets_a_helper_even_with_the_normal_mouse():
     h = helper.for_run({})
     assert isinstance(h, RunHelper) and h.on is False
     assert helper.from_settings({}) is None  # the app's one-off clicks: none
+
+
+def test_a_figure_swapped_mid_trip_goes_on_to_the_same_spot():
+    _install()
+    h, made, clock = _helper()
+    with h.session():
+        h.go(100, 300, "tap")
+        clock.t += 5
+        h.go(1200, 300, "pick")  # a long trip, just started
+        clock.t += 0.05
+        old = made[0].scene.player
+        h.apply({**h.cfg, "pack": "peira-test"})
+        new = made[0].scene.player
+        clock.t += 5
+        assert new.pack.id == "peira-test" and new.tip() == pytest.approx(old.tip(), abs=1)  # where the old one ends
+        assert abs(new.tip()[0] - 1200) < 100
+
+
+def test_speed_on_a_pack_that_fell_back_doesnt_swap_the_figure():
+    folder = _install()
+    (folder / "pack.json").write_text("{")
+    h, made, clock = _helper(pack="peira-test")
+    with h.session():
+        h.go(400, 300, "tap")
+        player = made[0].scene.player
+        h.apply({**h.cfg, "speed": 2.0})
+        assert made[0].scene.player is player and player.speed == 2.0 and h.status()["error"]
+
+
+def test_a_swapped_figure_is_always_drawn_again():
+    _install()
+    h, made, clock = _helper()
+    with h.session():
+        h.go(400, 300, "tap")
+        clock.t += 5
+        before = made[0].scene.picture(1493, 840, clock.t)[0]
+        h.apply({**h.cfg, "pack": "peira-test"})  # the same frames: only the figure differs
+        assert made[0].scene.picture(1493, 840, clock.t)[0] != before
