@@ -390,6 +390,72 @@ def test_scrolling_the_other_way_or_elsewhere_starts_a_new_pull(chibi):
     assert pl.tip() == pytest.approx((300, 200), abs=0.5)
 
 
+def test_the_pull_pauses_while_the_app_reads_and_goes_on_from_there(chibi):
+    """Henwei 2026-12-11: "pause the animation when we are calculating, only scroll when the screen is
+    indeed scrolling"."""
+    pl, clock = chibi
+    a = pl.pack.animation("pull")
+    per_frame = 1 / a.fps
+    _act(pl, clock, 900, 500, "scroll_down")  # at the act frame: the wheel turns, the list moves
+    clock.t += 1 * per_frame + 0.001  # the list has stopped one frame later
+    pl.pause_scroll()
+    paused = pl.pose()
+    assert paused.anim == "pull" and paused.index == a.act + 1
+    pl.mood("idle")  # the next look asks for idle: still paused, not idle
+    for later in (0.2, 0.7, 3.0):
+        p = pl.pose(clock.t + later)
+        assert (p.anim, p.index, p.left, p.top) == ("pull", a.act + 1, paused.left, paused.top)
+    clock.t += 1.5
+    delay = pl.go(900, 500, "scroll_down")  # goes on from the paused frame to the next act frame
+    assert delay == pytest.approx((a.frames - 1) * per_frame)
+    assert pl.pose(clock.t + 0.001).index == a.act + 1
+    assert pl.pose(clock.t + per_frame + 0.001).index == a.act + 2
+    clock.t += delay
+    assert pl.pose().index == a.act
+    assert pl.tip() == pytest.approx((900, 500), abs=0.5)
+
+
+def test_a_paused_pull_runs_backwards_on_when_scrolling_up(chibi):
+    pl, clock = chibi
+    a = pl.pack.animation("pull")
+    _act(pl, clock, 900, 500, "scroll_up")
+    clock.t += 1 / a.fps + 0.001
+    pl.pause_scroll()
+    assert pl.pose(clock.t + 1).index == a.act - 1  # backwards: one frame on is one frame lower
+    clock.t += 1
+    delay = pl.go(900, 500, "scroll_up")
+    assert delay == pytest.approx((a.frames - 1) / a.fps)  # round the pull, backwards, to the act frame
+    clock.t += delay
+    assert pl.pose().index == a.act and pl.tip() == pytest.approx((900, 500), abs=0.5)
+
+
+def test_a_paused_pull_gives_way_to_the_next_step(chibi):
+    pl, clock = chibi
+    _act(pl, clock, 900, 500, "scroll_down")
+    clock.t += 0.1
+    pl.pause_scroll()
+    clock.t += 0.5
+    pl.go(1100, 420, "pick")  # found: walks there at once (the pause ended the pull)
+    assert pl.pose(clock.t + 0.01).anim == "walk"
+    _act(pl, clock, 900, 500, "scroll_down")
+    clock.t += 0.1
+    pl.pause_scroll()
+    pl.mood("think")
+    assert pl.pose(clock.t + 0.01).anim == "think"
+
+
+def test_pausing_leaves_anything_but_a_pull_alone(chibi):
+    pl, clock = chibi
+    pl.pause_scroll()  # nothing on screen yet
+    assert pl.pose() is None
+    _act(pl, clock, 700, 400, "pick")
+    pl.pause_scroll()  # a click plays on
+    assert pl.pose(clock.t + 0.1).anim == "pick" and pl.pose(clock.t + 0.1).index > pl.pose().index
+    clock.t += 1
+    pl.pause_scroll()
+    assert pl.pose(clock.t + 0.3).anim == "idle"
+
+
 def test_think_and_a_stop_still_end_the_pull(chibi):
     pl, clock = chibi
     _act(pl, clock, 900, 500, "scroll_down")

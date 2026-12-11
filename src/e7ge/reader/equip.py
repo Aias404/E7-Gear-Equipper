@@ -448,6 +448,11 @@ class Equipper:
         if self.helper is not None:
             self.helper.mood(name)
 
+    def _still(self) -> None:
+        still = getattr(self.helper, "still", None)
+        if still is not None:
+            still()
+
     def run(self) -> None:
         if self.helper is None:
             return self._run()
@@ -551,6 +556,7 @@ class Equipper:
                 break
             last = sig
             self._wait(0.1)
+        self._still()  # the list has stopped scrolling: the chibi's pull pauses while this reading is worked out
         self._img = img
         shown = self._read(img)
         self._sort_now = sort_seen(shown, self._sort_now)
