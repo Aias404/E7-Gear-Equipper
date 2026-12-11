@@ -55,7 +55,7 @@ It has a move for each kind of step:
 
 ![The stickman's moves: walk, dash, pick, press, confirm, pull, type, think, cheer and confused](docs/images/stickman-moves.gif)
 
- To use your own animation pack, open **☰ Menu → Settings → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
+To use your own animation pack, open **☰ Menu → Settings → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
 
 The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
 
