@@ -10,6 +10,12 @@ another or standing still. `go` adds a trip (a walk for short ones, a dash then 
 the click; moods (`mood`) play where the figure stands. One-off animations (a click, a cheer) always finish
 before the next trip starts; loops (idle, think, type) are cut off right away.
 
+Scrolling keeps the figure pulling until the next step that isn't a scroll (Henwei, 2026-12-11: "keep it in
+scroll animation until it has found the gear"): Pull loops instead of going back to idle, the idle asked for
+while the loop reads the screen doesn't stop it, and the next scroll at the same spot and the same way goes
+on with the pull already playing (no restart), timed to its next act frame. Each pull started finishes
+before the figure walks off, like any click.
+
 Positions are game-picture pixels; the figure's place is the top-left corner of its frame.
 """
 
@@ -33,6 +39,7 @@ KINDS = {"click": "tap", "tap": "tap", "pick": "pick", "press": "press", "confir
          "scroll": "pull", "scroll_down": "pull", "scroll_up": "pull", "pull": "pull", "drag": "pull",
          "type": "type", "point": "point", "move": "idle"}
 MOODS = ("idle", "think", "cheer", "confused")
+SCROLLS = ("scroll", "scroll_down", "scroll_up")
 
 
 @dataclass
@@ -45,7 +52,8 @@ class Segment:
     flip: bool
     rate: float | None = None  # times the animation's own fps (None: the player's speed)
     reverse: bool = False
-    loop: bool = False  # a one-off animation played over and over (`repeat`)
+    loop: bool = False  # a one-off animation played over and over (`repeat`, scrolling)
+    until: float | None = None  # an open loop isn't cut before this (the pull of the last scroll ends)
 
 
 @dataclass(frozen=True)
@@ -123,6 +131,8 @@ class Player:
             self._segments.pop(0)  # long gone
         last = self._segments[-1]
         free = max(now, last.t0 if last.t1 is None else last.t1)
+        if last.t1 is None and last.until is not None:
+            free = max(free, last.until)
         if last.t1 is None:
             if free <= last.t0:
                 self._segments.pop()
@@ -135,6 +145,27 @@ class Player:
             seg.rate = self.speed  # every animation plays at the speed its timing was planned with
         self._segments.append(seg)
         return seg
+
+    @staticmethod
+    def _scrolling(seg: Segment | None) -> bool:
+        """The open Pull loop that scrolling leaves playing."""
+        return seg is not None and seg.anim == "pull" and seg.loop and seg.t1 is None
+
+    def _keep_scrolling(self, x: float, y: float, reverse: bool, ref: int, now: float) -> float | None:
+        """Another scroll at the spot the figure is already pulling at, the same way: go on with that pull and
+        return the seconds until its next act frame (None: not the case, plan it afresh)."""
+        last = self._segments[-1] if self._segments else None
+        if not self._scrolling(last) or last.reverse != reverse:
+            return None
+        if math.dist(self._origin_for(x, y, "pull", ref, last.flip), last.p1) >= 1:
+            return None
+        a = self.pack.animation("pull")
+        per_frame = 1 / (a.fps * last.rate)
+        act = ref if not reverse else a.frames - 1 - ref
+        n = max(0, math.ceil(((now - last.t0) / per_frame - act) / a.frames - 1e-9))
+        at = last.t0 + (act + n * a.frames) * per_frame
+        last.until = max(last.until or 0.0, last.t0 + (n + 1) * a.frames * per_frame)  # this pull finishes
+        return max(0.0, at - now)
 
     def _then_idle(self, t: float, at: tuple[float, float], flip: bool) -> None:
         """After a one-off animation: idle on the spot, lined up so the figure doesn't jump."""
@@ -149,6 +180,10 @@ class Player:
         ref = self._ref_frame(anim)
         with self._lock:
             now = self.clock()
+            if kind in SCROLLS:
+                more = self._keep_scrolling(x, y, reverse, ref, now)
+                if more is not None:
+                    return more
             free, here, flip_now = self._cut(now)
             if here is None:  # the first spot: it appears there
                 flip = self._facing(x, y, anim, ref, False)
@@ -181,8 +216,11 @@ class Player:
                 self._add(Segment(anim, t, None, end, end, flip))
                 return max(0.0, t + self._seconds(anim, a.frames - 1) - now)
             done = t + self._seconds(anim, a.frames)
-            self._add(Segment(anim, t, done, end, end, flip, reverse=reverse))
-            self._then_idle(done, end, flip)
+            if kind in SCROLLS:  # pulls on until the next step that isn't a scroll
+                self._add(Segment(anim, t, None, end, end, flip, reverse=reverse, loop=True, until=done))
+            else:
+                self._add(Segment(anim, t, done, end, end, flip, reverse=reverse))
+                self._then_idle(done, end, flip)
             act = ref if not reverse else a.frames - 1 - ref
             return max(0.0, t + self._seconds(anim, act) - now)
 
@@ -197,6 +235,8 @@ class Player:
             last = self._segments[-1] if self._segments else None
             if loops and last is not None and last.anim == name and last.t1 is None:
                 return  # already playing or planned (the loops are asked for on every look): don't restart it
+            if name == "idle" and self._scrolling(last):
+                return  # the look between two scrolls: keep pulling until the gear is found
             free, here, flip = self._cut(now)
             if here is None:
                 return  # nowhere to stand yet
@@ -236,7 +276,7 @@ class Player:
     def busy_until(self) -> float | None:
         """When the last one-off animation planned ends (None: nothing planned)."""
         with self._lock:
-            ends = [s.t1 for s in self._segments if s.t1 is not None]
+            ends = [e for s in self._segments for e in (s.t1, s.until) if e is not None]
             return max(ends) if ends else None
 
     # -- what to draw --
