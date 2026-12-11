@@ -342,7 +342,64 @@ def test_the_fingertip_is_on_the_spot_on_the_click_frame(placeholder, kind, anim
     start = clock.t - (a.act if kind != "scroll_up" else a.frames - 1 - a.act) / (a.fps * speed)
     last = pl.pose(start + length - 0.001)
     assert last.anim == anim and last.index == (a.frames - 1 if kind != "scroll_up" else 0)
-    assert pl.pose(start + length + 0.001).anim == "idle"
+    # a click goes back to idle; scrolling pulls on until the next step that isn't a scroll
+    assert pl.pose(start + length + 0.001).anim == ("pull" if kind.startswith("scroll") else "idle")
+
+
+def test_scrolling_keeps_pulling_until_the_gear_is_found(chibi):
+    """Henwei 2026-12-11: no idle between two scrolls; the pull goes on until the found item is picked."""
+    pl, clock = chibi
+    a = pl.pack.animation("pull")
+    period = a.frames / a.fps
+    _act(pl, clock, 700, 400, "click")
+    clock.t += 1
+    _act(pl, clock, 900, 500, "scroll_down")
+    start = clock.t - a.act / a.fps
+    for t in (0.6, 1.3, 2.9):  # the loop reads the screen meanwhile, and asks for idle on every look
+        pl.mood("idle")
+        assert pl.pose(start + t).anim == "pull"
+    clock.t = start + 1.3  # the next scroll at the same spot: no restart, the next act frame of the pull
+    delay = pl.go(900, 500, "scroll_down")
+    assert delay == pytest.approx(start + 3 * period + a.act / a.fps - clock.t)
+    clock.t += delay
+    assert pl.pose().index == a.act
+    tip = pl.tip()
+    assert abs(tip[0] - 900) <= 0.5 and abs(tip[1] - 500) <= 0.5
+    assert pl.pose(clock.t + 3).anim == "pull"
+    # found: the pull playing finishes, then it walks to the item and picks it
+    end_of_pull = start + 4 * period
+    pl.go(1000, 400, "pick")
+    assert pl.pose(end_of_pull - 0.01).anim == "pull"
+    assert pl.pose(end_of_pull + 0.01).anim == "walk"
+    assert pl.busy_until > end_of_pull
+
+
+def test_scrolling_the_other_way_or_elsewhere_starts_a_new_pull(chibi):
+    pl, clock = chibi
+    a = pl.pack.animation("pull")
+    _act(pl, clock, 900, 500, "scroll_down")
+    clock.t += 1
+    delay = _act(pl, clock, 900, 500, "scroll_up")  # a new pull, played backwards, starts at once
+    assert delay == pytest.approx((a.frames - 1 - a.act) / a.fps)
+    pose = pl.pose()
+    assert pose.anim == "pull" and pose.index == a.act
+    seg = pl._segments[-1]
+    assert seg.reverse and seg.loop and seg.t1 is None
+    clock.t += 1
+    _act(pl, clock, 300, 200, "scroll_up")  # another list: walks there first
+    assert pl.tip() == pytest.approx((300, 200), abs=0.5)
+
+
+def test_think_and_a_stop_still_end_the_pull(chibi):
+    pl, clock = chibi
+    _act(pl, clock, 900, 500, "scroll_down")
+    clock.t += 2
+    pl.mood("think")
+    assert pl.pose(clock.t + 0.01).anim == "think"
+    _act(pl, clock, 900, 500, "scroll_down")
+    clock.t += 2
+    pl.mood("confused")
+    assert pl.pose(clock.t + 0.01).anim == "confused"
 
 
 def test_the_first_spot_needs_no_walk(chibi):
