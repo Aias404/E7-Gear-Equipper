@@ -263,3 +263,15 @@ def test_a_swapped_figure_is_always_drawn_again():
         before = made[0].scene.picture(1493, 840, clock.t)[0]
         h.apply({**h.cfg, "pack": "peira-test"})  # the same frames: only the figure differs
         assert made[0].scene.picture(1493, 840, clock.t)[0] != before
+
+
+def test_a_figure_swapped_during_a_mood_plays_that_mood():
+    _install()
+    h, made, clock = _helper()
+    with h.session():
+        h.go(400, 300, "tap")
+        clock.t += 5
+        h.mood("confused")
+        clock.t += 0.05
+        h.apply({**h.cfg, "pack": "peira-test"})
+        assert made[0].scene.player.pose().anim == "confused"

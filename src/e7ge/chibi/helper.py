@@ -412,6 +412,9 @@ class RunHelper:
             busy = old.busy_until
             if self.holding:
                 new.repeat("cheer")
+            elif self._last_go is None and self._last_mood in ("cheer", "confused", "think") and busy is not None \
+                    and busy > old.clock():
+                new.mood(self._last_mood)
             elif self._last_go is not None and busy is not None and busy > old.clock():
                 new.go(*self._last_go)  # mid-trip or mid-click: the new figure goes on to the same spot
             scene.use(new, getattr(ov, "_stop", None))
@@ -475,6 +478,8 @@ class RunHelper:
             if name in ("cheer", "confused") and self._last_mood == name:
                 return  # asked again with nothing in between (a hero's end, then the run's): play it once
             self._last_mood = name
+            if name != "idle":
+                self._last_go = None  # a figure swapped now plays the mood, not the last click again
             ov.scene.mood(name)
             self._sync()
         except Exception:  # noqa: BLE001  never stops a run

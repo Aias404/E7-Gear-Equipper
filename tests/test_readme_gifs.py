@@ -17,7 +17,8 @@ from e7ge.chibi.player import Player  # noqa: E402
 def test_the_run_picks_three_pieces_changes_once_and_cheers():
     pack = Pack.load(readme_gifs.PACK, "stickman")
     clock, events = [0.0], []
-    player = Player(pack, clock=lambda: clock[0], width=readme_gifs.W, height=readme_gifs.H, size=1.6)
+    player = Player(pack, clock=lambda: clock[0], width=readme_gifs.W, height=readme_gifs.H + readme_gifs.FLOOR,
+                    size=readme_gifs.SIZE)
     state, last = readme_gifs.Run(), 0.0
     dialog_seen = False
     for wake in readme_gifs.plan_run(player, clock, events):
