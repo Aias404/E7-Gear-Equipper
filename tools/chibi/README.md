@@ -8,6 +8,7 @@ tools/chibi/
   rig.py               parts + rig.json -> pack (pack.json + one PNG strip per animation), previews
   animations.py        the fourteen animations, as keyframes
   render_parts.mjs     SVG parts sheet -> one PNG per part (only for the placeholder and the effects)
+  readme_gifs.py       the README's GIFs of the stickman (docs/images/equip-animated.gif, stickman-moves.gif)
   stickman/            the figure the app ships: draw.py (draws parts/), rig.json, with elbows and knees
   placeholder/         the hooded stand-in the app shipped before: parts.svg, rendered parts/, rig.json
   fx/                  effects and props any chibi gets: fx.svg, rendered parts/, fx.json
@@ -38,6 +39,17 @@ node tools/chibi/render_parts.mjs tools/chibi/fx/fx.svg tools/chibi/fx/parts 4
 
 Then rebuild the stickman pack. `tests/test_chibi_rig.py` checks that the committed `pack.json` is what the
 rig makes, so a change to the animations or the rig without a rebuild fails the tests.
+
+## The README's GIFs
+
+```bash
+py -3.15 tools/chibi/readme_gifs.py            # writes docs/images/equip-animated.gif and stickman-moves.gif
+```
+
+`equip-animated.gif` plays an Equip run with the app's own player (`e7ge.chibi.player`, a made-up clock), so
+trips, timing and click spots are a real run's; the Manage Equipment screen behind it is a sketch drawn with
+plain shapes at the reader's measured positions (`reader/gearlist.py`). No game picture or hero art: the repo is
+public. Run it again after changing the stickman or the player.
 
 ## A character (rig.json)
 
