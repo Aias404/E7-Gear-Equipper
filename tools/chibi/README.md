@@ -47,7 +47,8 @@ py -3.15 tools/chibi/readme_gifs.py            # writes docs/images/equip-animat
 ```
 
 `equip-animated.gif` plays an Equip run with the app's own player (`e7ge.chibi.player`, a made-up clock), so
-trips, timing and click spots are a real run's; the Manage Equipment screen behind it is a sketch drawn with
+trips, timing and click spots are a real run's (the pull stands still between scrolls while the app reads, as
+`pause_scroll` does in a run); the Manage Equipment screen behind it is a sketch drawn with
 plain shapes at the reader's measured positions (`reader/gearlist.py`). No game picture or hero art: the repo is
 public. Run it again after changing the stickman or the player.
 

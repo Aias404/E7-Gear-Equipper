@@ -180,9 +180,14 @@ def plan_run(player: Player, clock: list, events: list):
         if scrolls:
             say(f"{slot}: scrolling to the planned piece")
         for _ in range(scrolls):
+            # as the app's loop: the wheel step lands on the pull's act frame, the list moves, the next look
+            # finds it still and the pull stands still (`pause_scroll`) while the app reads and decides
             mid = gearlist.GRID_X0 + gearlist.COL_PITCH * 2.5
-            yield from go(mid, (gearlist.GRID_TOP + gearlist.GRID_BOTTOM) / 2, "scroll_down", scroll,
-                          dwell=0.25)
+            acted = clock[0] + player.go(mid * S, (gearlist.GRID_TOP + gearlist.GRID_BOTTOM) / 2 * S, "scroll_down")
+            at(acted, scroll)
+            yield acted + 0.3
+            player.pause_scroll()
+            yield clock[0] + 0.5
         x0, y0, x1, y1 = cell_box(row, col, scrolls)
         say(f"{slot}: picks it, checks its stats")
         yield from go((x0 + x1) / 2, (y0 + y1) / 2 + 10, "pick", pick(slot, (row, col)), dwell=0.7)
