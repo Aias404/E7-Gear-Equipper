@@ -16,6 +16,12 @@ step), and put back on any stop, on hand over, and when the session ends (`e7ge.
 If the overlay can't be made (not Windows, an old Windows, a broken pack), the run goes on without the
 chibi and with the arrow: `go` then returns 0 and nothing waits for it. Settings (`chibi` in settings.json):
 `on` (off by default), `pack`, `size`, `speed`, `dashAt`.
+
+Settings changed while a run goes reach it at once (`apply`; Henwei, 2026-12-11: a pack picked mid-run
+only showed after the run was stopped): another pack or size swaps the figure where it stands, speed and
+walk/dash distance count from the next step, Normal mouse closes the overlay and gives the arrow back,
+Animated opens it. A run's helper is made even while the setting says Normal (`for_run`, `on` False), so
+switching to Animated mid-run has a helper to turn on.
 """
 
 from __future__ import annotations
@@ -122,22 +128,28 @@ def _pack(ident: str):
         return chosen, problem
 
 
+def make_player(chosen, cfg: dict, width: int, height: int, clock=time.monotonic):
+    """The chibi's player for these settings (`settings_of`) and this pack."""
+    from .player import Player
+
+    return Player(chosen, clock=clock, width=width, height=height, size=cfg["size"], speed=cfg["speed"],
+                  dash_at=cfg["dashAt"])
+
+
 def overlay_maker(cfg: dict):
     """A function that makes and starts the chibi's overlay window for these settings (Windows only)."""
 
     def make():
         from e7ge import overlay, screen
 
-        from .player import BASE_WIDTH, ChibiScene, Player
+        from .player import BASE_WIDTH, ChibiScene
 
         chosen, problem = _pack(cfg.get("pack") or "")
         try:
             w, h = screen.window_size()
         except Exception:  # noqa: BLE001  the game isn't open yet: the overlay sets the size each frame
             w, h = BASE_WIDTH, 840
-        scene = ChibiScene(Player(chosen, width=w, height=h, size=cfg["size"], speed=cfg["speed"],
-                                  dash_at=cfg["dashAt"]))
-        ov = overlay.Overlay(scene=scene).start()
+        ov = overlay.Overlay(scene=ChibiScene(make_player(chosen, cfg, w, h))).start()
         ov.pack_problem = problem
         return ov
 
@@ -145,11 +157,18 @@ def overlay_maker(cfg: dict):
 
 
 def from_settings(settings: dict | None):
-    """A RunHelper when the chibi is turned on, else None."""
+    """A RunHelper when the chibi is turned on, else None (the app's own one-off clicks)."""
     cfg = settings_of(settings)
     if not cfg["on"]:
         return None
-    return RunHelper(overlay_maker(cfg), pack=cfg["pack"])
+    return for_run(settings)
+
+
+def for_run(settings: dict | None):
+    """The helper of an equip run: made whether the chibi is on or off, so the settings page can turn it on
+    or off, or change its pack, size and speed, while the run goes (`RunHelper.apply`)."""
+    cfg = settings_of(settings)
+    return RunHelper(overlay_maker(cfg), pack=cfg["pack"], on=cfg["on"], cfg=cfg, remake=overlay_maker)
 
 
 class RunHelper:
@@ -157,10 +176,21 @@ class RunHelper:
     `status` and a `scene` with `mood` and `player`); it is called when the outermost session opens."""
 
     def __init__(self, make_overlay, pack: str = "", linger: float = LINGER, clock=time.monotonic,
-                 cursor=None, later=None, mouse=None, f12=None, spawn=None, sleep=time.sleep):
+                 cursor=None, later=None, mouse=None, f12=None, spawn=None, sleep=time.sleep,
+                 on: bool = True, cfg: dict | None = None, remake=None, load=None, worker=None):
         from e7ge import cursor as system_cursor
 
         self._make, self.pack = make_overlay, pack
+        # the settings (`settings_of`), and changes to them while the run goes (`apply`): `remake(cfg)` gives
+        # a new `make_overlay` for them, `load(pack id)` the (pack, problem); `worker(fn)` runs fn on a thread
+        self.on = bool(on)
+        self.cfg = settings_of({"chibi": cfg}) if cfg is not None else None
+        self._remake, self._load = remake, load or _pack
+        self._worker = worker or (lambda fn: threading.Thread(target=fn, name="e7ge-chibi-apply",
+                                                              daemon=True).start())
+        self._pending = None  # the latest settings not applied yet (the sliders send one change after another)
+        self._applying = False
+        self._pending_lock = threading.Lock()
         self.linger, self.clock = linger, clock
         self._cursor = cursor or system_cursor
         # how the overlay is closed after its last mood: a timer thread (tests run it at once)
@@ -197,8 +227,11 @@ class RunHelper:
             old, self._lingering = self._lingering, None
             if old is not None:  # a resume right after a run: never two chibis at once
                 old.close()
+            if not self.on:  # Normal mouse: no chibi until the settings say Animated (`apply`)
+                self.overlay = None
+                return
             try:
-                self.overlay = self._make()
+                self.overlay = self._new_overlay()
                 self.opened += 1
                 self.error = getattr(self.overlay, "pack_problem", None)
             except Exception as e:  # noqa: BLE001  the run goes on without the chibi
@@ -258,6 +291,8 @@ class RunHelper:
                 self._sleep(HOLD_POLL)
                 if self._depth > 0 or self.overlay is not None or _run_count() != run:
                     break  # a new run (this helper's or another's) takes over
+                if not self.on:
+                    break  # set to Normal mouse meanwhile
                 # never a hidden arrow without the chibi to show for it: the game no longer in front (the
                 # overlay hides then), the game closed, or drawing broke
                 if getattr(ov, "error", None) or not getattr(ov, "shown", True):
@@ -288,6 +323,93 @@ class RunHelper:
         with self._lock:
             if self._lingering is ov:
                 self._lingering = None
+
+    def _new_overlay(self):
+        make = self._remake(self.cfg) if self._remake is not None and self.cfg is not None else self._make
+        return make()
+
+    # -- settings changed while the run goes --
+    def apply(self, cfg: dict) -> None:
+        """New chibi settings (`settings_of`), from the settings page. Applied on a thread of its own (a pack
+        read for the first time takes a moment), the latest one wins."""
+        cfg = settings_of({"chibi": cfg})
+        with self._pending_lock:
+            self._pending = cfg
+            if self._applying:
+                return
+            self._applying = True
+        try:
+            self._worker(self._apply_pending)
+        except Exception:  # noqa: BLE001  no thread: the next run reads the settings anyway
+            with self._pending_lock:
+                self._applying = False
+
+    def _apply_pending(self) -> None:
+        while True:
+            with self._pending_lock:
+                cfg, self._pending = self._pending, None
+                if cfg is None:
+                    self._applying = False
+                    return
+            try:
+                self._apply_now(cfg)
+            except Exception as e:  # noqa: BLE001  never stops a run
+                self.error = str(e) or repr(e)
+
+    def _apply_now(self, cfg: dict) -> None:
+        with self._lock:
+            self.cfg, self.on, self.pack = cfg, cfg["on"], cfg["pack"]
+            live = self._depth > 0
+            # the run's chibi, or the one cheering after a finished run
+            ov = self.overlay if live else (self._lingering if self.holding else None)
+        if not cfg["on"]:  # Normal mouse: the chibi goes, the arrow comes back (a cheer: `_hold` ends it)
+            self.error = None
+            if live and ov is not None:
+                with self._lock:
+                    if self.overlay is ov:
+                        self.overlay = None
+                    self._sync()
+                ov.close()
+            return
+        if ov is not None:
+            self._restyle(ov, cfg)
+            return
+        if not live:
+            return  # the next run reads the settings
+        try:
+            made = self._new_overlay()  # outside the lock: the run's steps go on meanwhile
+        except Exception as e:  # noqa: BLE001  the run goes on without the chibi
+            self.error = str(e) or repr(e)
+            return
+        with self._lock:
+            if self._depth > 0 and self.overlay is None and self.on:
+                self.overlay, made = made, None
+                self.opened += 1
+                self._last_mood = None
+                self.error = getattr(self.overlay, "pack_problem", None)
+                self._sync()
+        if made is not None:  # the run ended, or Normal again, meanwhile
+            made.close()
+
+    def _restyle(self, ov, cfg: dict) -> None:
+        """Another pack or size: a new figure where the old one stands; speed and dash distance: from the
+        next step on."""
+        scene = getattr(ov, "scene", None)
+        old = getattr(scene, "player", None)
+        if old is None or not hasattr(old, "pack") or not hasattr(scene, "use"):
+            return
+        chosen, problem = self._load(cfg["pack"])
+        if chosen is old.pack and abs(old.size - max(0.25, cfg["size"])) < 1e-9:
+            old.retime(cfg["speed"], cfg["dashAt"])
+        else:
+            new = make_player(chosen, cfg, old.width, old.height, clock=old.clock)
+            tip = old.tip()
+            if tip is not None:
+                new.place(*tip)
+            if self.holding:
+                new.repeat("cheer")
+            scene.use(new, getattr(ov, "_stop", None))
+        self.error = problem
 
     @contextmanager
     def session(self):
@@ -360,7 +482,7 @@ class RunHelper:
 
     def status(self) -> dict:
         ov = self.overlay
-        out = {"on": True, "shown": ov is not None, "error": self.error, "arrowHidden": self.hidden,
+        out = {"on": self.on, "shown": ov is not None, "error": self.error, "arrowHidden": self.hidden,
                "cheering": self.holding}
         if ov is not None:
             try:
