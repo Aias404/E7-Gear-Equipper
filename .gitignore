@@ -10,6 +10,9 @@ autosave.json
 *-export.json
 *.png
 !docs/images/*.png
+# The chibi rig's parts and the placeholder pack the app ships
+!tools/chibi/**/*.png
+!src/e7ge/chibi/**/*.png
 # Your own reference pictures (e.g. for the chibi helper); never committed
 /images/
 # Personal notes for Claude Code

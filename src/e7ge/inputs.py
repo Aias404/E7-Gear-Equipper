@@ -15,6 +15,18 @@ Once stopped, every further call raises `Stopped` until `begin()` is called agai
 
 Dry run (the default) sends nothing: every step is only written to `log`.
 
+A presenter (optional, e.g. `overlay.Overlay` or the chibi's `chibi.helper.RunHelper`) is shown each
+spot first: `presenter.go(x, y, kind)` gets game-picture pixels and the step's kind before the cursor
+moves there, in dry runs too, and returns how many seconds to wait (waited with `wait()`, so F12
+and the mouse still stop the run meanwhile). The kind says what the step is for, so the chibi can play
+the matching animation: "move", "click", "drag", "scroll_down"/"scroll_up", "type", and what the caller
+names for a click ("pick" a gear item, "press" Change, "confirm" the dialog, "tap" anything else). A click
+or scroll is sent `pause` s after the wait, so the wait is that much shorter: the button goes down on the
+animation's click frame. Live, `presenter.active(on, at)` (if it has one) is told when this layer takes
+the mouse (`begin`, with where the cursor is in game pixels) and when it lets go (`end`, `hand_over`,
+`reset`, and any stop, right away), which is when the chibi hides and restores the real arrow.
+It only draws; a presenter that fails is ignored.
+
 Windows only for real input (ctypes, standard library). Tests use `FakeBackend`.
 """
 
@@ -47,6 +59,7 @@ class Stopped(InputError):
         "mouse_moved": "Stopped: you moved the mouse.",
         "not_in_front": "Stopped: Epic Seven isn't the window in front.",
         "window_gone": "Stopped: the Epic Seven window is gone or minimised.",
+        "page": "Stopped from the page.",
     }
 
     def __init__(self, reason: str):
@@ -222,8 +235,10 @@ class Input:
     dry_run (default True) sends nothing and only logs. `log` holds one dict per step."""
 
     def __init__(self, backend=None, dry_run: bool = True, stop_key: str = "f12",
-                 sleep=time.sleep, clock=time.monotonic, pause: float = PAUSE, watch: bool = True):
+                 sleep=time.sleep, clock=time.monotonic, pause: float = PAUSE, watch: bool = True,
+                 presenter=None):
         self.backend = backend if backend is not None else Win32Backend()
+        self.presenter = presenter
         self.dry_run, self.stop_vk = dry_run, VK[stop_key.lower()]
         self.sleep, self.clock, self.pause, self.watch = sleep, clock, pause, watch
         self.log: list = []
@@ -237,14 +252,38 @@ class Input:
     # -- starting and stopping --
 
     def begin(self) -> "Input":
+        if self.stopped is not None and self._thread is not None:
+            self._thread.join(timeout=1)  # a watcher that saw the stop is ending: let it, a new one starts below
         self.stopped, self._paused = None, False
         self._expected = self.backend.cursor()
         self._running = True
-        if self.watch:
+        if not self.dry_run:  # before the watcher: a stop it sees right away must find the arrow taken
+            self._active(True, self._game_point(self._expected))
+        # A several-heroes run begins again for each hero: one watcher is enough (a stopped one has ended)
+        if self.watch and (self._thread is None or not self._thread.is_alive()):
             self._thread = threading.Thread(target=self._watch, name="e7ge-input-watch", daemon=True)
             self._thread.start()
         self._note("begin")
         return self
+
+    def _active(self, on: bool, at=None) -> None:
+        """Tell the presenter whether this layer has the mouse (the chibi hides the arrow meanwhile)."""
+        fn = getattr(self.presenter, "active", None)
+        if fn is None:
+            return
+        try:
+            fn(on, at)
+        except Exception:  # noqa: BLE001  the picture must never stop the input
+            pass
+
+    def _game_point(self, screen_xy):
+        """A screen point in game-picture pixels, or None when it isn't over the game."""
+        try:
+            ox, oy, w, h = self.backend.client_rect()
+        except Exception:  # noqa: BLE001
+            return None
+        x, y = screen_xy[0] - ox, screen_xy[1] - oy
+        return (x, y) if 0 <= x < w and 0 <= y < h else None
 
     def hand_over(self) -> None:
         """Hand the mouse to the user (e.g. to press Change themselves): until begin(), moving the
@@ -254,6 +293,7 @@ class Input:
             self._thread.join(timeout=1)
             self._thread = None
         self._expected, self.stopped, self._paused = None, None, True
+        self._active(False)
         self._note("hand_over")
 
     def reset(self) -> None:
@@ -265,6 +305,7 @@ class Input:
 
     def end(self) -> None:
         self._running = False
+        self._active(False)
         if self._thread is not None:
             self._thread.join(timeout=1)
             self._thread = None
@@ -280,6 +321,7 @@ class Input:
         """Stop from outside (e.g. a Stop button on the page)."""
         if self.stopped is None:
             self.stopped = Stopped(reason)
+            self._active(False)  # the arrow back right away, before the run has even noticed
 
     def _watch(self):
         while self._running and self.stopped is None:
@@ -356,6 +398,20 @@ class Input:
                 self.stop("cursor_misplaced")
                 raise InputError(f"The cursor went to {got}, not {(sx, sy)}: display scaling may be off.")
 
+    def _present(self, x, y, kind: str, lead: float = 0.0) -> None:
+        """Show the presenter the spot (game pixels) and wait as long as it asks, less `lead`: the time
+        the step itself takes before it sends anything (so a click lands on the animation's click frame)."""
+        if self.presenter is None:
+            return
+        self._started()
+        try:
+            delay = float(self.presenter.go(x, y, kind) or 0)
+        except Exception:  # noqa: BLE001  the picture must never stop the input
+            delay = 0.0
+        delay = min(delay, 5.0) - lead
+        if delay > 0:
+            self.wait(delay)
+
     def _release(self):
         if not self.dry_run:
             with self._lock:
@@ -364,11 +420,14 @@ class Input:
     def move(self, x, y) -> None:
         sx, sy = self.to_screen(x, y)
         self._note("move", x=x, y=y, screenX=sx, screenY=sy)
+        self._present(x, y, "move")
         self._move_to(sx, sy)
 
-    def click(self, x, y) -> None:
+    def click(self, x, y, kind: str = "click") -> None:
+        """Left click. `kind` is only for the presenter: pick, press, confirm, tap (see the module docstring)."""
         sx, sy = self.to_screen(x, y)
-        self._note("click", x=x, y=y, screenX=sx, screenY=sy)
+        self._note("click", x=x, y=y, screenX=sx, screenY=sy, kind=kind)
+        self._present(x, y, kind, lead=self.pause)
         self._move_to(sx, sy)
         self.wait(self.pause)
         if self.dry_run:
@@ -384,6 +443,7 @@ class Input:
         """Mouse wheel over a point. Positive notches scroll the list down (wheel towards you)."""
         sx, sy = self.to_screen(x, y)
         self._note("scroll", x=x, y=y, screenX=sx, screenY=sy, notches=notches)
+        self._present(x, y, "scroll_down" if notches > 0 else "scroll_up", lead=self.pause)
         self._move_to(sx, sy)
         step = -WHEEL_DELTA if notches > 0 else WHEEL_DELTA
         for _ in range(abs(int(notches))):
@@ -396,6 +456,7 @@ class Input:
         """Press at one point, move in small steps to another, release."""
         a, b = self.to_screen(x0, y0), self.to_screen(x1, y1)
         self._note("drag", x=x0, y=y0, toX=x1, toY=y1, screenX=a[0], screenY=a[1], duration=duration)
+        self._present(x0, y0, "drag", lead=self.pause)
         self._move_to(*a)
         self.wait(self.pause)
         if self.dry_run:
@@ -411,12 +472,15 @@ class Input:
         finally:
             self._release()
 
-    def type_text(self, text: str) -> None:
-        """Type a hero name into the game's search box (letters, digits and a few marks only)."""
+    def type_text(self, text: str, at=None) -> None:
+        """Type a hero name into the game's search box (letters, digits and a few marks only).
+        `at`: where the box is (game pixels), for the presenter only; the box must have the focus already."""
         if not TEXT.fullmatch(text or ""):
             raise InputError(f"Won't type {text!r}: only hero names can be typed.")
         self._started()
         self._note("type", text=text)
+        if at is not None:
+            self._present(at[0], at[1], "type")
         for ch in text:
             self.check()
             if not self.dry_run:

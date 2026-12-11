@@ -332,21 +332,24 @@ function gameCheck(hero) {
     : w
     ? `<button type="button" id="watchStop" class="watching" title="Stop reading the game screen">■ Stop</button>`
     : `${q && q.st && q.st.canResume ? `<button type="button" id="equipResume" class="primary" title="Go on from where it stopped; finished slots are left alone">▶ Resume</button>` : ""}
-       <button type="button" id="equipLive" class="${q && q.st && q.st.canResume ? "" : "primary"}" title="The app clicks in the game and equips the planned gear, slot by slot, checking each item's stats before pressing Change. Open the hero's Manage Equipment screen first. F12 or moving the mouse stops it.">Equip</button>
-       <button type="button" id="equipGuide" title="Shows each step (tab, sort, scroll, item, Change); you click in the game and the app checks it. It never clicks.">Guide me</button>
-       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back what ${esc(hero.displayName)} wore before. Pieces from other heroes go to the inventory.">↩ Undo</button>` : ""}
+       <button type="button" id="equipLive" class="${q && q.st && q.st.canResume ? "" : "primary"}" title="The app clicks in the game: it finds the hero from any screen (the lobby, the hero list or Manage Equipment), then equips the planned gear, checking each item's stats before pressing Change. F12 or moving the mouse stops it.">Equip</button>
+       <button type="button" id="equipGuide" title="Open the hero's Manage Equipment screen first. Shows each step (tab, sort, scroll, item, Change); you click in the game and the app checks it. It never clicks.">Guide me</button>
+       ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back what ${esc(hero.displayName)} wore before, from any screen like Equip. Pieces from other heroes go to the inventory.">↩ Undo</button>` : ""}
        <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""} title="Reads the game window once: where the planned item of the open tab is, and whether the selected item is the right one. It never clicks.">Read screen</button>`;
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
     : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
   return `<section class="game-check"><div class="game-check-head"><h2 class="box-title">Equip in game</h2>
-    <span class="game-check-buttons">${buttons}</span></div><div class="read-body">${gameCheckBody(hero)}</div>
+    <span class="game-check-buttons">${buttons}</span></div>
+    ${q && q.running ? "" : `<div class="mouse-line">${mouseToggle()}</div>`}<div class="read-body">${gameCheckBody(hero)}</div>
     ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the next click marked">` : ""}</section>`;
 }
 
 function equipBody(q) {
   const st = q.st || {};
   const live = st.mode === "live";
-  const head = `<div class="read-when">${st.undo ? "Undoing" : live ? "Equipping" : "Guide: you click, the app checks"} · F12 stops</div>`;
+  const what = st.undo ? "Undoing" : live ? "Equipping" : "Guide: you click, the app checks";
+  const finding = live && st.phase === "finding" && st.running;
+  const head = `<div class="read-when">${finding ? `Finding ${esc(st.hero || "the hero")} in the game` : what} · F12 stops</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
   const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
@@ -361,7 +364,7 @@ function equipBody(q) {
     return `<span>${s} ${m}</span>`;
   }).join("")}</div>`;
   const log = (st.log || []).slice(-8).reverse().map((l) =>
-    `<li>${l.slot === "all" ? "" : esc(l.slot) + ": "}${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
+    `<li>${!l.slot || l.slot === "all" ? "" : esc(l.slot) + ": "}${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
   const learned = st.notchesPerRow ? "" : "";
   return head + now + err + resume + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
 }
@@ -386,7 +389,8 @@ function gameCheckBody(hero) {
     return `<div class="read-when">Read ${slot} at ${esc(r.at)}.</div>${resultBlock(res, hero)}
       <a href="/screens/${encodeURIComponent(res.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(res.image)}" alt="The game screen as read, with the planned item marked"></a>`;
   }
-  return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game first.</div>`;
+  if (!hero.unitId) return `<div class="note">Open <b>${esc(hero.name)}</b>'s Manage Equipment screen in the game first (it isn't in your last gear load, so the app can't look for it).</div>`;
+  return `<div class="note"><b>Equip</b> finds <b>${esc(hero.name)}</b> from any screen in the game. For <b>Guide me</b> and <b>Read screen</b>, open its Manage Equipment screen first.</div>`;
 }
 
 // Watch mode saves the frames around each change (a dialog, Change turning grey, an equip) for checking later.
@@ -736,6 +740,7 @@ function renderFleet() {
         : `<button type="button" id="fleetStart" class="primary" ${picked.length ? "" : "disabled"} title="${picked.length ? "The app clicks in the game: it goes to each ticked hero and equips the planned gear. F12 or moving the mouse stops it." : "Tick at least one hero first"}">Start (${picked.length})</button>`}
       <button type="button" id="fleetAll" ${running || !heroes.length ? "disabled" : ""} title="Equip every hero in the list">Tick all</button>
       <button type="button" id="fleetNone" ${running || !heroes.length ? "disabled" : ""} title="Untick everyone, then tick only the heroes you want">Untick all</button>
+      ${running ? "" : mouseToggle()}
     </div>
     ${run}${list}${skippedNote}`;
   if (running) updateFleetFrame();
@@ -869,6 +874,64 @@ async function moveTo(body) {
   } catch (err) { showMessage(err.message); }
 }
 
+// ---- the mouse during runs: normal arrow or the animated helper (settings chibi.on) ----
+function figureName() {
+  const f = state.overview.chibiFigure || {};
+  return f.builtin || !f.name ? "the stickman" : f.name;  // the stickman: the figure the app ships
+}
+function mouseToggle() {
+  const on = !!(state.overview.chibi && state.overview.chibi.on);
+  const f = state.overview.chibiFigure || {};
+  const btn = (animated, label, tip) => `<button type="button" data-mouse="${animated ? "animated" : "normal"}" class="${on === animated ? "on" : ""}" aria-pressed="${on === animated}" title="${esc(tip)}">${label}</button>`;
+  return `<span class="seg mouse-mode" role="group" aria-label="Mouse during runs">${btn(false, "Normal mouse", "During runs the app moves your normal arrow and clicks with it. Also switches a run that is going.")}${btn(true, "Animated", `During runs ${figureName()} walks to each spot and clicks, and the arrow is hidden while the app has the mouse.${f.problem ? " " + f.problem : ""} Also switches a run that is going.`)}</span>`;
+}
+async function setMouseMode(animated) {
+  if (!!(state.overview.chibi && state.overview.chibi.on) === animated) return;
+  try {
+    setOverview(await call("/api/settings", { chibi: { on: animated } }));
+  } catch (err) { showMessage(err.message); }
+}
+function mouseSetting() {
+  const f = state.overview.chibiFigure || {};
+  return `<div class="setting"><h3>Mouse during runs</h3>
+    <p>${state.overview.chibi && state.overview.chibi.on
+      ? `Animated: ${figureName() === "the stickman" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
+      : "Normal: the app moves your arrow and clicks with it."} Changes here also reach a run that is going.</p>
+    ${f.problem ? `<p class="warn">${esc(f.problem)} The stickman is used instead.</p>` : ""}
+    ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div>`;
+}
+// The animated figure's size, speed and walk/dash cut-off (settings chibi.size, .speed, .dashAt; null dashAt =
+// the figure's own). Shown only while Animated is on. Saved when a slider is let go.
+const CHIBI_SLIDERS = [
+  { key: "size", label: "Size", min: 0.25, max: 2, step: 0.05, def: 1,
+    tip: "How big the figure is drawn over the game. 1× is its own size." },
+  { key: "speed", label: "Speed", min: 0.25, max: 3, step: 0.05, def: 1,
+    tip: "How fast it walks, dashes and clicks. Faster makes runs quicker; 1× is its normal pace." },
+  { key: "dashAt", label: "Dash after", min: 0.05, max: 1, step: 0.05, def: null,
+    tip: "Short trips are walked. Trips longer than this share of the game window's width are dashed (or ridden). Higher means more walking." },
+];
+function chibiValueText(key, v) {
+  return key === "dashAt" ? `${Math.round(v * 100)}% of the width` : `${Number(v).toFixed(2)}×`;
+}
+function chibiSliders() {
+  const c = state.overview.chibi;
+  const f = state.overview.chibiFigure || {};
+  const rows = CHIBI_SLIDERS.map((d) => {
+    const own = d.key === "dashAt" && c.dashAt == null;
+    const v = own ? (f.dashAt ?? 1 / 3) : c[d.key];
+    return `<label class="chibi-slider" title="${esc(d.tip)}"><span class="chibi-label">${d.label}</span>
+      <input type="range" data-chibi="${d.key}" min="${d.min}" max="${Math.max(d.max, v)}" step="${d.step}" value="${esc(v)}" aria-label="${d.label}">
+      <output id="chibiOut-${d.key}">${esc(chibiValueText(d.key, v))}${own ? " (default)" : ""}</output></label>`;
+  }).join("");
+  const changed = c.size !== 1 || c.speed !== 1 || c.dashAt != null;
+  return `<div class="chibi-sliders">${rows}
+    <button type="button" id="chibiReset" ${changed ? "" : "disabled"} title="Size 1×, speed 1× and the figure's own walk/dash distance">Reset to default</button></div>`;
+}
+async function saveChibi(body) {
+  try { setOverview(await call("/api/settings", { chibi: body })); }
+  catch (err) { showMessage(err.message); }
+}
+
 // ---- settings page ----
 function renderSettings() {
   const ov = state.overview;
@@ -892,10 +955,176 @@ function renderSettings() {
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
+      ${mouseSetting()}
+      ${chibiSetting(ov)}
       ${updateSetting(ov.update)}
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
 }
+// ---- chibi packs: the figure that walks to each click during runs ----
+function chibiSetting(ov) {
+  const packs = ov.chibiPacks || [], want = (ov.chibi && ov.chibi.pack) || "";
+  const chosen = packs.find((p) => !p.builtin && p.id === want);
+  const inUse = chosen && !chosen.error ? chosen.id : (packs.find((p) => p.builtin) || {}).id;
+  // a chosen pack that can't be used: Mouse during runs says so. The last failed install or removal stays here
+  // until the next try (the page's 5 s refresh clears the message bar).
+  const problem = [ov.chibiPacksError, state.packError].filter(Boolean).map((t) => `<p class="warn pack-problem">${esc(t)}</p>`).join("");
+  const rows = packs.map((p) => `<li class="pack-row${p.id === inUse ? " on" : ""}">
+      <span class="pack-name" title="${esc(p.builtin ? "Comes with the app" : `Folder ${ov.chibiPacksDir || ""}\\${p.id}${p.inside ? `, pack inside ${p.inside}` : ""}`)}">${esc(p.name)}${p.author ? ` <span class="muted">by ${esc(p.author)}</span>` : ""}${p.error ? `<span class="warn pack-error">${esc(p.error)}</span>` : ""}</span>
+      ${p.id === inUse ? `<span class="tag new" title="This one walks to the clicks in runs">In use</span>`
+        : p.error ? "" : `<button type="button" data-pack-use="${esc(p.builtin ? "" : p.id)}" title="Use ${esc(p.name)} in runs from now on">Use</button>`}
+      ${p.builtin ? "" : `<button type="button" data-pack-remove="${esc(p.id)}" title="Delete this pack from the packs folder (click twice). Your own copy elsewhere stays.">Remove</button>`}
+    </li>`).join("");
+  return `<div class="setting"><h3>Chibi packs</h3>
+    <p title="A pack is a folder with pack.json and one picture strip per animation. It may sit deeper inside the folder you pick: the app takes the folder with pack.json nearest the top (folders starting with _ are skipped) and copies only the pack.">The figure that walks to each click when the mouse is set to Animated.</p>
+    ${problem}<ul class="pack-list">${rows}</ul>
+    <div id="packDrop" class="pack-drop${state.packDrag ? " over" : ""}${state.packBusy ? " busy" : ""}" role="button" tabindex="0"
+      title="Drag a pack folder (or a folder that holds one) or a .zip from Explorer onto this box, or click to pick a folder. The new pack is used in runs right away.">
+      ${state.packBusy ? "Installing…" : `<b>Drop a pack folder or .zip here</b><span class="muted">or click to pick a folder</span>`}</div>
+    <div class="update-actions pack-actions">
+      <button type="button" id="packPickZip" title="Pick a .zip that holds a pack">Pick a .zip…</button>
+      <button type="button" id="packOpenFolder" title="Open ${esc(ov.chibiPacksDir || "the packs folder")} in Explorer. A folder copied in there shows up here by itself within a few seconds.">Open packs folder</button>
+    </div>
+    <form id="packPathForm" class="path-form"><input name="path" type="text" placeholder="Or paste the path to a pack folder or .zip" title="Shift + right-click the folder or .zip → Copy as path, and paste it here"><button type="submit" title="Install the pack from this folder or .zip">Install</button></form>
+  </div>`;
+}
+const PACK_DEPTH = 4; // folders deep pack.json is looked for (pack.MAX_DEPTH)
+const packSkipped = (name) => name.startsWith(".") || name.startsWith("_");
+// The folder holding the pack among the picked files' paths (arrays of parts): the same rule as
+// pack.find_pack on the app's side, so only that folder's files are sent.
+function findPackDir(paths) {
+  const found = new Map();
+  for (const parts of paths) {
+    if (!parts.length || parts[parts.length - 1].toLowerCase() !== "pack.json") continue;
+    const dir = parts.slice(0, -1);
+    if (dir.length <= PACK_DEPTH && !dir.some(packSkipped)) found.set(dir.join("/"), dir);
+  }
+  if (!found.size) return null;
+  const top = Math.min(...[...found.values()].map((d) => d.length));
+  const nearest = [...found.values()].filter((d) => d.length === top);
+  if (nearest.length > 1) throw new Error(`Found ${nearest.length} packs in there (${nearest.slice(0, 5).map((d) => d.join("/")).join(", ")}): pick one of those folders.`);
+  return nearest[0];
+}
+async function toBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+// list: [{path: "pack-test/idle.png", file}], paths relative to what was picked
+async function installPackFiles(list, name) {
+  const parts = list.map((x) => x.path.split("/").filter(Boolean));
+  const dir = findPackDir(parts);
+  let send;
+  if (dir) {
+    send = list.filter((x, i) => parts[i].length === dir.length + 1 && dir.every((d, j) => parts[i][j] === d)
+      && /\.(png|json)$/i.test(x.file.name));
+    name = dir.length ? dir[dir.length - 1] : name;
+  } else {
+    const zips = list.filter((x) => /\.zip$/i.test(x.file.name));
+    if (zips.length !== 1) throw new Error(zips.length ? "That's several .zip files: pick one." : "No pack.json found in there. A pack is a folder with pack.json and one picture per animation.");
+    send = zips;
+  }
+  if (send.reduce((n, x) => n + x.file.size, 0) > 40 * 1024 * 1024) throw new Error("That's too big for a pack (a pack is a few MB).");
+  const files = [];
+  for (const x of send) files.push({ path: x.path, data: await toBase64(x.file) });
+  return call("/api/chibi/install", { name, files });
+}
+async function installPack(work) {
+  if (state.packBusy) return;
+  state.packBusy = true; state.packError = null; hideMessage();
+  if (state.route.page === "settings") renderSettings();
+  let error = null;
+  try {
+    const r = await work();
+    const p = r.installed, missing = p.missing && p.missing.length
+      ? ` It has no ${p.missing.join(", ")}: something close plays instead.` : "";
+    showNotice(`Installed <b>${esc(p.name)}</b>${p.author ? ` by ${esc(p.author)}` : ""}. It walks to the clicks in runs from now on.${missing}${r.chibi && !r.chibi.on ? " To see it, set Mouse during runs to Animated." : ""}`);
+  } catch (err) { error = err.message; }
+  state.packBusy = false;
+  state.packError = error;
+  await load();
+}
+// Files of a dropped folder or .zip. The drop's items must be taken before the first await.
+async function droppedFiles(dt) {
+  const entries = [...dt.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return { list: [...dt.files].map((f) => ({ path: f.name, file: f })), name: "" };
+  const one = entries.length === 1 && entries[0].isDirectory;
+  const list = [];
+  const walk = async (entry, prefix, depth) => {
+    if (list.length > 5000) throw new Error("That folder holds too many files: pick the pack's own folder.");
+    if (entry.isFile) {
+      if (!entry.name.startsWith(".")) list.push({ path: prefix + entry.name, file: await new Promise((ok, bad) => entry.file(ok, bad)) });
+      return;
+    }
+    if (depth > PACK_DEPTH || (depth > 0 && packSkipped(entry.name))) return;
+    const reader = entry.createReader(), inside = one && depth === 0 ? "" : prefix + entry.name + "/";
+    for (;;) {
+      const batch = await new Promise((ok, bad) => reader.readEntries(ok, bad));
+      if (!batch.length) break;
+      for (const e of batch) await walk(e, inside, depth + 1);
+    }
+  };
+  for (const e of entries) await walk(e, "", one ? 0 : 1);
+  return { list, name: one ? entries[0].name : "" };
+}
+function setPackDrag(on) {
+  if (state.packDrag === on) return;
+  state.packDrag = on;
+  const zone = $("packDrop");
+  if (zone) zone.classList.toggle("over", on);
+}
+const draggingFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+// Files dropped anywhere else must not open in the window (it would leave the app).
+document.addEventListener("dragover", (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  const over = !!(e.target.closest && e.target.closest("#packDrop")) && !state.packBusy;
+  e.dataTransfer.dropEffect = over ? "copy" : "none";
+  setPackDrag(over);
+});
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) setPackDrag(false); });
+document.addEventListener("drop", (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  setPackDrag(false);
+  if (!(e.target.closest && e.target.closest("#packDrop"))) return;
+  const got = droppedFiles(e.dataTransfer);
+  installPack(async () => { const { list, name } = await got; return installPackFiles(list, name); });
+});
+$("packFolderInput").addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  // webkitRelativePath starts with the picked folder's own name: paths go from inside it
+  const root = (files[0].webkitRelativePath || "").split("/")[0];
+  const list = files.map((f) => ({ path: (f.webkitRelativePath || f.name).split("/").slice(root ? 1 : 0).join("/"), file: f }));
+  installPack(() => installPackFiles(list, root));
+});
+$("packZipInput").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) installPack(() => installPackFiles([{ path: file.name, file }], ""));
+});
+const packTarget = (e) => e.target.closest("#packDrop, #packPickZip, #packOpenFolder, [data-pack-use], [data-pack-remove]");
+async function packClick(t) {
+  if (t.id === "packDrop") { if (!state.packBusy) $("packFolderInput").click(); return; }
+  if (t.id === "packPickZip") return $("packZipInput").click();
+  if (t.id === "packOpenFolder") {
+    try { await call("/api/chibi/open-folder", {}); } catch (err) { showMessage(err.message); }
+    return;
+  }
+  if (t.dataset.packUse !== undefined) { state.packError = null; return load("/api/settings", { chibi: { pack: t.dataset.packUse } }); }
+  if (!t.dataset.sure) { // Remove: a second click within 4 s deletes it
+    t.dataset.sure = "1"; t.textContent = "Click again to remove"; t.classList.add("danger");
+    setTimeout(() => { if (t.isConnected) { delete t.dataset.sure; t.textContent = "Remove"; t.classList.remove("danger"); } }, 4000);
+    return;
+  }
+  state.packError = null;
+  try { await call("/api/chibi/remove", { id: t.dataset.packRemove }); showNotice("Pack removed."); } catch (err) { state.packError = err.message; }
+  await load();
+}
+
 function updateSetting(u) {
   if (!u || !u.enabled) return `<div class="setting"><h3>Updates</h3><p>Running from source: update with <code>git pull</code>. The app from the GitHub release updates itself.</p></div>`;
   const version = `Version ${esc(u.version)}${u.build ? `, build ${esc(u.build)}` : ""}${u.commit ? ` (${esc(u.commit)})` : ""}`;
@@ -1037,13 +1266,19 @@ $("detail").addEventListener("submit", async (e) => {
     return;
   }
   if (!path) return;
+  if (e.target.id === "packPathForm") return installPack(() => call("/api/chibi/install", { path }));
   if (e.target.id === "settingsExeForm") {
     try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }
   } else if (e.target.id === "settingsSaveForm") {
     await load("/api/save-path", { path });
   }
 });
+$("detail").addEventListener("input", (e) => {
+  const key = e.target.dataset && e.target.dataset.chibi;
+  if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
+});
 $("detail").addEventListener("change", async (e) => {
+  if (e.target.dataset && e.target.dataset.chibi) return saveChibi({ [e.target.dataset.chibi]: Number(e.target.value) });
   const hero = selectedHero();
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
@@ -1064,6 +1299,7 @@ $("detail").addEventListener("change", async (e) => {
   }
 });
 $("detail").addEventListener("click", (e) => {
+  if (state.route.page === "settings" && packTarget(e)) return packClick(packTarget(e));
   if (START_BUTTONS.includes(e.target.id)) {
     if (state.starting) return;
     const t = e.target;
@@ -1075,6 +1311,9 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "fleetStart" ? startFleet()
       : resumeFleet());
   }
+  if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
+  const mouse = e.target.closest("button[data-mouse]");
+  if (mouse) return setMouseMode(mouse.dataset.mouse === "animated");
   if (e.target.id === "detectGameSize") return detectGameSize();
   if (e.target.id === "updateCheck") return checkUpdate();
   if (e.target.id === "updateApply") return applyUpdate();
@@ -1126,7 +1365,10 @@ $("detail").addEventListener("click", (e) => {
   const n = e.target.closest("button[data-new]");
   if (n) return moveTo({ toNewHeroName: n.dataset.new });
 });
-$("detail").addEventListener("keydown", (e) => { if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur(); });
+$("detail").addEventListener("keydown", (e) => {
+  if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur();
+  if (e.target.id === "packDrop" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); if (!state.packBusy) $("packFolderInput").click(); }
+});
 $("fileInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (file) await load("/api/upload", await file.text(), { "X-File-Name": file.name });

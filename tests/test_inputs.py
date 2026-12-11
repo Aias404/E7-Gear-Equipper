@@ -266,3 +266,18 @@ def test_typing_stops_on_f12_between_characters():
         with pytest.raises(Stopped):
             inp.type_text("Ran Ran Ran")
     assert 0 < sum(e[0] == "char" for e in fake.events) < 11
+
+
+def test_beginning_again_keeps_one_watcher():
+    from e7ge.inputs import FakeBackend, Input
+    inp = Input(FakeBackend(), dry_run=True)
+    try:
+        inp.begin()
+        first = inp._thread
+        inp.begin()  # a several-heroes run begins again for each hero
+        assert inp._thread is first and first.is_alive()
+        inp.stop("page")
+        inp.begin()  # after a stop: the old watcher ended, a new one watches
+        assert inp._thread is not first and inp._thread.is_alive() and not first.is_alive()
+    finally:
+        inp.end()

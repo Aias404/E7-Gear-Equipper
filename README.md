@@ -20,7 +20,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 2. **Load your gear.** Keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself.
 3. **Make your builds** in Fribbels and click **Equip** on them there. The app picks up Fribbels' save within a few seconds.
 4. **Pick a hero** in the app. Heroes with work to do show **"N to equip"**. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
-5. **Equip.** In the game, open that hero's **Manage Equipment** screen. In the app, press **Equip** and let go of the mouse. The app picks each planned piece, checks its stats, presses **Change** and says *Finished: 6 of 6*.
+5. **Equip.** Have the game open on any screen (the lobby, the hero list or a Manage Equipment screen). In the app, press **Equip** and let go of the mouse. The app finds the hero with the game's Search, picks each planned piece, checks its stats, presses **Change** and says *Finished: 6 of 6*. (**Guide me** still needs the hero's Manage Equipment screen open.)
 
 **To stop**, press **F12** or move the mouse. **▶ Resume** goes on from where it stopped. **↩ Undo** puts back what the hero wore before.
 
@@ -37,12 +37,25 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 ### Other buttons
 
 - **Guide me** (hero page): shows one step at a time while you click yourself. Never clicks.
+- **Normal mouse / Animated** (hero page, several heroes page, Settings): how the app's clicks look during a run. *Normal mouse* moves your arrow. *Animated* hides the arrow while the app has the mouse and a little figure walks to each spot and clicks instead: a black stickman, or the hero of an animation pack you installed. Takes effect right away, also in a run that is going. With *Animated* on, **Settings → Mouse during runs** also sets the figure's size, its speed and how long a trip must be before it dashes instead of walking.
 - **Reload gear** (menu): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
 - **Gear to reforge** (menu): every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
 - **Move build…** (hero page): gives a build to another hero. Then **☰ Menu → Export to Fribbels** and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
 - Every gear load also writes a `gear.txt` in `Documents\FribbelsOptimizerSaves`, for Fribbels' **Importer → Merge**.
 
 ![The menu](docs/images/menu.png)
+
+### A chibi instead of the mouse
+
+During a run a little figure can walk to each click: the whole way of **Equip** for one hero and of **Equip several heroes** (lobby menu, hero list, search, hero cards, Manage Equipment), and the Confirm click when **Reload gear** closes the game. Turn it on with **Animated** (hero page, several-heroes page or Settings).
+
+![The stickman doing an Equip run: picks three pieces on their tabs, scrolls to one, presses Change once, confirms and cheers. The game screen is a drawn sketch.](docs/images/equip-animated.gif)
+
+It has a move for each kind of step:
+
+![The stickman's moves: walk, dash, pick, press, confirm, pull, type, think, cheer and confused](docs/images/stickman-moves.gif)
+
+To use your own animation pack, open **☰ Menu → Settings → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away, even mid-run, and so are the figure's size, speed and dash distance. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
 
 The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
 

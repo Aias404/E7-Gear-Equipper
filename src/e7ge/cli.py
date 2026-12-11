@@ -40,13 +40,19 @@ def cmd_serve(args) -> int:
     auto = AutoScanner()
     updater = Updater()
     restarted = bool(os.environ.get("E7GE_RESTART"))
+    from e7ge import cursor
     try:
         server = _start_server(path, args.port, auto, updater)
     except OSError:  # the port is taken: most likely the app is already open
         if desktop.bring_forward():
-            return 0
+            return 0  # (that app may have the arrow hidden for a run: leave it)
+        cursor.restore_leftover()
+        raise
+    except BaseException:
+        cursor.restore_leftover()
         raise
     boot.started()  # a downloaded update got this far: it works
+    cursor.restore_leftover()  # the app last stopped with the arrow hidden (chibi helper): put it back
     updater.busy = lambda: desktop.run_status(server.state)["running"]
     updater.start()
     if appdata.load_settings().get("autoScan", True):
@@ -67,7 +73,8 @@ def cmd_serve(args) -> int:
     print("Press Ctrl+C to stop.")
     guard = None
     if sys.platform == "win32":  # F12 stops Guide me too (the app window isn't there to lock)
-        guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state))
+        guard = desktop.RunGuard(lambda: desktop.run_status(server.state), lambda: desktop.stop_runs(server.state),
+                                 idle=cursor.restore_unless_kept)
         guard.start()
     if not args.no_browser and not restarted:  # a restart keeps the open page
         webbrowser.open(url)
@@ -81,6 +88,8 @@ def cmd_serve(args) -> int:
         updater.stop()
         if guard is not None:
             guard.close()
+        desktop.stop_runs(server.state)
+        cursor.restore()
         server.server_close()
     return 0
 
@@ -180,20 +189,46 @@ def cmd_list(args) -> int:
 
 
 def cmd_input_test(args) -> int:
-    """Hover over the slot tabs and the Change button, then click the six tabs (never Change)."""
-    import time
+    """Hover over the slot tabs and the Change button, then click the six tabs (never Change).
+    With --overlay, a dot drawn over the game shows each spot first (chibi helper, phase 1); with --chibi,
+    the chibi walks to each spot instead."""
     from e7ge import inputs, screen
 
+    helper = None
     try:
-        inp = inputs.Input(dry_run=not args.live)
         w, h = screen.window_size()
-    except (screen.ScreenError, inputs.InputError) as e:
+        if args.overlay or args.chibi is not None:
+            from e7ge import overlay
+            helper = overlay.Overlay(scene=_chibi_scene(args, w, h) if args.chibi is not None else None).start()
+        inp = inputs.Input(dry_run=not args.live, presenter=helper)
+    except (screen.ScreenError, inputs.InputError, RuntimeError, ValueError) as e:
         print(e, file=sys.stderr)
+        if helper is not None:
+            helper.close()
         return 1
+    try:
+        return _input_test(args, inp, helper, w, h)
+    finally:
+        if helper is not None:
+            helper.close()
+
+
+def _input_test(args, inp, helper, w, h) -> int:
+    import time
+    from e7ge import inputs
+
     mode = "LIVE: the mouse will move" + (" and click the six slot tabs" if not args.no_clicks else "")
     print(f"Game picture {w} x {h}. {mode if args.live else 'Dry run: nothing is sent.'}")
+    if helper is not None:
+        print("Watch the game: you should see the dot on each spot (the capture check can't see it, by design).")
+    if helper is not None:
+        st = helper.status()
+        print(("Overlay on: the chibi walks to each spot. " if helper.scene is not None else
+               "Overlay on: a magenta dot shows each spot. ")
+              + ("Windows leaves it out of screen captures." if st["excluded"]
+                 else "WARNING: Windows refused to leave it out of screen captures (needs Windows 10 2004+)."))
     print("Open a hero's Manage Equipment screen. F12 or moving the mouse stops the test.")
-    if args.live:
+    if args.live or helper is not None:
         print(f"Click the game window to bring it to the front (waiting up to {args.wait} s)...")
         end = time.monotonic() + args.wait
         while not inp.backend.in_front():
@@ -201,10 +236,11 @@ def cmd_input_test(args) -> int:
                 print("The game never came to the front. Nothing was sent.", file=sys.stderr)
                 return 1
             time.sleep(0.1)
-        print("Game in front. Hands off the mouse: starting in 2 s.")
-        time.sleep(2)
+        if args.live:
+            print("Game in front. Hands off the mouse: starting in 2 s.")
+            time.sleep(2)
     try:
-        log = inputs.run_test(inp, w, h, click_tabs=not args.no_clicks)
+        log = inputs.run_test(inp, w, h, click_tabs=not args.no_clicks, dwell=args.dwell)
     except inputs.Stopped as e:
         print(e)
         log, code = inp.log, 2
@@ -217,8 +253,108 @@ def cmd_input_test(args) -> int:
         if step["action"] in ("move", "click"):
             print(f"  {step['action']:<5} {step.get('label', ''):<9} game ({step['x']}, {step['y']})"
                   f" -> screen ({step['screenX']}, {step['screenY']})")
+    if helper is not None:
+        code = max(code, _overlay_report(helper, inp))
     print("Done." if code == 0 else "Not finished.")
     return code
+
+
+def _chibi_scene(args, width: int, height: int):
+    """The chibi for --chibi / chibi-demo: the pack asked for (or the stickman), at the game's size."""
+    from e7ge.chibi import pack, player
+
+    chosen, problem = pack.load(args.chibi or None)
+    if problem:
+        print(problem + " Using the stickman.", file=sys.stderr)
+    print(f"Chibi: {chosen.name}" + (f" by {chosen.author}" if chosen.author else ""))
+    return player.ChibiScene(player.Player(chosen, width=width, height=height, size=args.size, speed=args.speed,
+                                           dash_at=args.dash_at))
+
+
+def cmd_chibi_demo(args) -> int:
+    """The chibi plays every animation over the game at the spots a run uses. Sends nothing to the game."""
+    import time
+    from e7ge import inputs, overlay, screen
+    from e7ge.chibi import demo
+
+    try:
+        w, h = screen.window_size()
+        helper = overlay.Overlay(scene=_chibi_scene(args, w, h)).start()
+    except (screen.ScreenError, RuntimeError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    try:
+        inp = inputs.Input(dry_run=True)
+        print(f"Game picture {w} x {h}. Nothing is sent to the game. F12 stops the demo.")
+        print(f"Click the game window to bring it to the front (waiting up to {args.wait} s)...")
+        end = time.monotonic() + args.wait
+        while not inp.backend.in_front():
+            if time.monotonic() > end:
+                print("The game never came to the front.", file=sys.stderr)
+                return 1
+            time.sleep(0.1)
+        try:
+            for _ in range(max(1, args.repeat)):
+                demo.run(helper, helper.scene.mood, inp.wait, w, h, dwell=args.dwell)
+        except inputs.Stopped as e:
+            print(e)
+            return 2
+        st = helper.status()
+        taken = st["focusTaken"]
+        print(f"Frames drawn {st['frames']}; overlay took the focus: {'no (good)' if taken == 0 else f'YES, {taken} times'}")
+        if st["error"]:
+            print(f"Drawing error: {st['error']}")
+        return 1 if st["error"] or st["focusTaken"] else 0
+    finally:
+        helper.close()
+
+
+def _chibi_options(parser) -> None:
+    parser.add_argument("--size", type=float, default=1.0, help="chibi size, times its normal size (default 1)")
+    parser.add_argument("--speed", type=float, default=1.0, help="chibi speed, times its normal speed (default 1)")
+    parser.add_argument("--dash-at", type=float, default=None,
+                        help="trips longer than this share of the game's width are dashed (default: the pack's)")
+
+
+def _overlay_report(helper, inp) -> int:
+    """After the overlay test: did it take the focus, and is the dot left out of the app's captures?"""
+    import time
+    from e7ge import inputs, overlay, screen
+
+    end = time.monotonic() + 1.0
+    while not helper.shown and time.monotonic() < end:  # the last frame may still be on its way
+        time.sleep(0.05)
+    st = helper.status()
+    try:
+        front = inp.backend.in_front()
+    except inputs.Stopped:  # the game closed during the test
+        front = False
+    taken = st["focusTaken"]
+    print("Overlay:")
+    print(f"  frames drawn {st['frames']}, dot shown now: {'yes' if st['shown'] else 'no'}")
+    print(f"  overlay took the focus: {'no (good)' if taken == 0 else f'YES, {taken} times'}")
+    print(f"  game still in front: {'yes (good)' if front else 'NO'}")
+    if st["error"]:
+        print(f"  drawing error: {st['error']}")
+    bad = st["focusTaken"] > 0 or not front or bool(st["error"])
+    if getattr(helper, "scene", None) is not None:
+        print("  capture check: only with the dot (--overlay); the chibi uses the same window")
+        return 1 if bad else 0
+    if st["dot"] is not None and st["shown"]:
+        try:
+            check = overlay.check_captures(st["dot"], save_to=screen.screens_dir())
+        except (screen.ScreenError, OSError) as e:
+            print(f"  capture check failed: {e}")
+            return 1
+        print(f"  dot pixels near {tuple(check['dot'])}: game's own capture {check['printWindow']},"
+              f" screen copy {check['screenCopy']}")
+        print("  dot left out of captures: " + ("yes (good)" if check["leftOut"] else "NO: the reader would see it"))
+        print(f"  captures saved: {check.get('screen-copy')}")
+        bad = bad or not check["leftOut"]
+    else:
+        print("  capture check skipped: the dot isn't on screen (game not in front?)")
+        bad = True
+    return 1 if bad else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -251,7 +387,21 @@ def main(argv: list[str] | None = None) -> int:
     test.add_argument("--live", action="store_true", help="really move and click (default: dry run, sends nothing)")
     test.add_argument("--no-clicks", action="store_true", help="only hover, don't click the tabs")
     test.add_argument("--wait", type=int, default=20, help="seconds to wait for the game to come to the front")
+    test.add_argument("--overlay", action="store_true",
+                      help="draw a dot over the game at each spot first, then check it stays out of captures")
+    test.add_argument("--dwell", type=float, default=0.6, help="seconds to stay on each spot (default 0.6)")
+    test.add_argument("--chibi", nargs="?", const="", default=None, metavar="PACK",
+                      help="the chibi walks to each spot instead of the dot (an imported pack's id, or the stickman)")
+    _chibi_options(test)
     test.set_defaults(func=cmd_input_test)
+
+    cd = sub.add_parser("chibi-demo", help="the chibi plays every animation over the game (sends nothing to the game)")
+    cd.add_argument("--chibi", default="", metavar="PACK", help="an imported pack's id (default: the stickman)")
+    cd.add_argument("--wait", type=int, default=20, help="seconds to wait for the game to come to the front")
+    cd.add_argument("--dwell", type=float, default=1.0, help="seconds to stay after each animation (default 1)")
+    cd.add_argument("--repeat", type=int, default=1, help="play the demo this many times")
+    _chibi_options(cd)
+    cd.set_defaults(func=cmd_chibi_demo)
 
     args = parser.parse_args(argv)
     if not args.command:
