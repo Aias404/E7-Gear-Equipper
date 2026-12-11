@@ -152,7 +152,7 @@ py -3.15 -m e7ge list --save path\to\autosave.json  # terminal version
    - Not yet tried live: **↩ Undo equip**, **▶ Resume**, starting a several-heroes run from the lobby, the force quit in Reload gear, storage via the late decode.
    - This breaks Epic Seven's terms and can get the account banned. The user knows this.
 
-All roadmap steps are done (user, 2026-12-05). README is kept short for humans; details live here. Screenshots in `docs/images/` are taken with sample data and with Fribbels' icons blocked (his assets stay out of the repo).
+All roadmap steps are done (user, 2026-12-05). README is kept short for humans; details live here. Screenshots in `docs/images/` are taken with sample data and with Fribbels' icons blocked (his assets stay out of the repo). The README's stickman GIFs (`equip-animated.gif`, `stickman-moves.gif`; Henwei asked 2026-12-11 "to show off the app") are made by `tools/chibi/readme_gifs.py` with the built-in stickman on a drawn sketch of Manage Equipment: never a game capture or a hero pack (Peira is fan art, kept off the public repo).
 
 ## Conventions
 
