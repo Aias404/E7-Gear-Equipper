@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from e7ge.chibi import impact  # noqa: E402
 from e7ge.chibi.pack import Pack  # noqa: E402
-from e7ge.chibi.player import Player  # noqa: E402
+from e7ge.chibi.player import ChibiScene, Player  # noqa: E402
 from e7ge.reader import gearlist  # noqa: E402
 
 PACK = ROOT / "src" / "e7ge" / "chibi" / "stickman"
@@ -93,15 +93,17 @@ class Effects:
         self.strips = {n: Image.open(impact.FOLDER / f"{n}.png").convert("RGBA") for n in self.app.styles}
         self._cache = {}
 
-    def get(self, style: str, index: int, scale: float):
+    def get(self, style: str, index: int, scale: float, flip: bool = False):
         from PIL import Image
-        key = (style, index, round(scale, 4))
+        st = self.app.styles[style]
+        flip = bool(flip) and st.directional  # as Impacts.frame: only a push is mirrored
+        key = (style, index, round(scale, 4), flip)
         if key not in self._cache:
-            st = self.app.styles[style]
             fw, fh = st.size
             img = self.strips[style].crop((index * fw, 0, (index + 1) * fw, fh))
             s = self.app.scale_of(style, scale)
-            self._cache[key] = img.resize((max(1, round(fw * s)), max(1, round(fh * s))), Image.Resampling.LANCZOS)
+            img = img.resize((max(1, round(fw * s)), max(1, round(fh * s))), Image.Resampling.LANCZOS)
+            self._cache[key] = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if flip else img
         return self._cache[key]
 
 
@@ -323,6 +325,7 @@ def run_gif(out: Path) -> Path:
     effects = Effects()
     player = Player(pack, clock=lambda: clock[0], width=W, height=H + FLOOR, size=SIZE, impact=True,
                     effects=effects.app)
+    scene = ChibiScene(player)  # where the app draws each effect (an item's glint follows the hand)
     steps = plan_run(player, clock, events)
     wake = next(steps)
     sprites, state, frames = Sprites(pack), Run(), []
@@ -342,10 +345,11 @@ def run_gif(out: Path) -> Path:
             sprite = sprites.get(pose.anim, pose.index, player.scale, pose.flip)
             img.paste(sprite, (round(pose.left), round(pose.top)), sprite)
         hit = player.burst(t)
-        if hit is not None:  # the click's impact, over the figure as in the app
+        if hit is not None:  # the click's impact, over the figure as in the app (followed, mirrored)
             b, i = hit
-            fx = effects.get(b.style, i, player.scale)
-            img.paste(fx, (round(b.x - fx.width / 2), round(b.y - fx.height / 2)), fx)
+            fx = effects.get(b.style, i, player.scale, b.flip)
+            x, y = scene.spot(b, t)
+            img.paste(fx, (round(x - fx.width / 2), round(y - fx.height / 2)), fx)
         frames.append(img)
     return save_gif(frames, out / "equip-animated.gif")
 

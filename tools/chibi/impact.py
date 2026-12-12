@@ -34,6 +34,7 @@ GREEN = (110, 235, 120)
 CYAN = (150, 225, 255)
 BLUE = (90, 165, 255)
 RIM = (14, 20, 38)  # the dark rim: the app's ink navy
+DUST = (226, 220, 205)
 
 
 def ease_out(t: float) -> float:
@@ -95,11 +96,13 @@ class Frame:
                    (ux * (r0 - width * 0.6), uy * (r0 - width * 0.6))], colour, alpha)
 
     def lines(self, n: int, t: float, r0: float, r1: float, length: float, width: float, colours, seed: int,
-              jitter: float = 8, offset: float = 0) -> None:
-        """Speed lines shooting out: each head flies from r0 to r1, its tail catches up, gone by t ~ 0.6."""
+              jitter: float = 8, offset: float = 0, spread: float = 360) -> None:
+        """Speed lines shooting out: each head flies from r0 to r1, its tail catches up, gone by t ~ 0.6. `spread`
+        degrees from `offset` (all round by default; less for a cone)."""
         rnd = random.Random(seed)
         for i in range(n):
-            ang = offset + i * 360 / n + rnd.uniform(-jitter, jitter)
+            step = spread / n if spread >= 360 else spread / max(1, n - 1)
+            ang = offset + i * step + rnd.uniform(-jitter, jitter)
             reach = rnd.uniform(0.8, 1.1)
             head = r0 + (r1 - r0) * reach * ease_out(t * 1.6)
             tail = head - length * reach * max(0.0, 1 - t * 1.7)
@@ -110,9 +113,11 @@ class Frame:
 
     def flash(self, t: float, r: float, until: float = 0.22, colour=WHITE) -> None:
         """The hit: a bright disc on the very first frames."""
-        if t < until:
+        if t < until:  # a soft bloom (no dark rim, which turned it grey) round a small bright core
             u = t / until
-            self.disc(r * (1 + 0.3 * u), colour, 1 - u * u)
+            g = r * (1 + 0.3 * u) * SS
+            self.g.ellipse((self.cx - g, self.cy - g, self.cx + g, self.cy + g), fill=self._c(colour, 1 - u * u))
+            self.disc(r * 0.45 * (1 - u), colour, 1 - u, glow=False)
 
     def star(self, x: float, y: float, r: float, points: int, inner: float, rot: float, colour, alpha: float,
              glow=True) -> None:
@@ -128,6 +133,20 @@ class Frame:
         self.poly([(x - s * size / 2, y - size), (x - s * size / 2 + s * thick, y - size), (x + s * size / 2 + s * thick, y),
                    (x - s * size / 2 + s * thick, y + size), (x - s * size / 2, y + size), (x + s * size / 2, y)],
                   colour, alpha)
+
+    def oval(self, rx: float, ry: float, width: float, colour, alpha: float, dy: float = 0) -> None:
+        """A flat ring, as a shockwave seen running along a surface."""
+        if rx <= 0 or ry <= 0 or alpha <= 0:
+            return
+        box = (self.cx - rx * SS, self.cy + (dy - ry) * SS, self.cx + rx * SS, self.cy + (dy + ry) * SS)
+        self.d.ellipse(box, outline=self._c(colour, alpha), width=max(1, round(width * SS)))
+        self.g.ellipse(box, outline=self._c(colour, alpha * 0.8), width=max(1, round(width * SS * 2.2)))
+
+    def crack(self, points, width: float, colour, alpha: float) -> None:
+        if alpha <= 0 or len(points) < 2:
+            return
+        pts = [(self.cx + x * SS, self.cy + y * SS) for x, y in points]
+        self.d.line(pts, fill=self._c(colour, alpha), width=max(1, round(width * SS)), joint="curve")
 
     def rounded(self, w: float, h: float, r: float, width: float, colour, alpha: float) -> None:
         if alpha <= 0:
@@ -178,19 +197,21 @@ def sort(t, f):  # Substat 1 and its options: ripples, like a drop in water
     f.disc(4 * (1 - t * 2.5), WHITE, 1 - t * 2.5)
 
 
-def item(t, f):  # a gear item: a gold glint and sparkles flying off
+def item(t, f):  # a gear item: picked up and lifted, so it glints in the hand (the effect follows the fingertip)
     e = ease_out(t)
-    f.flash(t, 10, 0.2, GOLD)
-    size = 26 * math.sin(min(1.0, t * 1.5) * math.pi) + 2
-    f.star(0, 0, size, 4, 0.16, 45 * e, WHITE, fade(t, 0.45))
-    f.star(0, 0, size * 0.6, 4, 0.25, 45 * e + 45, GOLD, fade(t, 0.4))
-    f.ring(8 + 32 * e, 2.4 * (1 - e) + 0.6, GOLD, fade(t, 0.2))
+    f.flash(t, 12, 0.18, GOLD)
+    size = 26 * math.sin(min(1.0, t * 1.4) * math.pi) + 4
+    f.star(0, 0, size, 4, 0.16, 45 * e, WHITE, fade(t, 0.5))
+    f.star(0, 0, size * 0.6, 4, 0.25, 45 * e + 45, GOLD, fade(t, 0.45))
+    if t < 0.4:
+        f.ring(6 + 16 * t / 0.4, 2.2 * (1 - t / 0.4) + 0.5, GOLD, 1 - t / 0.4)
     rnd = random.Random(7)
-    for i in range(8):
-        a = math.radians(i * 45 + rnd.uniform(-12, 12))
-        r = (10 + 34 * e) * rnd.uniform(0.8, 1.15)
-        s = 4.2 * (1 - t) * rnd.uniform(0.7, 1.2)
-        f.star(math.cos(a) * r, math.sin(a) * r, s, 4, 0.3, 0, WHITE if i % 2 else GOLD, fade(t, 0.3))
+    for i in range(9):  # sparkles shaken loose: out a little, then drifting up
+        a = math.radians(i * 40 + rnd.uniform(-15, 15))
+        r = (8 + 20 * e) * rnd.uniform(0.7, 1.2)
+        x, y = math.cos(a) * r, math.sin(a) * r * 0.6 - 26 * t * rnd.uniform(0.6, 1.2)
+        s = 4 * (1 - t) * rnd.uniform(0.7, 1.2)
+        f.star(x, y, s, 4, 0.3, 0, WHITE if i % 2 else GOLD, fade(t, 0.3))
 
 
 def card(t, f):  # a hero card: its frame lights up and grows
@@ -243,34 +264,73 @@ def go(t, f):  # buttons that lead on (Manage Equipment, the green Search): a gr
                       left=False)
 
 
-def change(t, f):  # Change: a flash, a heavy shockwave and speed streaks
+def change(t, f):  # Change, pushed with the palm (facing right; mirrored when the figure faces left): the button
+    # gives in (a ring closing on the spot), then the push goes on through it as a shockwave and a cone of
+    # speed lines ahead of the hand
     e = ease_out(t)
-    f.flash(t, 20)
-    f.ring(10 + 56 * e, 8 * (1 - e) + 1, GREEN, fade(t, 0.25))
-    f.ring(6 + 40 * ease_out(t * 1.3), 2.4, WHITE, fade(t, 0.15))
-    f.lines(12, t, 14, 70, 26, 7, (WHITE, GOLD, GREEN), 3)
+    if t < 0.2:
+        u = t / 0.2
+        f.ring(22 - 13 * u, 3 + 2 * u, WHITE, 1 - u * 0.5)
+        f.disc(14 * u, WHITE, 0.9)
+    f.flash(t, 18, 0.3)
+    if t >= 0.1:
+        u = (t - 0.1) / 0.9
+        w = ease_out(u)
+        ahead = f.cx + 14 * w * SS  # the shockwave is carried on by the push
+        f.ring(10 + 50 * w, 8 * (1 - w) + 1, GREEN, fade(u, 0.25), cx=ahead)
+        f.ring(6 + 34 * ease_out(u * 1.3), 2.4, WHITE, fade(u, 0.15), cx=ahead)
+        f.lines(9, u, 12, 78, 38, 8, (WHITE, GREEN, GOLD), 3, jitter=6, offset=-48, spread=96)
+        f.lines(4, u, 10, 34, 12, 4, (GREEN,), 9, jitter=10, offset=150, spread=60)  # a little kicked back
 
 
-def dialog(t, f):  # the confirm dialog's Change: the big finish, a comic starburst, two rings and debris
+def dialog(t, f):  # the confirm dialog's Change: slammed from above (Peira's wrench, the stickman's stamp): a heavy
+    # hit on a surface: a flat starburst, shock rings running along the surface, cracks, debris thrown up that
+    # falls back, and dust puffing out to the sides
     e = ease_out(t)
     f.flash(t, 30, 0.2)
-    burst = fade(t, 0.15)
     if t < 0.5:
         s = 1 + 0.3 * math.sin(t * math.pi * 2)
-        f.star(0, 0, 44 * s, 12, 0.55, 7, AMBER, burst)
-        f.star(0, 0, 33 * s, 12, 0.55, 22, GOLD, burst)
-        f.star(0, 0, 20 * s, 12, 0.6, 7, WHITE, burst)
-    f.ring(14 + 72 * e, 9 * (1 - e) + 1, GOLD, fade(t, 0.3))
-    f.ring(10 + 56 * ease_out(t * 1.25), 3, WHITE, fade(t, 0.2))
-    f.lines(14, t, 24, 92, 34, 8, (WHITE, AMBER, GOLD), 11)
-    rnd = random.Random(11)
-    for i in range(12):  # debris: thrown out, then falling
-        ang = math.radians(rnd.uniform(0, 360))
-        v = rnd.uniform(44, 76)
+        burst = fade(t, 0.15)
+        for r, inner, rot, colour in ((46, 0.5, 7, AMBER), (34, 0.5, 22, GOLD), (20, 0.6, 7, WHITE)):
+            pts = []
+            for i in range(24):
+                rr = r * s * (1 if i % 2 == 0 else inner)
+                a = math.radians(rot + i * 15)
+                pts.append((math.cos(a) * rr * 1.25, math.sin(a) * rr * 0.8))
+            f.poly(pts, colour, burst)
+    for k, lag in enumerate((0.0, 0.15)):  # shock rings along the surface
+        u = (t - lag) / (1 - lag)
+        if u > 0:
+            w = ease_out(u)
+            f.oval(16 + 80 * w, 5 + 22 * w, 7 * (1 - w) + 1, GOLD if k == 0 else WHITE, fade(u, 0.3), dy=6)
+    rnd = random.Random(5)
+    for i in range(7):  # cracks: jagged, out along the surface and a little down
+        side = -1 if i % 2 else 1
+        ang = math.radians(rnd.uniform(-25, 35))
+        length = (30 + rnd.uniform(0, 30)) * ease_out(t * 3)
+        pts, x, y = [(0, 4)], 0.0, 4.0
+        for _ in range(4):
+            step = length / 4
+            x += side * math.cos(ang) * step + rnd.uniform(-3, 3)
+            y += math.sin(ang) * step * 0.5 + rnd.uniform(-2, 2)
+            pts.append((x, y))
+        f.crack(pts, 2.2, RIM, fade(t, 0.45) * 0.9)
+        f.crack(pts, 1.0, GOLD, fade(t, 0.35) * 0.8)
+    f.lines(10, t, 24, 88, 32, 8, (WHITE, AMBER, GOLD), 11, jitter=8, offset=-170, spread=160)  # upwards
+    for i in range(12):  # debris: thrown up, then falling
+        ang = math.radians(rnd.uniform(-160, -20))
+        v = rnd.uniform(46, 80)
         x = math.cos(ang) * v * e
-        y = math.sin(ang) * v * e + 36 * t * t
+        y = math.sin(ang) * v * e + 70 * t * t
         f.star(x, y, 4.2 * (1 - t * 0.6), 4, 0.45, rnd.uniform(0, 90) + 200 * t, GOLD if i % 3 else WHITE,
-               fade(t, 0.45))
+               fade(t, 0.5))
+    for side in (-1, 1):  # dust puffing out low to the sides
+        for k in range(3):
+            u = t * 1.2 - k * 0.12
+            if 0 < u < 1:
+                w = ease_out(u)
+                f.disc(7 + 8 * w, DUST, 0.55 * fade(u, 0.3), cx=f.cx + side * (14 + 52 * w + k * 9) * SS,
+                       cy=f.cy + (10 - 6 * w - k * 3) * SS, glow=False)
 
 
 # name: (draw, frames, fps, (w, h)); the centre is the middle of the frame: the click point
@@ -283,9 +343,13 @@ STYLES = {
     "menu": (menu, 7, 30, (80, 80)),
     "back": (back, 8, 30, (96, 48)),
     "go": (go, 8, 30, (112, 96)),
-    "change": (change, 10, 30, (144, 144)),
-    "dialog": (dialog, 12, 30, (192, 192)),
+    "change": (change, 10, 30, (160, 144)),
+    "dialog": (dialog, 12, 30, (224, 192)),
 }
+# drawn for a figure facing right: mirrored when it faces left (the push goes the way the figure faces)
+DIRECTIONAL = ("change", "go")
+# drawn where the fingertip is while the click animation plays (the item is picked up and lifted)
+FOLLOW = ("item",)
 USED_FOR = {
     "tap": "any other click (Search, Cancel, ✖, filters, closing a list)",
     "tab": "the six slot tabs on Manage Equipment",
@@ -320,6 +384,7 @@ def build(out: Path = OUT) -> dict:
         # 256 colours with see-through (png.py reads palette + tRNS): a fifth of the size, looks the same
         strip.quantize(256, method=Image.Quantize.FASTOCTREE).save(out / f"{name}.png", optimize=True)
         info["styles"][name] = {"file": f"{name}.png", "frames": frames, "fps": fps, "frameSize": [w, h],
+                                "directional": name in DIRECTIONAL, "follow": name in FOLLOW,
                                 "usedFor": USED_FOR[name]}
     (out / "impact.json").write_text(json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return info
