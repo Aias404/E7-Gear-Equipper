@@ -75,13 +75,15 @@ class Segment:
 @dataclass(frozen=True)
 class Burst:
     """A click's effect: `style` (impact.STYLES) centred on (x, y), from t0 on; `flip`: the figure faced left;
-    `anim`: the click animation it came with (a following effect sits on the fingertip while that plays)."""
+    `anim`, `until`: the click animation it came with and when that click ends (a following effect sits on the
+    fingertip until then, never on the next click's)."""
     style: str
     t0: float
     x: float
     y: float
     flip: bool = False
     anim: str = ""
+    until: float = math.inf
 
 
 @dataclass(frozen=True)
@@ -281,7 +283,7 @@ class Player:
                 self._then_idle(done, end, flip)
                 if self.impacts is not None and self.impacts.style(style) is not None:
                     self._bursts = [b for b in self._bursts if b.t0 + 2.0 > now][-7:]
-                    self._bursts.append(Burst(style, at, float(x), float(y), flip, anim))
+                    self._bursts.append(Burst(style, at, float(x), float(y), flip, anim, done))
             return max(0.0, at - now)
 
     def pause_scroll(self) -> None:
@@ -492,17 +494,7 @@ class ChibiScene:
         if got is None:
             return None
         b, i = got
-        st = p.impacts.style(b.style)
-        x, y = b.x, b.y
-        if st.follow:  # on the fingertip while the click plays (the item is lifted), then where it was left
-            pose = p.pose(now)
-            if pose is not None and pose.anim == b.anim and now >= b.t0:
-                x, y = p.tip(now)
-                self._followed[id(b)] = (x, y)
-            else:
-                x, y = self._followed.get(id(b), (x, y))
-            if len(self._followed) > 8:
-                self._followed = {id(b): (x, y)}
+        x, y = self.spot(b, now)
         frame = p.impacts.frame(b.style, i, p.scale, b.flip)
         left, top = round(x - frame.hotspot[0]), round(y - frame.hotspot[1])
         x0, y0 = max(0, left), max(0, top)
@@ -515,6 +507,23 @@ class ChibiScene:
 
             pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
         return (id(b), i, b.flip, round(p.scale, 4), x0, y0, x1, y1), x0, y0, x1 - x0, y1 - y0, pixels
+
+    def spot(self, b: Burst, now: float) -> tuple[float, float]:
+        """Where a burst is drawn at that moment: its click point, or for a following style the fingertip
+        while its own click plays (the item is lifted), then where the hand left it."""
+        p = self.player
+        st = p.impacts.style(b.style) if p.impacts is not None else None
+        if st is None or not st.follow:
+            return b.x, b.y
+        pose = p.pose(now)
+        if pose is not None and pose.anim == b.anim and b.t0 <= now < b.until:
+            hx, hy = p.pack.hotspot(pose.anim, pose.index, p.scale, pose.flip)
+            spot = round(pose.left) + hx, round(pose.top) + hy
+            if len(self._followed) >= 8 and b not in self._followed:
+                self._followed.clear()
+            self._followed[b] = spot
+            return spot
+        return self._followed.get(b, (b.x, b.y))
 
     def status(self) -> dict:
         pose = self.player.pose()

@@ -334,3 +334,21 @@ def test_a_picked_item_glints_in_the_hand_as_it_is_lifted(stickman, effects):
 def test_the_slam_is_wider_than_tall_like_a_hit_on_a_surface(effects):
     w, h = effects.styles["dialog"].size
     assert w > h
+
+
+def test_a_glint_never_jumps_onto_the_next_picks_hand(stickman, effects):
+    pl, clock = _player(stickman, effects, speed=3)  # fast: the next pick starts while the glint still shows
+    scene = ChibiScene(pl)
+    pl.place(700, 400)
+    first = clock.t + pl.go(700, 400, "item")
+    b1, _ = pl.burst(first)
+    second = clock.t + pl.go(700, 400, "item")
+    t, seen = first, []
+    while t < second:
+        got = pl.burst(t)
+        if got is not None and got[0] == b1:
+            seen.append((t, scene.spot(b1, t)))
+        t += 0.005
+    assert any(t >= b1.until for t, _ in seen)  # it still shows once the next pick began
+    left_at = scene.spot(b1, b1.until - 1e-6)
+    assert all(spot == left_at for t, spot in seen if t >= b1.until)  # where the hand left it
