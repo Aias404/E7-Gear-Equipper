@@ -19,6 +19,13 @@ the loop's look finds the picture still) the pull stands still on the frame it w
 and works out the next step, and the next scroll goes on from that frame (Henwei, 2026-12-11: "pause the
 animation when we are calculating, only scroll when the screen is indeed scrolling").
 
+Clicks have impact (Henwei, 2026-12-12: "some extra animation where it feels like more impactful when you
+press a button", "a different animation for each kind of button"): with `impact` on, a click kind that names
+its button (`impact.BODY`: tab, sort, item, card, menu, back, go, change, dialog, button) starts that
+button's effect on the click point on the act frame (`burst`, drawn by `ChibiScene.effect`), and the figure
+holds the act frame a moment while shaking a little (the hit-stop, `impact.HITS`), so the rest of the click
+animation, and the next trip, start that much later. The click itself still goes on the act frame.
+
 Positions are game-picture pixels; the figure's place is the top-left corner of its frame.
 """
 
@@ -29,6 +36,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
+from . import impact as impacts
 from .pack import Pack
 
 BASE_WIDTH = 1493  # the game width the packs are drawn for (frames at 128 px)
@@ -40,7 +48,7 @@ EDGE = 0.3  # the figure turns round rather than stand less than this share of a
 # what the input layer's kinds play: click animations, scrolling, and the rest
 KINDS = {"click": "tap", "tap": "tap", "pick": "pick", "press": "press", "confirm": "confirm",
          "scroll": "pull", "scroll_down": "pull", "scroll_up": "pull", "pull": "pull", "drag": "pull",
-         "type": "type", "point": "point", "move": "idle"}
+         "type": "type", "point": "point", "move": "idle", **impacts.BODY}
 MOODS = ("idle", "think", "cheer", "confused")
 SCROLLS = ("scroll", "scroll_down", "scroll_up")
 
@@ -58,6 +66,18 @@ class Segment:
     loop: bool = False  # a one-off animation played over and over (`repeat`, scrolling)
     until: float | None = None  # an open loop isn't cut before this (the pull of the last scroll ends)
     frozen: int | None = None  # a paused pull: this frame (before `reverse`) stands still
+    hold_at: int | None = None  # the hit-stop: this frame is held `hold` s (at the segment's rate)...
+    hold: float = 0.0
+    shake: float = 0.0  # ...while the figure shakes this many game pixels side to side
+
+
+@dataclass(frozen=True)
+class Burst:
+    """A click's effect: `style` (impact.STYLES) centred on (x, y), from t0 on."""
+    style: str
+    t0: float
+    x: float
+    y: float
 
 
 @dataclass(frozen=True)
@@ -73,16 +93,21 @@ class Player:
     """The chibi of one pack over a game picture `width` × `height`.
 
     size: times the pack's size at the default game width; speed: times as fast (trips and animations);
-    dash_at: trips longer than this share of the game's width are dashed (None: the pack's dashAt)."""
+    dash_at: trips longer than this share of the game's width are dashed (None: the pack's dashAt);
+    impact: clicks get their button's effect and a hit-stop (`effects`: an `impact.Impacts`, default the app's)."""
 
     def __init__(self, pack: Pack, clock=time.monotonic, width: int = BASE_WIDTH, height: int = 840,
-                 size: float = 1.0, speed: float = 1.0, dash_at: float | None = None):
+                 size: float = 1.0, speed: float = 1.0, dash_at: float | None = None, impact: bool = False,
+                 effects=None):
         self.pack, self.clock = pack, clock
         self.width, self.height = int(width), int(height)
         self.size = max(0.25, float(size))
         self.speed = min(4.0, max(0.25, float(speed)))
         self.dash_at = float(dash_at) if dash_at is not None else pack.dash_at
+        self.impact = bool(impact)
+        self.impacts = effects if effects is not None else (impacts.shared() if impact else None)
         self._segments: list[Segment] = []
+        self._bursts: list[Burst] = []
         self._lock = threading.Lock()
 
     # -- size --
@@ -90,11 +115,15 @@ class Player:
     def scale(self) -> float:
         return self.width / BASE_WIDTH * self.size
 
-    def retime(self, speed: float, dash_at: float | None) -> None:
-        """New speed and walk/dash cut-off (settings changed mid-run): they count from the next step."""
+    def retime(self, speed: float, dash_at: float | None, impact: bool | None = None) -> None:
+        """New speed, walk/dash cut-off and impact on/off (settings changed mid-run): from the next step."""
         with self._lock:
             self.speed = min(4.0, max(0.25, float(speed)))
             self.dash_at = float(dash_at) if dash_at is not None else self.pack.dash_at
+            if impact is not None:
+                self.impact = bool(impact)
+                if self.impact and self.impacts is None:
+                    self.impacts = impacts.shared()
 
     def set_view(self, width: int, height: int) -> None:
         with self._lock:  # never in the middle of planning a trip
@@ -231,13 +260,25 @@ class Player:
                 self._add(Segment(anim, t, None, end, end, flip))
                 return max(0.0, t + self._seconds(anim, a.frames - 1) - now)
             done = t + self._seconds(anim, a.frames)
+            act = ref if not reverse else a.frames - 1 - ref
+            at = t + self._seconds(anim, act)
             if kind in SCROLLS:  # pulls on until the next step that isn't a scroll
                 self._add(Segment(anim, t, None, end, end, flip, reverse=reverse, loop=True, until=done))
             else:
-                self._add(Segment(anim, t, done, end, end, flip, reverse=reverse))
+                style = impacts.style_for(kind) if self.impact and self.impacts is not None else None
+                held, shake = impacts.hit(style)
+                held /= self.speed
+                hold_at = act if held > 0 and a.act is not None else None
+                if hold_at is None:
+                    held = 0.0
+                done += held
+                self._add(Segment(anim, t, done, end, end, flip, reverse=reverse, hold_at=hold_at, hold=held,
+                                  shake=shake * self.scale))
                 self._then_idle(done, end, flip)
-            act = ref if not reverse else a.frames - 1 - ref
-            return max(0.0, t + self._seconds(anim, act) - now)
+                if self.impacts is not None and self.impacts.style(style) is not None:
+                    self._bursts = [b for b in self._bursts if b.t0 + 2.0 > now][-7:]
+                    self._bursts.append(Burst(style, at, float(x), float(y)))
+            return max(0.0, at - now)
 
     def pause_scroll(self) -> None:
         """The list has stopped moving: a pull playing stands still on its frame of the moment, until the
@@ -294,11 +335,29 @@ class Player:
             flip = self._facing(x, y, "idle", 0, False)
             at = self._origin_for(x, y, "idle", 0, flip)
             self._segments = []
+            self._bursts = []
             self._add(Segment("idle", self.clock(), None, at, at, flip))
 
     def clear(self) -> None:
         with self._lock:
             self._segments = []
+            self._bursts = []
+
+    def burst(self, now: float | None = None) -> tuple[Burst, int] | None:
+        """The click effect showing at that moment and its frame (the newest one when two overlap)."""
+        now = self.clock() if now is None else now
+        if self.impacts is None:
+            return None
+        with self._lock:
+            bursts = list(self._bursts)
+        for b in reversed(bursts):
+            st = self.impacts.style(b.style)
+            if st is None or now < b.t0:
+                continue
+            i = math.floor((now - b.t0) * st.fps + 1e-6)
+            if i < st.frames:
+                return b, i
+        return None
 
     @property
     def busy_until(self) -> float | None:
@@ -322,6 +381,15 @@ class Player:
             seg = replace(seg)
         a = self.pack.animation(seg.anim)
         elapsed = max(0.0, now - seg.t0)
+        nudge = 0.0
+        if seg.hold_at is not None and seg.hold > 0:  # the hit-stop: the act frame stays a moment, shaking
+            at = seg.hold_at / (a.fps * seg.rate)
+            if elapsed >= at:
+                if elapsed < at + seg.hold:
+                    nudge = impacts.shake(elapsed - at, seg.hold, seg.shake)
+                    elapsed = at
+                else:
+                    elapsed -= seg.hold
         i = math.floor(elapsed * a.fps * seg.rate + 1e-6) if seg.frozen is None else seg.frozen
         if a.play == "loop" or seg.loop:
             i %= a.frames
@@ -334,7 +402,7 @@ class Player:
             left, top = seg.p0[0] + (seg.p1[0] - seg.p0[0]) * f, seg.p0[1] + (seg.p1[1] - seg.p0[1]) * f
         else:
             left, top = seg.p1
-        return Pose(seg.anim, i, seg.flip, left, top)
+        return Pose(seg.anim, i, seg.flip, left + nudge, top)
 
     def tip(self, now: float | None = None) -> tuple[float, float] | None:
         """Where the fingertip (hotspot) is drawn at that moment, in game pixels."""
@@ -384,6 +452,8 @@ class ChibiScene:
                 return (stop is not None and stop.is_set()) or self.player is not player
 
         player.pack.warm(player.scale, _Until())
+        if player.impact and player.impacts is not None:
+            player.impacts.warm(player.scale, _Until())
 
     def picture(self, width: int, height: int, now: float):
         p = self.player
@@ -405,6 +475,28 @@ class ChibiScene:
             pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
         key = (id(p), pose.anim, pose.index, pose.flip, round(p.scale, 4), x0, y0, x1, y1)  # id: a figure swapped mid-run
         return key, x0, y0, x1 - x0, y1 - y0, pixels
+
+    def effect(self, width: int, height: int, now: float):
+        """The click effect of the moment, like `picture` (None: none showing)."""
+        p = self.player
+        if not p.impact:
+            return None
+        got = p.burst(now)
+        if got is None:
+            return None
+        b, i = got
+        frame = p.impacts.frame(b.style, i, p.scale)
+        left, top = round(b.x - frame.hotspot[0]), round(b.y - frame.hotspot[1])
+        x0, y0 = max(0, left), max(0, top)
+        x1, y1 = min(width, left + frame.width), min(height, top + frame.height)
+        if x0 >= x1 or y0 >= y1:
+            return None
+        pixels = frame.pixels
+        if (x0, y0, x1, y1) != (left, top, left + frame.width, top + frame.height):
+            from .pack import crop
+
+            pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
+        return (id(b), i, round(p.scale, 4), x0, y0, x1, y1), x0, y0, x1 - x0, y1 - y0, pixels
 
     def status(self) -> dict:
         pose = self.player.pose()

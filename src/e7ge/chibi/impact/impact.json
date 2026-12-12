@@ -1,0 +1,107 @@
+{
+  "format": 1,
+  "author": "E7 Gear Equipper",
+  "license": "MIT",
+  "styles": {
+    "tap": {
+      "file": "tap.png",
+      "frames": 6,
+      "fps": 30,
+      "frameSize": [
+        64,
+        64
+      ],
+      "usedFor": "any other click (Search, Cancel, ✖, filters, closing a list)"
+    },
+    "tab": {
+      "file": "tab.png",
+      "frames": 6,
+      "fps": 30,
+      "frameSize": [
+        72,
+        48
+      ],
+      "usedFor": "the six slot tabs on Manage Equipment"
+    },
+    "sort": {
+      "file": "sort.png",
+      "frames": 9,
+      "fps": 30,
+      "frameSize": [
+        80,
+        80
+      ],
+      "usedFor": "Substat 1, its options and ▼"
+    },
+    "item": {
+      "file": "item.png",
+      "frames": 9,
+      "fps": 30,
+      "frameSize": [
+        96,
+        96
+      ],
+      "usedFor": "picking a gear item"
+    },
+    "card": {
+      "file": "card.png",
+      "frames": 8,
+      "fps": 30,
+      "frameSize": [
+        112,
+        112
+      ],
+      "usedFor": "a hero card in the hero list"
+    },
+    "menu": {
+      "file": "menu.png",
+      "frames": 7,
+      "fps": 30,
+      "frameSize": [
+        80,
+        80
+      ],
+      "usedFor": "the lobby's menu, Hero in it, the hero screen's page icons"
+    },
+    "back": {
+      "file": "back.png",
+      "frames": 8,
+      "fps": 30,
+      "frameSize": [
+        96,
+        48
+      ],
+      "usedFor": "the \"<\" back button"
+    },
+    "go": {
+      "file": "go.png",
+      "frames": 8,
+      "fps": 30,
+      "frameSize": [
+        112,
+        96
+      ],
+      "usedFor": "Manage Equipment and the green Search"
+    },
+    "change": {
+      "file": "change.png",
+      "frames": 10,
+      "fps": 30,
+      "frameSize": [
+        144,
+        144
+      ],
+      "usedFor": "Change"
+    },
+    "dialog": {
+      "file": "dialog.png",
+      "frames": 12,
+      "fps": 30,
+      "frameSize": [
+        192,
+        192
+      ],
+      "usedFor": "the confirm dialog's Change, and Confirm on the quit question"
+    }
+  }
+}

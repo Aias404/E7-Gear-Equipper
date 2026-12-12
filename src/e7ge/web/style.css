@@ -338,3 +338,5 @@ button.link:hover { text-decoration: underline; }
 .chibi-slider input[type=range] { width: 100%; accent-color: var(--accent); }
 .chibi-slider output { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
 .chibi-sliders #chibiReset { justify-self: start; margin-top: 4px; }
+.chibi-check { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); }
+.chibi-check input { accent-color: var(--accent); }

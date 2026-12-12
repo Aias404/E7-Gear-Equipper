@@ -15,7 +15,8 @@ step), and put back on any stop, on hand over, and when the session ends (`e7ge.
 
 If the overlay can't be made (not Windows, an old Windows, a broken pack), the run goes on without the
 chibi and with the arrow: `go` then returns 0 and nothing waits for it. Settings (`chibi` in settings.json):
-`on` (off by default), `pack`, `size`, `speed`, `dashAt`.
+`on` (off by default), `pack`, `size`, `speed`, `dashAt`, `impact` (click impacts, on by default:
+`chibi.impact`).
 
 Settings changed while a run goes reach it at once (`apply`; Henwei, 2026-12-11: a pack picked mid-run
 only showed after the run was stopped): another pack or size swaps the figure where it stands, speed and
@@ -35,7 +36,7 @@ HOLD_POLL = 0.03  # s between looks at the mouse while the chibi cheers after a 
 HOLD_SLACK = 4  # px the mouse may move before it counts as the user taking it
 HOLD_UNSEEN = 5  # looks in a row without the chibi on screen (game not in front, drawing error): arrow back
 DEFAULT_DASH_AT = 1 / 3  # a pack without its own dashAt (pack.Pack)
-DEFAULTS = {"on": False, "pack": "", "size": 1.0, "speed": 1.0, "dashAt": None}
+DEFAULTS = {"on": False, "pack": "", "size": 1.0, "speed": 1.0, "dashAt": None, "impact": True}
 
 _packs: dict = {}  # pack id -> Pack: frames made in one run are reused by the next
 _packs_lock = threading.Lock()
@@ -59,6 +60,7 @@ def settings_of(settings: dict | None) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     out = dict(DEFAULTS)
     out["on"] = raw.get("on") is True
+    out["impact"] = raw.get("impact") is not False
     if isinstance(raw.get("pack"), str):
         out["pack"] = raw["pack"][:40]
     for key, low, high in (("size", 0.25, 3.0), ("speed", 0.25, 4.0), ("dashAt", 0.05, 1.0)):
@@ -133,7 +135,7 @@ def make_player(chosen, cfg: dict, width: int, height: int, clock=time.monotonic
     from .player import Player
 
     return Player(chosen, clock=clock, width=width, height=height, size=cfg["size"], speed=cfg["speed"],
-                  dash_at=cfg["dashAt"])
+                  dash_at=cfg["dashAt"], impact=cfg.get("impact", True))
 
 
 def overlay_maker(cfg: dict):
@@ -393,7 +395,7 @@ class RunHelper:
             made.close()
 
     def _restyle(self, ov, cfg: dict) -> None:
-        """Another pack or size: a new figure where the old one stands; speed and dash distance: from the
+        """Another pack or size: a new figure where the old one stands; speed, dash distance and impacts: from the
         next step on."""
         scene = getattr(ov, "scene", None)
         old = getattr(scene, "player", None)
@@ -403,7 +405,7 @@ class RunHelper:
         # a fallback (the built-in figure, with the reason) isn't cached, but it never changes
         same = chosen is old.pack or (problem is not None and chosen.id == old.pack.id)
         if same and abs(old.size - max(0.25, cfg["size"])) < 1e-9:
-            old.retime(cfg["speed"], cfg["dashAt"])
+            old.retime(cfg["speed"], cfg["dashAt"], cfg.get("impact", True))
         else:
             new = make_player(chosen, cfg, old.width, old.height, clock=old.clock)
             tip = old.tip()

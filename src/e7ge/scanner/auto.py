@@ -177,7 +177,7 @@ def confirm_quit(game, grab=None, make_input=None, make_helper=_chibi) -> bool:
     if chibi is not None and getattr(inp, "presenter", None) is None:
         inp.presenter = chibi
     with chibi.session() if chibi is not None else contextlib.nullcontext(), inp:
-        inp.click(*at, "confirm")
+        inp.click(*at, "dialog")
     return True
 
 

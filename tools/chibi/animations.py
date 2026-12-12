@@ -12,7 +12,8 @@ forward (an arm hanging down at 0, pointing straight ahead at -90, straight up a
 A track is a number (the same on every frame) or keys [(frame, value), ...]: values between keys ease in and
 out, and a looping animation repeats its frame 0 key at frame `frames` so the loop is smooth.
 
-`fx` adds the rig's effects and props (fx/fx.json): "at" names the character point they sit on.
+`fx` adds the rig's effects and props (fx/fx.json): "at" names the character point they sit on. Clicks have no
+impact drawn in: the app adds one per kind of button where the click lands (`e7ge.chibi.impact`), for any pack.
 `faces` swaps the head picture from a frame on ({frame: face}); a character without that face keeps its own.
 `act` is the frame on which the app sends the click (or the wheel step for pull). `hotspot` names the point
 that must land on the click: a character point, or "<fx>.<point>" for a prop.
@@ -150,8 +151,6 @@ ANIMATIONS: list[Anim] = [
         "leg_b": {"rot": keys(0, 0, 1, 10, 2, 22, 3, 28, 4, 22, 5, 0)},
         "arm_f": {"rot": keys(0, -4, 1, -60, 2, -86, 3, -94, 4, -90, 5, -10)},
         "arm_b": {"rot": keys(0, 5, 1, -54, 2, -82, 3, -90, 4, -86, 5, 0)},
-    }, fx={
-        "impact": {"at": "tip", "a": keys(2, 0, 3, 1, 4, 0.7, 5, 0), "sx": keys(3, 0.6, 4, 0.9), "sy": keys(3, 0.6, 4, 0.9)},
     }, faces={0: "base", 1: "effort", 5: "base"}, joints={
         # elbows drawn back, then the arms shoot out straight on the push
         "forearm_f": {"rot": keys(0, -10, 1, -80, 2, -40, 3, -3, 4, -8, 5, -10)},
@@ -169,7 +168,6 @@ ANIMATIONS: list[Anim] = [
     }, fx={
         # the stamp turns against the arm and the body, so it stays upright and comes down flat
         "stamp": {"at": "hand_f", "a": 1, "rot": keys(0, 40, 1, 118, 2, 140, 3, 84, 4, 38, 5, 48)},
-        "impact": {"at": "stamp.face", "a": keys(3, 0, 4, 1, 5, 0.6), "sx": keys(4, 0.8, 5, 1.1), "sy": keys(4, 0.8, 5, 1.1)},
     }, faces={0: "base", 1: "effort", 5: "happy"}, joints={
         "forearm_f": {"rot": 0},  # a straight arm, so the stamp's own turn keeps it upright
         "forearm_b": {"rot": keys(0, -8, 2, -40, 4, -20, 5, -10)},
@@ -181,8 +179,6 @@ ANIMATIONS: list[Anim] = [
         "torso": {"rot": keys(0, 0, 1, 6, 2, 10, 3, 2)},
         "head": {"rot": keys(0, 0, 2, -6, 3, -2)},
         "arm_f": {"rot": keys(0, -30, 1, -64, 2, -96, 3, -40)},
-    }, fx={
-        "impact": {"at": "tip", "a": keys(1, 0, 2, 1, 3, 0.3), "sx": keys(2, 0.45, 3, 0.65), "sy": keys(2, 0.45, 3, 0.65)},
     }, joints={
         "forearm_f": {"rot": keys(0, -34, 1, -56, 2, -3, 3, -26)},  # a jab: bent, then straight on the tap
     }),

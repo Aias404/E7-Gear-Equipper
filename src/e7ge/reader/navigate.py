@@ -364,14 +364,26 @@ def search_holds(read: str, name: str, typed: bool = False) -> bool:
                if len(got) - i - j > 0)
 
 
-PRESSES = ("manage", "search:go")  # the big buttons that lead on: the chibi presses them like Change
+GOES = ("manage", "search:go")  # the big buttons that lead on: the chibi presses them like Change
+MENUS = ("lobby:menu", "menu:hero", "page")
 
 
 def click_kind(step: Step) -> str:
-    """The chibi's animation for a click on the way to a hero: press for the buttons that lead on (Manage
-    Equipment, the green Search), tap for the rest (the lobby's menu, Hero, "<", Search/Cancel, ✖, the
-    page icon, filters, hero cards; Henwei, 2026-12-08: cards and menus are taps)."""
-    return "press" if step.what in PRESSES else "tap"
+    """The kind of button a click on the way to a hero presses, for the chibi (`chibi.impact.BODY`; Henwei,
+    2026-12-12: "a different animation for each kind of button"): go for the buttons that lead on (Manage
+    Equipment, the green Search; pressed like Change), menu (the lobby's menu, Hero, the page icons), card
+    (a hero card), back ("<") and button for the rest (Search/Cancel, ✖, filters; tapped. Henwei,
+    2026-12-08: cards and menus are taps)."""
+    what = step.what
+    if what in GOES:
+        return "go"
+    if what == "back":
+        return "back"
+    if what.startswith("card"):
+        return "card"
+    if what in MENUS or what.startswith("page:"):
+        return "menu"
+    return "button"
 
 
 def nav_step(shown: NavScreen, goal: Goal) -> Step:
@@ -583,7 +595,8 @@ class Fleet:
 
     `helper` (optional): the chibi (`e7ge.chibi.helper.RunHelper`), shared with the heroes' Equippers, so
     it is on screen the whole way (lobby, menu, hero list, search, filters, cards, Manage Equipment): it
-    presses Manage Equipment and the green Search and taps every other click (`click_kind`), types the
+    presses Manage Equipment and the green Search and taps every other click, each kind of button with its
+    own impact (`click_kind`), types the
     hero's name into the search box, scrolls the hero list, idles while it reads and waits, thinks when
     the same reading has to be looked at again, looks confused when a hero can't be finished, and at the
     end cheers if any hero got its gear (else looks confused).
@@ -913,9 +926,9 @@ class Fleet:
             self._inp.scroll(step.x, step.y, step.notches)
         elif step.kind == "type":
             sc = gearlist._Scale(self._img.shape[1], self._img.shape[0])  # the capture just read
-            self._inp.click(sc(CLEAR_AT[0]), sc(CLEAR_AT[1]), "tap")  # never type on top of text the reader missed
+            self._inp.click(sc(CLEAR_AT[0]), sc(CLEAR_AT[1]), "button")  # never type on top of text the reader missed
             self._wait(0.2)
-            self._inp.click(step.x, step.y, "tap")
+            self._inp.click(step.x, step.y, "button")
             self._wait(0.3)
             self._inp.type_text(goal.name, at=(step.x, step.y))
             goal.typed, goal.rereads = True, 0
