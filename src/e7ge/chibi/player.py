@@ -68,16 +68,20 @@ class Segment:
     frozen: int | None = None  # a paused pull: this frame (before `reverse`) stands still
     hold_at: int | None = None  # the hit-stop: this frame is held `hold` s (at the segment's rate)...
     hold: float = 0.0
-    shake: float = 0.0  # ...while the figure shakes this many game pixels side to side
+    shake: float = 0.0  # ...while the figure shakes this many game pixels...
+    shake_y: bool = False  # ...up and down instead of side to side (a slam)
 
 
 @dataclass(frozen=True)
 class Burst:
-    """A click's effect: `style` (impact.STYLES) centred on (x, y), from t0 on."""
+    """A click's effect: `style` (impact.STYLES) centred on (x, y), from t0 on; `flip`: the figure faced left;
+    `anim`: the click animation it came with (a following effect sits on the fingertip while that plays)."""
     style: str
     t0: float
     x: float
     y: float
+    flip: bool = False
+    anim: str = ""
 
 
 @dataclass(frozen=True)
@@ -266,18 +270,18 @@ class Player:
                 self._add(Segment(anim, t, None, end, end, flip, reverse=reverse, loop=True, until=done))
             else:
                 style = impacts.style_for(kind) if self.impact and self.impacts is not None else None
-                held, shake = impacts.hit(style)
+                held, shake, axis = impacts.hit(style)
                 held /= self.speed
                 hold_at = act if held > 0 and a.act is not None else None
                 if hold_at is None:
                     held = 0.0
                 done += held
                 self._add(Segment(anim, t, done, end, end, flip, reverse=reverse, hold_at=hold_at, hold=held,
-                                  shake=shake * self.scale))
+                                  shake=shake * self.scale, shake_y=axis == "y"))
                 self._then_idle(done, end, flip)
                 if self.impacts is not None and self.impacts.style(style) is not None:
                     self._bursts = [b for b in self._bursts if b.t0 + 2.0 > now][-7:]
-                    self._bursts.append(Burst(style, at, float(x), float(y)))
+                    self._bursts.append(Burst(style, at, float(x), float(y), flip, anim))
             return max(0.0, at - now)
 
     def pause_scroll(self) -> None:
@@ -381,7 +385,7 @@ class Player:
             seg = replace(seg)
         a = self.pack.animation(seg.anim)
         elapsed = max(0.0, now - seg.t0)
-        nudge = 0.0
+        nudge = 0.0  # the hit-stop's shake
         if seg.hold_at is not None and seg.hold > 0:  # the hit-stop: the act frame stays a moment, shaking
             at = seg.hold_at / (a.fps * seg.rate)
             if elapsed >= at:
@@ -402,6 +406,8 @@ class Player:
             left, top = seg.p0[0] + (seg.p1[0] - seg.p0[0]) * f, seg.p0[1] + (seg.p1[1] - seg.p0[1]) * f
         else:
             left, top = seg.p1
+        if seg.shake_y:
+            return Pose(seg.anim, i, seg.flip, left, top + nudge)
         return Pose(seg.anim, i, seg.flip, left + nudge, top)
 
     def tip(self, now: float | None = None) -> tuple[float, float] | None:
@@ -422,6 +428,7 @@ class ChibiScene:
     def __init__(self, player: Player):
         self.player = player
         self._warm = threading.Event()
+        self._followed: dict = {}  # a following effect's last spot, by burst
 
     def go(self, x, y, kind: str = "move") -> float:
         return self.player.go(float(x), float(y), kind)
@@ -485,8 +492,19 @@ class ChibiScene:
         if got is None:
             return None
         b, i = got
-        frame = p.impacts.frame(b.style, i, p.scale)
-        left, top = round(b.x - frame.hotspot[0]), round(b.y - frame.hotspot[1])
+        st = p.impacts.style(b.style)
+        x, y = b.x, b.y
+        if st.follow:  # on the fingertip while the click plays (the item is lifted), then where it was left
+            pose = p.pose(now)
+            if pose is not None and pose.anim == b.anim and now >= b.t0:
+                x, y = p.tip(now)
+                self._followed[id(b)] = (x, y)
+            else:
+                x, y = self._followed.get(id(b), (x, y))
+            if len(self._followed) > 8:
+                self._followed = {id(b): (x, y)}
+        frame = p.impacts.frame(b.style, i, p.scale, b.flip)
+        left, top = round(x - frame.hotspot[0]), round(y - frame.hotspot[1])
         x0, y0 = max(0, left), max(0, top)
         x1, y1 = min(width, left + frame.width), min(height, top + frame.height)
         if x0 >= x1 or y0 >= y1:
@@ -496,7 +514,7 @@ class ChibiScene:
             from .pack import crop
 
             pixels = crop(pixels, frame.width, x0 - left, y0 - top, x1 - x0, y1 - y0)
-        return (id(b), i, round(p.scale, 4), x0, y0, x1, y1), x0, y0, x1 - x0, y1 - y0, pixels
+        return (id(b), i, b.flip, round(p.scale, 4), x0, y0, x1, y1), x0, y0, x1 - x0, y1 - y0, pixels
 
     def status(self) -> dict:
         pose = self.player.pose()

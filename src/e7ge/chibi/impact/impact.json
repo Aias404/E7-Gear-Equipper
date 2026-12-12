@@ -11,6 +11,8 @@
         64,
         64
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "any other click (Search, Cancel, ✖, filters, closing a list)"
     },
     "tab": {
@@ -21,6 +23,8 @@
         72,
         48
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "the six slot tabs on Manage Equipment"
     },
     "sort": {
@@ -31,6 +35,8 @@
         80,
         80
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "Substat 1, its options and ▼"
     },
     "item": {
@@ -41,6 +47,8 @@
         96,
         96
       ],
+      "directional": false,
+      "follow": true,
       "usedFor": "picking a gear item"
     },
     "card": {
@@ -51,6 +59,8 @@
         112,
         112
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "a hero card in the hero list"
     },
     "menu": {
@@ -61,6 +71,8 @@
         80,
         80
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "the lobby's menu, Hero in it, the hero screen's page icons"
     },
     "back": {
@@ -71,6 +83,8 @@
         96,
         48
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "the \"<\" back button"
     },
     "go": {
@@ -81,6 +95,8 @@
         112,
         96
       ],
+      "directional": true,
+      "follow": false,
       "usedFor": "Manage Equipment and the green Search"
     },
     "change": {
@@ -88,9 +104,11 @@
       "frames": 10,
       "fps": 30,
       "frameSize": [
-        144,
+        160,
         144
       ],
+      "directional": true,
+      "follow": false,
       "usedFor": "Change"
     },
     "dialog": {
@@ -98,9 +116,11 @@
       "frames": 12,
       "fps": 30,
       "frameSize": [
-        192,
+        224,
         192
       ],
+      "directional": false,
+      "follow": false,
       "usedFor": "the confirm dialog's Change, and Confirm on the quit question"
     }
   }

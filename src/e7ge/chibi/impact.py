@@ -9,6 +9,14 @@ an imported hero pack), so a pack needs nothing new:
 - a hit-stop: the figure holds its click frame for a moment, shaking a little, the bigger the button the
   longer (`HITS`), as games do to make a hit feel solid.
 
+Each effect fits what the figure does on that click (Henwei, 2026-12-12: "it should make sense what happens to
+the button based on what she does"; checked against the stickman and Peira's pack): a gear item is picked up
+and lifted, so its glint follows the fingertip while the pick plays (`follow`); Change is pushed with the palm,
+so the button gives in and the push carries on ahead of the hand, mirrored when the figure faces left
+(`directional`, also the green buttons that lead on); the confirm dialog is slammed from above (Peira's wrench,
+the stickman's stamp), so it hits like a surface: flat shock rings, cracks, debris thrown up, dust, and the
+figure shakes up and down rather than sideways.
+
 The click kinds the loops pass (`inputs.Input.click(x, y, kind)`) name the button; `BODY` says which of the
 pack's own click animations the figure plays for it. The four older kinds (pick, press, confirm, tap) still
 work and get the matching style.
@@ -25,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import png
-from .pack import MIN_SCALE, SCALE_STEP, Frame, crop, premultiply_bgra, resize, round_scale
+from .pack import MIN_SCALE, SCALE_STEP, Frame, crop, mirror, premultiply_bgra, resize, round_scale
 
 FOLDER = Path(__file__).resolve().parent / "impact"
 MAX_DRAWN = 400  # px: an effect is never drawn bigger than this
@@ -35,9 +43,10 @@ BODY = {"tab": "tap", "sort": "tap", "item": "pick", "card": "tap", "menu": "tap
         "go": "press", "change": "press", "dialog": "confirm", "button": "tap"}
 # the older kinds (animation names) and the effect they get
 OLD = {"tap": "tap", "click": "tap", "pick": "item", "press": "change", "confirm": "dialog", "button": "tap"}
-# hit-stop: (seconds the click frame is held at speed 1, px the figure shakes meanwhile at scale 1)
-HITS = {"item": (0.05, 1.0), "card": (0.03, 0.0), "go": (0.06, 1.5), "change": (0.09, 2.5),
-        "dialog": (0.14, 3.5)}
+# hit-stop: (seconds the click frame is held at speed 1, px the figure shakes meanwhile at scale 1, which way:
+# x side to side, y up and down)
+HITS = {"item": (0.05, 1.0, "x"), "card": (0.03, 0.0, "x"), "go": (0.06, 1.5, "x"), "change": (0.09, 2.5, "x"),
+        "dialog": (0.14, 4.0, "y")}
 SHAKE_HZ = 30  # the shake changes side this often a second
 
 
@@ -48,8 +57,8 @@ def style_for(kind: str) -> str | None:
     return OLD.get(kind)
 
 
-def hit(style: str | None) -> tuple[float, float]:
-    return HITS.get(style or "", (0.0, 0.0))
+def hit(style: str | None) -> tuple[float, float, str]:
+    return HITS.get(style or "", (0.0, 0.0, "x"))
 
 
 def shake(elapsed: float, held: float, amount: float) -> float:
@@ -69,6 +78,8 @@ class Style:
     frames: int
     fps: float
     size: tuple[int, int]
+    directional: bool = False  # drawn facing right: mirrored for a figure facing left
+    follow: bool = False  # drawn at the fingertip while the click animation plays
 
     @property
     def seconds(self) -> float:
@@ -90,7 +101,8 @@ class Impacts:
         styles, strips = {}, {}
         for name, entry in info["styles"].items():
             w, h = (int(v) for v in entry["frameSize"])
-            st = Style(name, int(entry["frames"]), float(entry["fps"]), (w, h))
+            st = Style(name, int(entry["frames"]), float(entry["fps"]), (w, h), bool(entry.get("directional")),
+                       bool(entry.get("follow")))
             sw, sh, rgba = png.read((folder / entry["file"]).read_bytes(), max_pixels=w * st.frames * h)
             if (sw, sh) != (w * st.frames, h):
                 raise ValueError(f"{entry['file']} is {sw} × {sh}, not {w * st.frames} × {h}")
@@ -105,14 +117,24 @@ class Impacts:
         cap = math.floor(MAX_DRAWN / max(st.size) / SCALE_STEP + 1e-9) * SCALE_STEP  # rounded down
         return round(max(MIN_SCALE, min(round_scale(scale), cap)), 4)
 
-    def frame(self, name: str, index: int, scale: float = 1.0) -> Frame:
+    def frame(self, name: str, index: int, scale: float = 1.0, flip: bool = False) -> Frame:
+        """Frame `index` of a style, centred on the click; `flip`: mirrored (directional styles only)."""
         st = self.styles[name]
         index = max(0, min(st.frames - 1, int(index)))
         scale = round_scale(scale)
-        key = (name, index, scale)
+        flip = bool(flip) and st.directional
+        key = (name, index, scale, flip)
         got = self._cache.get(key)
         if got is not None:
             return got
+        if flip:
+            right = self.frame(name, index, scale, False)
+            made = Frame(right.width, right.height, mirror(right.pixels, right.width, right.height),
+                         (right.width / 2, right.height / 2))
+            with self._lock:
+                if scale == self._cached_scale:
+                    self._cache[key] = made
+            return made
         s = self.scale_of(name, scale)
         fw, fh = st.size
         pixels = crop(self._strips[name], fw * st.frames, index * fw, 0, fw, fh)
@@ -128,9 +150,10 @@ class Impacts:
     def warm(self, scale: float = 1.0, stop=None) -> None:
         for name, st in self.styles.items():
             for i in range(st.frames):
-                if stop is not None and stop.is_set():
-                    return
-                self.frame(name, i, scale)
+                for flip in ((False, True) if st.directional else (False,)):
+                    if stop is not None and stop.is_set():
+                        return
+                    self.frame(name, i, scale, flip)
 
 
 _shared: Impacts | None = None

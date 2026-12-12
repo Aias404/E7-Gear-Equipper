@@ -62,7 +62,7 @@ def test_an_effect_frame_is_centred_on_the_click_and_scales(effects):
     assert (f.width, f.height) == effects.styles["change"].size and f.hotspot == (f.width / 2, f.height / 2)
     assert any(f.pixels[3::4])  # something is drawn
     half = effects.frame("change", 0, 0.5)
-    assert (half.width, half.height) == (72, 72)
+    assert (half.width, half.height) == (80, 72)
     big = effects.frame("dialog", 0, 3.0)
     assert max(big.width, big.height) <= impact.MAX_DRAWN
 
@@ -85,15 +85,17 @@ def test_the_hit_stop_holds_the_click_frame_and_shakes_but_the_click_lands_exact
     delay = pl.go(700, 300, "dialog")
     assert delay == pytest.approx(plain.go(700, 300, "dialog"))  # the click goes at the same moment
     act = stickman.animation("confirm").act
-    held, shake = impact.HITS["dialog"]
+    held, shake, axis = impact.HITS["dialog"]
+    assert axis == "y"  # a slam from above: the figure shakes up and down
     at = clock.t + delay
     tip = pl.tip(at)
     assert math.dist(tip, (700, 300)) <= 0.5 + 1e-9 and pl.pose(at).index == act
     seen = {pl.pose(at + k * 0.01).index for k in range(int(held * 100))}
     assert seen == {act}  # held
-    offsets = [pl.pose(at + k * 0.005).left - pl.pose(at).left for k in range(int(held * 200))]
+    offsets = [pl.pose(at + k * 0.005).top - pl.pose(at).top for k in range(int(held * 200))]
     assert max(offsets) > 0.5 and min(offsets) < -0.5 and max(map(abs, offsets)) <= shake + 1e-9
-    assert pl.pose(at + held + 0.001).left == pl.pose(at).left  # still again after it
+    assert {pl.pose(at + k * 0.005).left for k in range(int(held * 200))} == {pl.pose(at).left}
+    assert pl.pose(at + held + 0.001).top == pl.pose(at).top  # still again after it
     assert pl.busy_until == pytest.approx(plain.busy_until + held)  # the rest comes that much later
 
 
@@ -290,3 +292,45 @@ def test_the_demo_shows_every_kind_of_button():
 
     kinds = {kind for _, kind, _, _ in demo.steps(1493, 840)}
     assert set(impact.BODY) <= kinds
+
+
+# --- fitted to what the figure does (Henwei, 2026-12-12: "it should make sense what happens to the button based
+# on what she does") ---
+
+def test_a_push_goes_the_way_the_figure_faces(stickman, effects):
+    right = effects.frame("change", 4, 1.0)
+    left = effects.frame("change", 4, 1.0, flip=True)
+    assert left.pixels != right.pixels and left.pixels == pack.mirror(right.pixels, right.width, right.height)
+    assert effects.frame("tab", 2, 1.0, flip=True).pixels == effects.frame("tab", 2, 1.0).pixels  # not a push
+    pl, clock = _player(stickman, effects)
+    pl.place(1000, 400)
+    d = pl.go(700, 400, "change")  # walks left to it: faces left
+    b, _ = pl.burst(clock.t + d)
+    assert b.flip and pl.pose(clock.t + d).flip
+    key, *_ = ChibiScene(pl).effect(1493, 840, clock.t + d)
+    assert True in key  # drawn mirrored
+
+
+def test_a_picked_item_glints_in_the_hand_as_it_is_lifted(stickman, effects):
+    pl, clock = _player(stickman, effects)
+    scene = ChibiScene(pl)
+    d = pl.go(700, 400, "item")
+    at = clock.t + d
+    _, left, top, w, h, _ = scene.effect(1493, 840, at)
+    assert (left + w / 2, top + h / 2) == pytest.approx((700, 400), abs=1)  # on the item when it's taken
+    pick = stickman.animation("pick")
+    held = impact.HITS["item"][0]
+    later = at + held + 1 / pick.fps + 0.001  # the next frame: the hand comes up with it
+    tip = pl.tip(later)
+    assert tip[1] < 400 - 20
+    _, left, top, w, h, _ = scene.effect(1493, 840, later)
+    assert (left + w / 2, top + h / 2) == pytest.approx(tip, abs=1)
+    end = at + effects.styles["item"].seconds - 0.01
+    if pl.pose(end).anim != "pick":  # the pick is over: it stays where the hand left it
+        _, left2, top2, w2, h2, _ = scene.effect(1493, 840, end)
+        assert top2 + h2 / 2 < 400 - 20
+
+
+def test_the_slam_is_wider_than_tall_like_a_hit_on_a_surface(effects):
+    w, h = effects.styles["dialog"].size
+    assert w > h
