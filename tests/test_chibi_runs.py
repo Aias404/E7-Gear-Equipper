@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import pytest
 
 from e7ge import appdata, cursor
-from e7ge.chibi import helper, pack
+from e7ge.chibi import helper, impact, pack
 from e7ge.chibi.helper import RunHelper
 from e7ge.chibi.pack import PackError
 from e7ge.chibi.player import Player
@@ -94,10 +94,10 @@ def test_each_click_of_a_hero_run_says_what_it_is_for(plan):
     e.run()
     assert e.status()["state"] == "finished"
     kinds = set(inp.kinds)
-    assert {"tap", "pick", "press", "confirm"} <= kinds and kinds <= {"tap", "pick", "press", "confirm"}
+    assert {"tab", "item", "change", "dialog"} <= kinds and kinds <= {"tab", "sort", "item", "change", "dialog", "button"}
     clicks = [c for c in inp.log if c[0] == "click"]
-    assert inp.kinds.count("pick") == 2  # the weapon and the helmet
-    assert inp.kinds[clicks.index(("click", *equip.CHANGE_AT))] == "press"
+    assert inp.kinds.count("item") == 2  # the weapon and the helmet
+    assert inp.kinds[clicks.index(("click", *equip.CHANGE_AT))] == "change"
     assert "think" not in _moods(h) and "idle" in _moods(h) and _moods(h)[-1] == "cheer"  # idle while it reads
     assert h.opened == 1 and h.depth == 0
     # every look tells the chibi once the picture holds still (a scroll's pull pauses then), after its idle
@@ -127,11 +127,15 @@ def test_the_chibi_thinks_only_when_a_reading_has_to_be_looked_at_again(setup, m
 
 def test_click_kind_follows_the_step():
     S = equip.Step
-    assert equip.click_kind(S("click", "", "item:123")) == "pick"
-    assert equip.click_kind(S("change", "", "change")) == "press"
-    assert equip.click_kind(S("confirm", "", "confirm")) == "confirm"
-    assert equip.click_kind(S("click", "", "tab:Weapon")) == "tap"
-    assert equip.click_kind(S("click", "", "sort:open")) == "tap"
+    assert equip.click_kind(S("click", "", "item:123")) == "item"
+    assert equip.click_kind(S("change", "", "change")) == "change"
+    assert equip.click_kind(S("confirm", "", "confirm")) == "dialog"
+    assert equip.click_kind(S("click", "", "tab:Weapon")) == "tab"
+    assert equip.click_kind(S("click", "", "sort:open")) == "sort"
+    assert equip.click_kind(S("click", "", "sort:Speed")) == "sort"
+    assert equip.click_kind(S("click", "", "something")) == "button"
+    for kind in ("item", "change", "dialog", "tab", "sort", "button"):  # every one is a click the chibi knows
+        assert kind in impact.BODY
 
 
 def test_a_check_stop_looks_confused_and_a_user_stop_doesnt(setup):  # noqa: F811
@@ -173,13 +177,15 @@ def test_a_several_heroes_run_taps_types_and_shares_one_session():
     assert fleet.status()["state"] == "finished"
     typed = [k for k in inp.kinds if isinstance(k, tuple)]
     assert typed and all(at is not None for _, at in typed)  # the chibi types at the search box
-    assert {k for k in inp.kinds if not isinstance(k, tuple)} == {"tap", "press"}
+    assert {k for k in inp.kinds if not isinstance(k, tuple)} <= {"button", "go", "back", "card", "menu", "tab", "sort",
+                                                                  "item", "change", "dialog"}
+    assert {"button", "go", "back"} <= set(inp.kinds)
     assert "think" not in _moods(h) and "idle" in _moods(h) and h.opened == 1 and h.depth == 0
     assert _moods(h)[-1] == "cheer"  # the run's own end
     assert h.stills >= 3  # the way to each hero's looks too
 
 
-def test_the_way_to_a_hero_presses_the_buttons_that_lead_on_and_taps_the_rest():
+def test_the_way_to_a_hero_gives_each_kind_of_button_its_own_click():
     heroes = [("Aki", "a1", SIG)] + [(f"Filler {n}", f"f{n}", SIG) for n in range(5)] + [("Ran", "r1", SIG)]
     game = NavGame(heroes, at=0)
     fleet, inp = _fleet(game, ["u:r1"])
@@ -187,18 +193,21 @@ def test_the_way_to_a_hero_presses_the_buttons_that_lead_on_and_taps_the_rest():
     fleet.run()
     assert fleet.status()["state"] == "finished"
     kind = {c[1:]: k for c, k in zip([c for c in inp.log if c[0] in ("click", "type")], inp.kinds) if c[0] == "click"}
-    assert kind[navigate.MANAGE_AT] == "press" and kind[navigate.GO_AT] == "press"
-    for at in (navigate.BACK_AT, navigate.SEARCH_AT, navigate.CLEAR_AT, navigate.INPUT_AT):
-        assert kind[at] == "tap"
+    assert kind[navigate.MANAGE_AT] == "go" and kind[navigate.GO_AT] == "go" and kind[navigate.BACK_AT] == "back"
+    for at in (navigate.SEARCH_AT, navigate.CLEAR_AT, navigate.INPUT_AT):
+        assert kind[at] == "button"
 
 
 def test_nav_click_kinds():
     step = navigate.Step
-    assert navigate.click_kind(step("click", "", "manage")) == "press"
-    assert navigate.click_kind(step("click", "", "search:go")) == "press"
-    for what in ("back", "lobby:menu", "lobby:wake", "menu:hero", "search:open", "search:cancel", "search:clear",
-                 "page:gear", "filter:open", "filter:Element", "filter:close", "card:0", "card-walk:1"):
-        assert navigate.click_kind(step("click", "", what)) == "tap"
+    want = {"manage": "go", "search:go": "go", "back": "back", "card:0": "card", "card-walk:1": "card",
+            "lobby:menu": "menu", "menu:hero": "menu", "page:gear": "menu"}
+    for what in ("lobby:wake", "search:open", "search:cancel", "search:clear", "search:type", "filter:open",
+                 "filter:Element", "filter:close"):
+        want[what] = "button"
+    for what, kind in want.items():
+        assert navigate.click_kind(step("click", "", what)) == kind, what
+        assert kind in impact.BODY
 
 
 def test_a_several_heroes_run_cheers_at_its_end_when_any_hero_got_its_gear():
@@ -475,7 +484,7 @@ def test_the_window_guard_gives_the_arrow_back_while_no_run_goes():
 def test_chibi_settings_are_checked():
     assert helper.settings_of({}) == helper.DEFAULTS
     got = helper.settings_of({"chibi": {"on": True, "pack": "lone-wolf", "size": 9, "speed": 2, "dashAt": 0.5}})
-    assert got == {"on": True, "pack": "lone-wolf", "size": 1.0, "speed": 2.0, "dashAt": 0.5}
+    assert got == {"on": True, "pack": "lone-wolf", "size": 1.0, "speed": 2.0, "dashAt": 0.5, "impact": True}
     assert helper.settings_of({"chibi": {"on": "yes"}})["on"] is False
     settings = {"chibi": {"on": True, "speed": 2}}
     helper.update_settings(settings, {"size": 1.5, "bogus": 1})
@@ -805,7 +814,7 @@ def test_reloads_confirm_click_shows_the_chibi(fake_cursor):
     assert auto.confirm_quit(G(running=True), grab=_quit_dialog_picture, make_input=make_input,
                              make_helper=lambda: h) is True
     assert made[0].presenter is h and opened == [ov]
-    assert ov.spots == [(896, ov.spots[0][1], "confirm")]
+    assert ov.spots == [(896, ov.spots[0][1], "dialog")]
     assert h._depth == 0 and (ov.closed or later)  # the session ended with the click
 
 
@@ -827,4 +836,4 @@ def test_reloads_confirm_click_without_the_chibi_is_a_plain_click():
     assert auto.confirm_quit(G(running=True), grab=_quit_dialog_picture, make_input=make_input,
                              make_helper=lambda: None) is True
     assert made[0].presenter is None
-    assert [e["kind"] for e in made[0].log if e["action"] == "click"] == ["confirm"]
+    assert [e["kind"] for e in made[0].log if e["action"] == "click"] == ["dialog"]

@@ -9,6 +9,7 @@ tools/chibi/
   animations.py        the fourteen animations, as keyframes
   render_parts.mjs     SVG parts sheet -> one PNG per part (only for the placeholder and the effects)
   readme_gifs.py       the README's GIFs of the stickman (docs/images/equip-animated.gif, stickman-moves.gif)
+  impact.py            the click impacts the app adds over any figure, one per kind of button (Pillow)
   stickman/            the figure the app ships: draw.py (draws parts/), rig.json, with elbows and knees
   placeholder/         the hooded stand-in the app shipped before: parts.svg, rendered parts/, rig.json
   fx/                  effects and props any chibi gets: fx.svg, rendered parts/, fx.json
@@ -155,7 +156,19 @@ py -3.15 -m e7ge chibi-demo                 # the stickman
 py -3.15 -m e7ge chibi-demo --chibi <id>    # an imported pack (its folder name in <data>/chibi/)
 ```
 
+## Click impacts
+
+The app adds an effect where each click lands, one per kind of button (tab, Substat 1, gear item, hero card,
+menu, back, Manage Equipment/Search, Change, the confirm dialog, anything else), and on the bigger buttons
+holds the click frame a moment with a little shake (`src/e7ge/chibi/impact.py`). A pack doesn't draw its own
+impact, and needs nothing for this. The strips are drawn by `impact.py`:
+
+```bash
+py -3.15 tools/chibi/impact.py                     # writes src/e7ge/chibi/impact/ (strips + impact.json)
+py -3.15 tools/chibi/impact.py --preview build/fx  # also sheet.png and preview.gif, on dark and light
+```
+
 ## Art and licensing
 
-Only art we drew ourselves goes in this repo (the stickman, the placeholder and the effects, MIT). A pack of an Epic Seven
+Only art we drew ourselves goes in this repo (the stickman, the placeholder, the effects and the click impacts, MIT). A pack of an Epic Seven
 hero stays on the user's PC, in the app's data folder, and is never committed.

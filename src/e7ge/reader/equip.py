@@ -21,7 +21,7 @@ Anything unexpected (another screen, a dialog, a ✗ check, the same step tried 
 live run. It never retries blindly.
 
 Chibi helper (optional `helper`, `e7ge.chibi.helper.RunHelper`): each click says what it is for
-(`click_kind`: pick a gear item, press Change, confirm the dialog, tap the rest), so the chibi plays the
+(`click_kind`: the kind of button, e.g. item, change, dialog, tab, sort), so the chibi plays the
 matching move; it thinks while the screen is read (live), idles while waiting, points at each step in
 Guide me, cheers when the hero is finished and looks confused when a check stops the run. While it reads
 the screen it stands idle; it thinks only when the same reading has to be looked at again.
@@ -94,15 +94,16 @@ class Step:
 
 
 def click_kind(step: Step) -> str:
-    """The chibi's animation for a click step: pick (a gear item), press (Change), confirm (the dialog's
-    Change) or tap (tabs, Substat 1, anything else)."""
+    """The kind of button a click step presses, for the chibi (`chibi.impact.BODY`: its click animation and
+    impact; Henwei, 2026-12-12: "a different animation for each kind of button"): item (a gear item), change
+    (Change), dialog (the confirm dialog's Change), tab (a slot tab), sort (Substat 1, its options, ▼) or
+    button (anything else)."""
     if step.kind == "change":
-        return "press"
+        return "change"
     if step.kind == "confirm":
-        return "confirm"
-    if step.what.startswith("item:"):
-        return "pick"
-    return "tap"
+        return "dialog"
+    head = step.what.split(":", 1)[0]
+    return head if head in ("item", "tab", "sort") else "button"
 
 
 def _click(sc, at, what, why, **kw) -> Step:

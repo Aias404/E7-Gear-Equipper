@@ -20,7 +20,8 @@ spot first: `presenter.go(x, y, kind)` gets game-picture pixels and the step's k
 moves there, in dry runs too, and returns how many seconds to wait (waited with `wait()`, so F12
 and the mouse still stop the run meanwhile). The kind says what the step is for, so the chibi can play
 the matching animation: "move", "click", "drag", "scroll_down"/"scroll_up", "type", and what the caller
-names for a click ("pick" a gear item, "press" Change, "confirm" the dialog, "tap" anything else). A click
+names for a click: the kind of button (`chibi.impact.BODY`: "item", "change", "dialog", "tab", "sort", "card",
+"menu", "back", "go", "button"; the older "pick", "press", "confirm", "tap" still work). A click
 or scroll is sent `pause` s after the wait, so the wait is that much shorter: the button goes down on the
 animation's click frame. Live, `presenter.active(on, at)` (if it has one) is told when this layer takes
 the mouse (`begin`, with where the cursor is in game pixels) and when it lets go (`end`, `hand_over`,

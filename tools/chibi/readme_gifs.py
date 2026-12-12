@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+from e7ge.chibi import impact  # noqa: E402
 from e7ge.chibi.pack import Pack  # noqa: E402
 from e7ge.chibi.player import Player  # noqa: E402
 from e7ge.reader import gearlist  # noqa: E402
@@ -80,6 +81,27 @@ class Sprites:
             w, h = self.pack.size_at(scale)
             img = img.resize((w, h), Image.Resampling.LANCZOS)
             self._cache[key] = ImageOps.mirror(img) if flip else img
+        return self._cache[key]
+
+
+class Effects:
+    """The click impacts (`e7ge.chibi.impact`) as Pillow pictures, scaled as the player's figure."""
+
+    def __init__(self):
+        from PIL import Image
+        self.app = impact.Impacts.load()
+        self.strips = {n: Image.open(impact.FOLDER / f"{n}.png").convert("RGBA") for n in self.app.styles}
+        self._cache = {}
+
+    def get(self, style: str, index: int, scale: float):
+        from PIL import Image
+        key = (style, index, round(scale, 4))
+        if key not in self._cache:
+            st = self.app.styles[style]
+            fw, fh = st.size
+            img = self.strips[style].crop((index * fw, 0, (index + 1) * fw, fh))
+            s = self.app.scale_of(style, scale)
+            self._cache[key] = img.resize((max(1, round(fw * s)), max(1, round(fh * s))), Image.Resampling.LANCZOS)
         return self._cache[key]
 
 
@@ -176,7 +198,7 @@ def plan_run(player: Player, clock: list, events: list):
     for slot in LISTS:
         _, (row, col), scrolls = LISTS[slot]
         say(f"{slot}: the planned piece")
-        yield from go(tab_x(slot), TAB_Y, "tap", open_tab(slot))
+        yield from go(tab_x(slot), TAB_Y, "tab", open_tab(slot))
         if scrolls:
             say(f"{slot}: scrolling to the planned piece")
         for _ in range(scrolls):
@@ -190,9 +212,9 @@ def plan_run(player: Player, clock: list, events: list):
             yield clock[0] + 0.5
         x0, y0, x1, y1 = cell_box(row, col, scrolls)
         say(f"{slot}: picks it, checks its stats")
-        yield from go((x0 + x1) / 2, (y0 + y1) / 2 + 10, "pick", pick(slot, (row, col)), dwell=0.7)
+        yield from go((x0 + x1) / 2, (y0 + y1) / 2 + 10, "item", pick(slot, (row, col)), dwell=0.7)
     say("One Change for all three")
-    yield from go((CHANGE[0] + CHANGE[2]) / 2, (CHANGE[1] + CHANGE[3]) / 2, "press",
+    yield from go((CHANGE[0] + CHANGE[2]) / 2, (CHANGE[1] + CHANGE[3]) / 2, "change",
        lambda r, t: setattr(r, "dialog", True), dwell=0.6)
     say("Confirms the change")
 
@@ -203,7 +225,7 @@ def plan_run(player: Player, clock: list, events: list):
         r.finished = True
         r.caption = "Finished: 6 of 6"
     yield from go((DIALOG_CHANGE[0] + DIALOG_CHANGE[2]) / 2, (DIALOG_CHANGE[1] + DIALOG_CHANGE[3]) / 2,
-                  "confirm", confirmed, dwell=0.2)
+                  "dialog", confirmed, dwell=0.2)
     player.repeat("cheer")
     yield clock[0] + 2.6
 
@@ -298,7 +320,9 @@ def run_gif(out: Path) -> Path:
     from PIL import Image
     pack = Pack.load(PACK, "stickman")
     clock, events = [0.0], []
-    player = Player(pack, clock=lambda: clock[0], width=W, height=H + FLOOR, size=SIZE)
+    effects = Effects()
+    player = Player(pack, clock=lambda: clock[0], width=W, height=H + FLOOR, size=SIZE, impact=True,
+                    effects=effects.app)
     steps = plan_run(player, clock, events)
     wake = next(steps)
     sprites, state, frames = Sprites(pack), Run(), []
@@ -317,6 +341,11 @@ def run_gif(out: Path) -> Path:
         if pose is not None:
             sprite = sprites.get(pose.anim, pose.index, player.scale, pose.flip)
             img.paste(sprite, (round(pose.left), round(pose.top)), sprite)
+        hit = player.burst(t)
+        if hit is not None:  # the click's impact, over the figure as in the app
+            b, i = hit
+            fx = effects.get(b.style, i, player.scale)
+            img.paste(fx, (round(b.x - fx.width / 2), round(b.y - fx.height / 2)), fx)
         frames.append(img)
     return save_gif(frames, out / "equip-animated.gif")
 
@@ -333,8 +362,9 @@ MOVES_SECONDS = 3.0
 def moves_gif(out: Path) -> Path:
     from PIL import Image, ImageDraw
     pack = Pack.load(PACK, "stickman")
-    sprites = Sprites(pack)
+    sprites, effects = Sprites(pack), Effects()
     info = pack.info["animations"]
+    styles = {"pick": "item", "press": "change", "confirm": "dialog"}  # the app's impact for each click
     cols, cell, label_h, pad = 5, 128, 40, 8
     rows = math.ceil(len(MOVES) / cols)
     width, height = cols * (cell + pad) + pad, rows * (cell + label_h + pad) + pad
@@ -366,9 +396,21 @@ def moves_gif(out: Path) -> Path:
             anim, f = frame_of(name, t)
             sprite = sprites.get(anim, f, 1.0, False)
             img.paste(sprite, (x0, y0), sprite)
-            if anim == name and info[name].get("act") == f:  # the frame the click is sent on
+            if anim == name and info[name].get("act") == f and name not in styles:  # the frame the click is sent on
                 hx, hy = info[name]["hotspots"][f]
                 d.ellipse((x0 + hx - 6, y0 + hy - 6, x0 + hx + 6, y0 + hy + 6), outline=ACCENT, width=2)
+            if name in styles:  # the impact the app adds from the act frame on, cut to the cell
+                entry = info[name]
+                since = (t % (entry["frames"] / entry["fps"] + 0.5)) - entry["act"] / entry["fps"]
+                st = effects.app.styles[styles[name]]
+                k = math.floor(since * st.fps) if since >= 0 else -1
+                if 0 <= k < st.frames:
+                    fx = effects.get(styles[name], k, 0.55)
+                    hx, hy = entry["hotspots"][entry["act"]]
+                    left, top = round(x0 + hx - fx.width / 2), round(y0 + hy - fx.height / 2)
+                    box = (max(left, x0), max(top, y0), min(left + fx.width, x0 + cell), min(top + fx.height, y0 + cell))
+                    part = fx.crop((box[0] - left, box[1] - top, box[2] - left, box[3] - top))
+                    img.paste(part, box[:2], part)
             d.text((x0 + cell / 2, y0 + cell + 2), title, fill=TEXT, font=name_font, anchor="ma")
             d.text((x0 + cell / 2, y0 + cell + 20), use, fill=MUTED, font=use_font, anchor="ma")
         frames.append(img)
@@ -378,8 +420,9 @@ def moves_gif(out: Path) -> Path:
 def save_gif(frames, path: Path) -> Path:
     """One palette for every frame (no flicker); Pillow stores only what changed from frame to frame."""
     from PIL import Image
-    probe = Image.new("RGB", (frames[0].width, frames[0].height * 3))
-    for k, f in enumerate((frames[0], frames[len(frames) // 2], frames[-1])):
+    picks = [frames[round(k * (len(frames) - 1) / 11)] for k in range(12)]  # the impacts' colours too
+    probe = Image.new("RGB", (frames[0].width, frames[0].height * len(picks)))
+    for k, f in enumerate(picks):
         probe.paste(f, (0, frames[0].height * k))
     palette = probe.quantize(colors=128, method=Image.Quantize.MEDIANCUT)
     quantized = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]

@@ -268,7 +268,7 @@ def _chibi_scene(args, width: int, height: int):
         print(problem + " Using the stickman.", file=sys.stderr)
     print(f"Chibi: {chosen.name}" + (f" by {chosen.author}" if chosen.author else ""))
     return player.ChibiScene(player.Player(chosen, width=width, height=height, size=args.size, speed=args.speed,
-                                           dash_at=args.dash_at))
+                                           dash_at=args.dash_at, impact=not getattr(args, "no_impact", False)))
 
 
 def cmd_chibi_demo(args) -> int:
@@ -314,6 +314,7 @@ def _chibi_options(parser) -> None:
     parser.add_argument("--speed", type=float, default=1.0, help="chibi speed, times its normal speed (default 1)")
     parser.add_argument("--dash-at", type=float, default=None,
                         help="trips longer than this share of the game's width are dashed (default: the pack's)")
+    parser.add_argument("--no-impact", action="store_true", help="no click impacts (the effect on each button, the hit-stop)")
 
 
 def _overlay_report(helper, inp) -> int:

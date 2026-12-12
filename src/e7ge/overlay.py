@@ -18,6 +18,10 @@ less work for Windows than redrawing a window the size of the game 60 times a se
 move, click, scroll and drag and returns how many seconds the input layer should wait (0 for the dot,
 the time until the click frame for the chibi).
 
+A scene with `effect(width, height, now)` (the chibi's click impacts) gets a second window of the same kind,
+made when the first effect shows: only as big as the effect, over the click point, and kept above the
+chibi's window (drawn again after it whenever the chibi's moved), so neither is ever composited in Python.
+
 Windows only for the window itself (ctypes, standard library). Tests use a fake window.
 """
 
@@ -331,6 +335,12 @@ class Overlay:
         self.radius, self.clock = radius, clock
         self.window = None
         self.canvas = None
+        self.fx_window = None  # the click effects' window (scenes with `effect`), made when first needed
+        self.fx_canvas = None
+        self._fx_drawn = None
+        self._fx_failed = False
+        self.fx_error = None  # last error of the effects' window: kept apart from `error`, which says the chibi
+        # isn't drawn (the helper then gives the arrow back); without its effects the chibi plays on
         self._dot = None  # (x, y) game-picture pixels, or None
         self._drawn = None  # (dot, game view key) last put on screen, or None while hidden
         self.shown = False
@@ -387,26 +397,65 @@ class Overlay:
         if self.shown:
             self.window.hide()
             self.shown, self._drawn = False, None
+        self._hide_fx()
+
+    def _hide_fx(self) -> None:
+        if self._fx_drawn is not None:
+            self.fx_window.hide()
+            self._fx_drawn = None
 
     def _tick_scene(self) -> None:
         win = self.window
         view = win.game()
         if view is None or not view.front or view.width <= 0 or view.height <= 0:
             return self._hide()
-        pic = self.scene.picture(view.width, view.height, self.clock())
+        now = self.clock()
+        pic = self.scene.picture(view.width, view.height, now)
         if pic is None:
             return self._hide()
         key, left, top, w, h, pixels = pic
         state = (key, view.key())
+        moved = False
         if state != self._drawn:
             if self.canvas is None or (self.canvas.width, self.canvas.height) != (w, h):
                 self.canvas = Canvas(w, h)
             self.canvas.pixels[:] = pixels
             win.show(GameView(view.x + left, view.y + top, w, h, True), self.canvas)
-            self._drawn, self.shown = state, True
+            self._drawn, self.shown, moved = state, True, True
             self.frames += 1
-        if win.foreground_is_me():
+        if hasattr(self.scene, "effect"):
+            try:
+                self._tick_effect(view, now, moved)
+            except Exception as e:  # noqa: BLE001  a bad effect frame never stops the chibi's
+                self.fx_error = str(e) or repr(e)
+                try:
+                    self._hide_fx()
+                except Exception:  # noqa: BLE001
+                    self._fx_drawn = None
+        if win.foreground_is_me() or (self.fx_window is not None and self.fx_window.foreground_is_me()):
             self.focus_taken += 1
+
+    def _tick_effect(self, view: GameView, now: float, raise_it: bool) -> None:
+        """The click effect: its own window over the click point, always above the chibi's."""
+        pic = self.scene.effect(view.width, view.height, now)
+        if pic is None:
+            return self._hide_fx()
+        if self.fx_window is None:
+            if self._fx_failed:
+                return
+            try:
+                self.fx_window = self.make_window()
+            except Exception as e:  # noqa: BLE001  the chibi goes on without its effects
+                self._fx_failed, self.fx_error = True, str(e) or repr(e)
+                return
+        key, left, top, w, h, pixels = pic
+        state = (key, view.key())
+        if state != self._fx_drawn or raise_it:  # shown again after the chibi's window: stays on top
+            if self.fx_canvas is None or (self.fx_canvas.width, self.fx_canvas.height) != (w, h):
+                self.fx_canvas = Canvas(w, h)
+            self.fx_canvas.pixels[:] = pixels
+            self.fx_window.show(GameView(view.x + left, view.y + top, w, h, True), self.fx_canvas)
+            self._fx_drawn = state
 
     # -- the thread --
     def start(self, timeout: float = 5.0) -> "Overlay":
@@ -442,11 +491,15 @@ class Overlay:
                     self.error = repr(e)
                 self._stop.wait(max(0.0, self.period - (self.clock() - started)))
         finally:
-            try:
-                self.window.hide()
-                self.window.destroy()
-            except Exception:  # noqa: BLE001
-                pass
+            for win in (self.fx_window, self.window):
+                if win is None:
+                    continue
+                try:
+                    win.hide()
+                    win.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.fx_window, self._fx_drawn = None, None
 
     def _warm(self) -> None:
         try:
@@ -469,7 +522,7 @@ class Overlay:
     def status(self) -> dict:
         win = self.window
         out = {"excluded": bool(getattr(win, "excluded", False)), "shown": self.shown, "frames": self.frames,
-               "focusTaken": self.focus_taken, "error": self.error, "dot": self._dot}
+               "focusTaken": self.focus_taken, "error": self.error, "fxError": self.fx_error, "dot": self._dot}
         if self.scene is not None and hasattr(self.scene, "status"):
             out["scene"] = self.scene.status()
         return out

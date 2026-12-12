@@ -924,7 +924,9 @@ function chibiSliders() {
       <output id="chibiOut-${d.key}">${esc(chibiValueText(d.key, v))}${own ? " (default)" : ""}</output></label>`;
   }).join("");
   const changed = c.size !== 1 || c.speed !== 1 || c.dashAt != null;
+  const impact = c.impact !== false;
   return `<div class="chibi-sliders">${rows}
+    <label class="chibi-check" title="Each kind of button gets its own effect where it's clicked (a ring on a tab, a glint on a gear item, a shockwave on Change, a starburst on the confirm dialog…), and the figure holds its click a moment with a little shake. Off: the figure only clicks."><input type="checkbox" id="chibiImpact" ${impact ? "checked" : ""}> Click impacts</label>
     <button type="button" id="chibiReset" ${changed ? "" : "disabled"} title="Size 1×, speed 1× and the figure's own walk/dash distance">Reset to default</button></div>`;
 }
 async function saveChibi(body) {
@@ -1279,6 +1281,7 @@ $("detail").addEventListener("input", (e) => {
 });
 $("detail").addEventListener("change", async (e) => {
   if (e.target.dataset && e.target.dataset.chibi) return saveChibi({ [e.target.dataset.chibi]: Number(e.target.value) });
+  if (e.target.id === "chibiImpact") return saveChibi({ impact: e.target.checked });
   const hero = selectedHero();
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
