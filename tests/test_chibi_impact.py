@@ -234,7 +234,27 @@ def test_an_effect_window_that_cant_be_made_leaves_the_chibi_playing(stickman, e
     o.tick()
     clock.t += 0.03
     o.tick()
-    assert o.fx_window is None and o.shown and "no second window" in o.error and len(made) == 1
+    assert o.fx_window is None and o.shown and "no second window" in o.fx_error and len(made) == 1
+    assert o.error is None  # the chibi still counts as on screen: the helper keeps the arrow hidden
+
+
+def test_an_effect_that_cant_be_drawn_never_stops_the_chibi(stickman, effects):
+    FakeWindow.made = []
+    pl, clock = _player(stickman, effects)
+    o = overlay.Overlay(window=FakeWindow, scene=ChibiScene(pl), clock=clock)
+    o.window = FakeWindow()
+    d = o.go(700, 300, "change")
+    clock.t += d
+    o.tick()
+    fx = o.fx_window
+
+    def broken(*a):
+        raise overlay.OverlayError("can't draw")
+
+    fx.show = broken
+    clock.t += 1 / 30 + 0.001  # the next effect frame: drawing it fails
+    o.tick()  # doesn't raise: the chibi's own drawing and the focus check go on
+    assert o.error is None and "can't draw" in o.fx_error and o.shown
 
 
 def test_the_overlay_thread_closes_both_windows(stickman, effects):

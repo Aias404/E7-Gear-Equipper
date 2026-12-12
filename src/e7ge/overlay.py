@@ -339,6 +339,8 @@ class Overlay:
         self.fx_canvas = None
         self._fx_drawn = None
         self._fx_failed = False
+        self.fx_error = None  # last error of the effects' window: kept apart from `error`, which says the chibi
+        # isn't drawn (the helper then gives the arrow back); without its effects the chibi plays on
         self._dot = None  # (x, y) game-picture pixels, or None
         self._drawn = None  # (dot, game view key) last put on screen, or None while hidden
         self.shown = False
@@ -422,7 +424,14 @@ class Overlay:
             self._drawn, self.shown, moved = state, True, True
             self.frames += 1
         if hasattr(self.scene, "effect"):
-            self._tick_effect(view, now, moved)
+            try:
+                self._tick_effect(view, now, moved)
+            except Exception as e:  # noqa: BLE001  a bad effect frame never stops the chibi's
+                self.fx_error = str(e) or repr(e)
+                try:
+                    self._hide_fx()
+                except Exception:  # noqa: BLE001
+                    self._fx_drawn = None
         if win.foreground_is_me() or (self.fx_window is not None and self.fx_window.foreground_is_me()):
             self.focus_taken += 1
 
@@ -437,7 +446,7 @@ class Overlay:
             try:
                 self.fx_window = self.make_window()
             except Exception as e:  # noqa: BLE001  the chibi goes on without its effects
-                self._fx_failed, self.error = True, str(e) or repr(e)
+                self._fx_failed, self.fx_error = True, str(e) or repr(e)
                 return
         key, left, top, w, h, pixels = pic
         state = (key, view.key())
@@ -490,7 +499,7 @@ class Overlay:
                     win.destroy()
                 except Exception:  # noqa: BLE001
                     pass
-            self.fx_window = None
+            self.fx_window, self._fx_drawn = None, None
 
     def _warm(self) -> None:
         try:
@@ -513,7 +522,7 @@ class Overlay:
     def status(self) -> dict:
         win = self.window
         out = {"excluded": bool(getattr(win, "excluded", False)), "shown": self.shown, "frames": self.frames,
-               "focusTaken": self.focus_taken, "error": self.error, "dot": self._dot}
+               "focusTaken": self.focus_taken, "error": self.error, "fxError": self.fx_error, "dot": self._dot}
         if self.scene is not None and hasattr(self.scene, "status"):
             out["scene"] = self.scene.status()
         return out
