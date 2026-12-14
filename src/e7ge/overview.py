@@ -188,8 +188,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
         created_ids = {c["id"] for c in created}
         save = build_moves.add_created(save, created)
-        active_moves = build_moves.valid_moves(save, settings.get("moves") or [])
-        active_keeps = build_moves.valid_keeps(save, settings.get("keeps") or [])
+        active_moves, active_keeps = build_moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
         save = build_moves.apply_moves(save, active_moves)
         save = build_moves.apply_keeps(save, active_keeps)  # pieces kept from the game win over the plan
         move_info = build_moves.describe(active_moves)

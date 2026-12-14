@@ -81,9 +81,9 @@ def test_a_piece_fribbels_doesnt_have_is_added_by_the_export(save_dict):
                          owner=1001)
     scan = _scan(save_dict, extra=[new_boots])
     keeps = moves.make_keep(save, [], RUELE, _worn(scan, "1001"))  # every worn slot
-    assert set(keeps[0]["slots"]) == {"Weapon", "Boots"} and "9999" in keeps[0]["items"]
-    ov = build_overview(save, scan, {"keeps": moves.valid_keeps(save, keeps)})
     # The weapon was the plan already: nothing to keep there.
+    assert set(keeps[0]["slots"]) == {"Boots"} and "9999" in keeps[0]["items"]
+    ov = build_overview(save, scan, {"keeps": keeps})
     assert _hero(ov, "Ruele of Light")["kept"] == ["Boots"]
     assert _slot(ov, "Ruele of Light", "Boots")["status"] == "equipped"
     out = json.loads(json.dumps(moves.export_fribbels_save(save, [], scan, keeps)))
@@ -126,6 +126,41 @@ def test_keep_on_top_of_a_move(save_dict):
     out = moves.export_fribbels_save(save, m, scan, keeps)
     assert next(i for i in out["items"] if i.get("ingameId") == "500")["equippedById"] is None
     assert next(i for i in out["items"] if i.get("ingameId") == "400")["equippedById"] == "hero-kise"
+    # Once Fribbels has loaded the export, the move and the keep are both done, and Kise plans one helmet.
+    settings = {"moves": m, "keeps": keeps}
+    loaded = parse_save(json.loads(json.dumps(out)))
+    assert moves.reconcile(loaded, settings) and settings["moves"] == [] and settings["keeps"] == []
+    after = build_overview(loaded, scan, settings)
+    assert _slot(after, "Kise", "Helmet")["item"]["ingameId"] == "400"
+    assert sum(i.equipped_by_id == "hero-kise" and i.gear == "Helmet" for i in loaded.items) == 1
+
+
+def test_keeping_a_move_targets_old_piece(save_dict):
+    """After moving Ruele's build to Kise, Kise still wears her own old weapon: keep that."""
+    save = parse_save(save_dict)
+    m = moves.make_move(save, [], "hero-ruele", "hero-kise")
+    scan = _scan(save_dict)
+    kise_weapon = _ingame(save_dict, "Weapon", "hero-kise")
+    keeps = moves.make_keep(moves.apply_moves(save, m), [], "hero-kise", _worn(scan, "1003"), ["Weapon"])
+    settings = {"moves": m, "keeps": keeps}
+    assert not moves.reconcile(save, settings) and settings["keeps"] == keeps  # not taken for done
+    ov = build_overview(save, scan, settings)
+    assert _slot(ov, "Kise", "Weapon")["item"]["ingameId"] == kise_weapon and _slot(ov, "Kise", "Weapon")["kept"]
+    assert _slot(ov, "Kise", "Helmet")["item"]["ingameId"] == "500"
+    out = json.loads(json.dumps(moves.export_fribbels_save(save, m, scan, keeps)))
+    loaded = parse_save(out)
+    assert moves.reconcile(loaded, settings) and settings["moves"] == [] and settings["keeps"] == []
+    kise = {i.gear: i.ingame_id for i in loaded.items if i.equipped_by_id == "hero-kise"}
+    assert kise["Weapon"] == kise_weapon and kise["Helmet"] == "500" and len(kise) == 5
+
+
+def test_keeping_fribbels_piece_again_drops_the_keep(save_dict):
+    save = parse_save(save_dict)
+    keeps = moves.make_keep(save, [], RUELE, _worn(_scan(save_dict, {"400": "1001"}), "1001"), ["Helmet"])
+    back = _worn(_scan(save_dict, {"500": "1001"}), "1001")  # the planned helmet is on again
+    assert moves.make_keep(save, keeps, RUELE, back, ["Helmet"]) == []
+    with pytest.raises(ValueError, match="already its planned"):
+        moves.make_keep(save, [], RUELE, back, ["Helmet"])
 
 
 def test_reconcile_drops_keeps_fribbels_has(save_dict):

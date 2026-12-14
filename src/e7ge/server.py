@@ -836,7 +836,7 @@ def _make_handler(state: AppState):
                     settings["links"][created["id"]] = unit_id
                 full = state.full_save(settings)
                 to_hero = created["id"]
-            settings["moves"] = moves.make_move(full, moves.valid_moves(full, settings.get("moves") or []),
+            settings["moves"] = moves.make_move(full, moves.valid_moves(full, settings.get("moves") or [], settings.get("keeps") or []),
                                                 str(move.get("fromHeroId") or ""), to_hero)
             return to_hero
 
@@ -849,16 +849,15 @@ def _make_handler(state: AppState):
             worn = {d.get("gear"): d for d in scan.get("items") or []
                     if isinstance(d, dict) and str(d.get("ingameEquippedId") or "") == unit_id}
             full = state.full_save(settings)
-            shown = moves.apply_moves(full, moves.valid_moves(full, settings.get("moves") or []))
+            active_moves, active_keeps = moves.active(full, settings.get("moves") or [], settings.get("keeps") or [])
             slots = keep.get("slots")
-            settings["keeps"] = moves.make_keep(shown, moves.valid_keeps(full, settings.get("keeps") or []),
+            settings["keeps"] = moves.make_keep(moves.apply_moves(full, active_moves), active_keeps,
                                                 hero_id, worn, list(slots) if slots else None)
 
         def _export(self) -> None:
             settings = state.settings()
             save = state.full_save(settings)
-            active = moves.valid_moves(save, settings.get("moves") or [])
-            keeps = moves.valid_keeps(save, settings.get("keeps") or [])
+            active, keeps = moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
             data = moves.export_fribbels_save(save, active, scanner.load_scan(), keeps)
             # One file, replaced on every export (user 2026-12-05: no new file each time).
             out = state.export_dir() / EXPORT_NAME

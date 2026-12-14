@@ -84,9 +84,7 @@ def reconcile(save: Save | None, settings: dict) -> bool:
     before = (settings.get("createdHeroes") or [], settings.get("moves") or [], settings.get("links") or {})
     created, mv, links = adopt_fribbels_copies(save, *before)
     created = valid_created(save, created)
-    full = add_created(save, created)
-    mv = valid_moves(full, mv)
-    keeps = valid_keeps(full, settings.get("keeps") or [])
+    mv, keeps = active(add_created(save, created), mv, settings.get("keeps") or [])
     if (created, mv, links) == before and keeps == (settings.get("keeps") or []):
         return False
     settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
@@ -144,10 +142,17 @@ def undo_move(moves: list, hero_id: str) -> list:
     return [m for m in moves if hero_id not in (m["sourceHeroId"], m["targetHeroId"])]
 
 
-def valid_moves(save: Save, moves: list) -> list:
-    """Moves that still apply: both heroes exist and Fribbels doesn't have it yet."""
+def valid_moves(save: Save, moves: list, keeps: list = ()) -> list:
+    """Moves that still apply: both heroes exist and Fribbels doesn't have it yet. Pieces a keep
+    decides (kept by a hero, or in a slot the target keeps) are left out of that check, since the
+    export writes the keep there instead of the move."""
     hero_ids = {h.id for h in save.heroes}
     by_id = {i.id: i for i in save.items}
+    kept_ingame = {g for k in keeps for g in (k.get("slots") or {}).values()}
+    kept_slots = {(k.get("heroId"), s) for k in keeps for s in (k.get("slots") or {})}
+
+    def decided_by_keep(item, target):
+        return (item.ingame_id is not None and item.ingame_id in kept_ingame) or (target, item.gear) in kept_slots
     keep = []
     for m in moves:
         if m.get("sourceHeroId") not in hero_ids or m.get("targetHeroId") not in hero_ids:
@@ -155,8 +160,10 @@ def valid_moves(save: Save, moves: list) -> list:
         moved = [by_id[i] for i in m.get("itemIds", []) if i in by_id]
         if not moved:
             continue
-        done = all(i.equipped_by_id == m["targetHeroId"] for i in moved) and not any(
-            by_id[i].equipped_by_id == m["targetHeroId"] for i in m.get("replacedIds", []) if i in by_id)
+        target = m["targetHeroId"]
+        done = all(i.equipped_by_id == target for i in moved if not decided_by_keep(i, target)) and not any(
+            by_id[i].equipped_by_id == target for i in m.get("replacedIds", [])
+            if i in by_id and not decided_by_keep(by_id[i], target))
         if not done:
             keep.append(m)
     return keep
@@ -224,8 +231,15 @@ def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> 
         entry = {"heroId": hero_id, "heroName": hero.name, "slots": {}, "items": {}, "from": {}}
         keeps.append(entry)
     entry["at"] = time.time()
+    changed = False
     for slot in slots:
         gid = str(worn[slot]["ingameId"])
+        if by_ingame.get(gid) is not None and by_ingame[gid].equipped_by_id == hero_id:
+            if slot in entry["slots"]:  # Fribbels' own piece is worn again: the keep there goes
+                _drop_slot(entry, slot)
+                changed = True
+            continue  # already its planned piece
+        changed = True
         for other in keeps:  # an item is kept by one hero: the latest keep wins
             if other is not entry:
                 for s, g in list(other["slots"].items()):
@@ -238,7 +252,10 @@ def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> 
             entry["items"][gid] = copy.deepcopy(worn[slot])
         elif known.equipped_by_id and known.equipped_by_id != hero_id and known.equipped_by_id in names:
             entry["from"][slot] = names[known.equipped_by_id]
-    return [k for k in keeps if k["slots"]]
+    keeps = [k for k in keeps if k["slots"]]
+    if not changed:
+        raise ValueError("The gear this hero wears there is already its planned gear.")
+    return keeps
 
 
 def _drop_slot(entry: dict, slot: str) -> None:
@@ -261,8 +278,17 @@ def undo_keep(keeps: list, hero_id: str, slot: str | None = None) -> list:
     return out
 
 
+def active(save: Save, moves: list, keeps: list) -> tuple[list, list]:
+    """The moves and keeps that still apply to `save` (Fribbels' save plus created heroes). Keeps are
+    checked against the plan as the app shows it (moves applied): a keep on a move's target replaces
+    the moved piece, not the piece Fribbels has there."""
+    mv = valid_moves(save, moves, keeps)
+    return mv, valid_keeps(apply_moves(save, mv), keeps)
+
+
 def valid_keeps(save: Save, keeps: list) -> list:
-    """Keeps that still apply: the hero exists and Fribbels' save doesn't have the piece on it yet."""
+    """Keeps that still apply: the hero exists and the plan in `save` (moves applied, see `active`)
+    doesn't have the piece on it yet."""
     hero_ids = {h.id for h in save.heroes}
     by_ingame = {i.ingame_id: i for i in save.items if i.ingame_id}
     planned = defaultdict(set)  # (hero id, slot) -> item ids
