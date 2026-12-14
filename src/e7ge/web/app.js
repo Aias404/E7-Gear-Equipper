@@ -135,10 +135,11 @@ function setOverview(data) {
   $("savePath").closest(".source").title = data.savePath
     ? `The Fribbels optimizer save the builds come from: ${data.savePath}. The app re-reads it by itself when it changes.`
     : "The Fribbels optimizer save the builds come from. The app re-reads it by itself when it changes.";
-  $("exportItem").textContent = data.moveCount ? `Export to Fribbels (${data.moveCount})` : "Export to Fribbels";
-  $("menuBadge").hidden = !data.moveCount;
-  $("menuBadge").textContent = data.moveCount || "";
-  $("menuBadge").title = data.moveCount ? `${data.moveCount} moved build(s) not exported yet` : "";
+  const pending = (data.moveCount || 0) + (data.keepCount || 0);
+  $("exportItem").textContent = pending ? `Export to Fribbels (${pending})` : "Export to Fribbels";
+  $("menuBadge").hidden = !pending;
+  $("menuBadge").textContent = pending || "";
+  $("menuBadge").title = pending ? [data.moveCount ? `${data.moveCount} moved build(s)` : "", data.keepCount ? `${data.keepCount} piece(s) kept from the game` : ""].filter(Boolean).join(" and ") + " not exported yet" : "";
   renderUpdateButton(data.update);
   if (!data.heroes.some((h) => h.key === state.selected)) {
     const first = data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
@@ -299,12 +300,19 @@ function slotCard(hero, slot) {
   const todo = TODO.has(slot.status);
   const done = todo && isDone(hero, slot);
   const sortBy = slot.location && todo ? slot.location.sortBy : null;
-  const now = todo && current && current.ingameId !== item.ingameId
-    ? `<div class="now">Now: ${icon("set", current.setKey, current.set)} ${esc(current.set)} · <span class="rank ${rankClass(current.rank)}">${esc(current.rank || "")}</span> +${esc(current.enhance)} · ${esc(current.main)}</div>` : "";
+  const now = keepable(hero, slot)
+    ? `<div class="now">Now: ${icon("set", current.setKey, current.set)} ${esc(current.set)} · <span class="rank ${rankClass(current.rank)}">${esc(current.rank || "")}</span> +${esc(current.enhance)} · ${esc(current.main)}
+      <button type="button" class="keep" data-keep="${esc(slot.slot)}" title="Make the ${esc(slot.slot.toLowerCase())} ${esc(hero.displayName)} wears now its planned piece instead of this one, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn</button></div>` : "";
+  const kept = slot.kept ? `<div class="kept-note" title="${esc(hero.displayName)} wears this in game and you chose to keep it${slot.keptFrom ? `; Fribbels had it planned for ${esc(slot.keptFrom)}, so it's off that hero's plan now` : ""}. Export to Fribbels writes it into Fribbels' build.">Kept from the game${slot.keptFrom ? ` (was ${esc(slot.keptFrom)}'s)` : ""}
+      <button type="button" data-unkeep="${esc(slot.slot)}" title="Forget this and plan Fribbels' piece for this slot again">Undo</button></div>` : "";
   return `<section class="slot ${rankClass(item.rank)} ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
-    ${itemBlock(item, sortBy)}${findBox(hero, slot)}${now}
+    ${itemBlock(item, sortBy)}${kept}${findBox(hero, slot)}${now}
     ${todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done</label>` : ""}</section>`;
 }
+
+// A slot whose worn piece can be kept as the build: something else than the plan is worn there.
+const keepable = (hero, slot) => !!(hero.heroId && hero.unitId && slot.item && slot.current && TODO.has(slot.status)
+  && slot.current.ingameId !== slot.item.ingameId);
 
 function heroTools(hero) {
   const parts = [];
@@ -318,6 +326,10 @@ function heroTools(hero) {
   }
   if (hero.heroId && hero.assigned > 0 && !hero.movedTo) {
     parts.push(`<a class="button" href="#/move/${encodeURIComponent(hero.key)}" title="Give this hero's optimizer build to another hero (or one you don't have in Fribbels yet). Export to Fribbels afterwards to keep it there.">Move build…</a>`);
+  }
+  const keep = hero.slots.filter((s) => keepable(hero, s));
+  if (keep.length) {
+    parts.push(`<button type="button" data-keep-all title="You changed gear in game and want to keep it: every slot where ${esc(hero.displayName)} wears something other than the plan (${esc(keep.map((s) => s.slot.toLowerCase()).join(", "))}) gets the worn piece as its planned piece, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn gear</button>`);
   }
   return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
 }
@@ -599,6 +611,7 @@ function renderDetail() {
   let note = "";
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
+  if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} kept from the game instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there.</span><button type="button" data-unkeep="" title="Plan Fribbels' pieces again for every kept slot">Undo</button></div>`;
   if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, link it in that hero's <b>Optimizer build</b> list.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">No optimizer build${ov.savePath ? "" : " (no save loaded)"}: showing what it wears now.</div>`;
   const planned = hero.slots.filter((s) => s.item).length;
@@ -1348,6 +1361,13 @@ $("detail").addEventListener("click", (e) => {
     store("fleetOff", [...state.fleetOff]);
     return renderFleet();
   }
+  const keepBtn = e.target.closest("button[data-keep], button[data-keep-all]");
+  if (keepBtn) return keepWorn(keepBtn.dataset.keep ? [keepBtn.dataset.keep] : null);
+  const unkeep = e.target.closest("button[data-unkeep]");
+  if (unkeep) {
+    const hero = selectedHero();
+    return load("/api/settings", { undoKeep: { heroId: hero.heroId, slot: unkeep.dataset.unkeep || null } });
+  }
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   if (e.target.closest("button[data-back]")) {
@@ -1378,12 +1398,24 @@ $("fileInput").addEventListener("change", async (e) => {
   e.target.value = "";
 });
 
+// ---- keeping gear changed in game as the build ----
+async function keepWorn(slots) {
+  const hero = selectedHero();
+  if (!hero) return;
+  const picked = slots || hero.slots.filter((s) => keepable(hero, s)).map((s) => s.slot);
+  await load("/api/settings", { keep: { heroId: hero.heroId, unitId: hero.unitId, slots: picked } });
+  const now = selectedHero();
+  if (!now || !now.slots.some((s) => picked.includes(s.slot) && s.kept)) return; // refused: the message says why
+  const from = now.slots.filter((s) => picked.includes(s.slot) && s.keptFrom).map((s) => `the ${s.slot.toLowerCase()} is off ${esc(s.keptFrom)}'s plan`);
+  showNotice(`Kept what ${esc(now.displayName)} wears (${esc(picked.map((s) => s.toLowerCase()).join(", "))}) as its build${from.length ? `; ${from.join(", ")}` : ""}. <b>Export to Fribbels</b> to save it there.`);
+}
+
 // ---- Fribbels: export and open ----
 async function exportToFribbels() {
   try {
     const r = await call("/api/export/fribbels-save", {});
-    showNotice(`Saved (replacing the last export) <code>${esc(r.path)}</code> (${r.heroes} heroes, ${r.items} items${r.moves ? `, ${r.moves} moved build${r.moves > 1 ? "s" : ""}` : ""}).
-      In Fribbels: <b>Importer</b> tab → <b>Save / Load optimizer data</b> → <b>Load data</b>, and pick this file. Moved builds disappear from this app by themselves once Fribbels has them.`);
+    showNotice(`Saved (replacing the last export) <code>${esc(r.path)}</code> (${r.heroes} heroes, ${r.items} items${r.moves ? `, ${r.moves} moved build${r.moves > 1 ? "s" : ""}` : ""}${r.kept ? `, ${r.kept} piece${r.kept > 1 ? "s" : ""} kept from the game` : ""}).
+      In Fribbels: <b>Importer</b> tab → <b>Save / Load optimizer data</b> → <b>Load data</b>, and pick this file. Moved builds and kept pieces disappear from this app by themselves once Fribbels has them.`);
   } catch (err) { showMessage(err.message); }
 }
 async function openFribbels(path) {

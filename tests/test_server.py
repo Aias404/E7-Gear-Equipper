@@ -356,3 +356,23 @@ def test_a_refused_start_answers_409(server, monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req)
     assert e.value.code == 409 and b"already running" in e.value.read()
+
+
+def test_keep_worn_gear_and_export(server, save_dict):
+    from e7ge import scanner
+    from e7ge.scanner.convert import convert_response
+    from sample_scan import response_for
+    base, _ = server
+    scanner.save_scan(convert_response(response_for(save_dict, {"400": "1001"})), "test")
+    ov = _post(base, "/api/settings", {"keep": {"heroId": "hero-ruele", "unitId": "1001", "slots": ["Helmet"]}})
+    ruele = next(h for h in ov["heroes"] if h["name"] == "Ruele of Light")
+    assert ruele["kept"] == ["Helmet"] and ov["keepCount"] == 1
+    res = _post(base, "/api/export/fribbels-save", {})
+    assert res["kept"] == 1
+    exported = json.loads(open(res["path"], encoding="utf-8").read())
+    assert next(i for i in exported["items"] if i.get("ingameId") == "400")["equippedById"] == "hero-ruele"
+    ov = _post(base, "/api/settings", {"undoKeep": {"heroId": "hero-ruele"}})
+    assert ov["keepCount"] == 0
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base, "/api/settings", {"keep": {"heroId": "hero-ruele", "unitId": "1001", "slots": ["Ring"]}})
+    assert e.value.code == 422
