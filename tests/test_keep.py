@@ -171,3 +171,21 @@ def test_reconcile_drops_keeps_fribbels_has(save_dict):
     assert not moves.reconcile(save, settings)
     out = moves.export_fribbels_save(save, [], scan, keeps)
     assert moves.reconcile(parse_save(out), settings) and settings["keeps"] == []
+
+
+def test_keeping_every_worn_slot_of_a_move_target_keeps_the_move(save_dict):
+    """Move Ruele's build to Kise, then keep all Kise wears: the move still takes the build off Ruele."""
+    save = parse_save(save_dict)
+    m = moves.make_move(save, [], "hero-ruele", "hero-kise")
+    scan = _scan(save_dict)
+    keeps = moves.make_keep(moves.apply_moves(save, m), [], "hero-kise", _worn(scan, "1003"))
+    settings = {"moves": m, "keeps": keeps}
+    assert not moves.reconcile(save, settings) and settings["moves"] == m and settings["keeps"] == keeps
+    ov = build_overview(save, scan, settings)
+    assert all(s["item"] is None for s in _hero(ov, "Ruele of Light")["slots"])
+    assert _hero(ov, "Kise")["kept"] == ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"]
+    loaded = parse_save(json.loads(json.dumps(moves.export_fribbels_save(save, m, scan, keeps))))
+    assert moves.reconcile(loaded, settings) and settings["moves"] == [] and settings["keeps"] == []
+    assert not [i for i in loaded.items if i.equipped_by_id == RUELE]
+    kise = [i for i in loaded.items if i.equipped_by_id == "hero-kise"]
+    assert len(kise) == 6 and all(i.ingame_equipped_id == "1003" for i in kise)

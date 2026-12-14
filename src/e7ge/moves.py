@@ -161,7 +161,10 @@ def valid_moves(save: Save, moves: list, keeps: list = ()) -> list:
         if not moved:
             continue
         target = m["targetHeroId"]
-        done = all(i.equipped_by_id == target for i in moved if not decided_by_keep(i, target)) and not any(
+        # A moved piece in a slot the target keeps is done once the source no longer plans it; a piece
+        # kept by some hero is the keep's to decide.
+        done = all(i.equipped_by_id == target if not decided_by_keep(i, target)
+                   else i.ingame_id in kept_ingame or i.equipped_by_id != m["sourceHeroId"] for i in moved) and not any(
             by_id[i].equipped_by_id == target for i in m.get("replacedIds", [])
             if i in by_id and not decided_by_keep(by_id[i], target))
         if not done:
