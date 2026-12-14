@@ -124,6 +124,7 @@ class AppState:
         ov["saveError"] = error
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         ov["moveCount"] = len(settings.get("moves") or [])
+        ov["keepCount"] = sum(len(k["slots"]) for k in settings.get("keeps") or [])
         ov["fribbelsExe"] = settings.get("fribbelsExe")
         from e7ge.scanner.auto import game_launch
         ov["game"] = game_launch(settings)
@@ -685,7 +686,11 @@ def _make_handler(state: AppState):
                     scanner.import_fribbels_export(self._body_json())
                     self._json(state.overview())
                 elif path == "/api/settings":
-                    target = self._update_settings(self._body_json())
+                    try:
+                        target = self._update_settings(self._body_json())
+                    except ValueError as e:  # a move or keep that can't be done: say why, plainly
+                        self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                        return
                     ov = state.overview()
                     ov["moveTargetHeroId"] = target
                     self._json(ov)
@@ -776,6 +781,11 @@ def _make_handler(state: AppState):
                 settings["createdHeroes"] = kept
                 for h in gone:
                     settings["links"].pop(h, None)
+            if "keep" in body:
+                self._keep(settings, body["keep"])
+            if "undoKeep" in body:
+                settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], str(body["undoKeep"].get("heroId") or ""),
+                                                    body["undoKeep"].get("slot") or None)
             if "chibi" in body:
                 from e7ge.chibi import helper
                 helper.update_settings(settings, body["chibi"])
@@ -830,18 +840,34 @@ def _make_handler(state: AppState):
                                                 str(move.get("fromHeroId") or ""), to_hero)
             return to_hero
 
+        def _keep(self, settings: dict, keep: dict) -> None:
+            """Make what a hero wears in game its build, in the given slots (None = every worn slot)."""
+            hero_id, unit_id = str(keep.get("heroId") or ""), str(keep.get("unitId") or "")
+            if not hero_id or not unit_id:
+                raise ValueError("Pick a hero that has an optimizer build and is in your gear load.")
+            scan = scanner.load_scan() or {}
+            worn = {d.get("gear"): d for d in scan.get("items") or []
+                    if isinstance(d, dict) and str(d.get("ingameEquippedId") or "") == unit_id}
+            full = state.full_save(settings)
+            shown = moves.apply_moves(full, moves.valid_moves(full, settings.get("moves") or []))
+            slots = keep.get("slots")
+            settings["keeps"] = moves.make_keep(shown, moves.valid_keeps(full, settings.get("keeps") or []),
+                                                hero_id, worn, list(slots) if slots else None)
+
         def _export(self) -> None:
             settings = state.settings()
             save = state.full_save(settings)
             active = moves.valid_moves(save, settings.get("moves") or [])
-            data = moves.export_fribbels_save(save, active, scanner.load_scan())
+            keeps = moves.valid_keeps(save, settings.get("keeps") or [])
+            data = moves.export_fribbels_save(save, active, scanner.load_scan(), keeps)
             # One file, replaced on every export (user 2026-12-05: no new file each time).
             out = state.export_dir() / EXPORT_NAME
             fd, tmp = tempfile.mkstemp(dir=str(out.parent), prefix=out.name, suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f)
             appdata._replace(tmp, out)
-            self._json({"path": str(out), "moves": len(active), "heroes": len(data["heroes"]), "items": len(data["items"])})
+            self._json({"path": str(out), "moves": len(active), "kept": sum(len(k["slots"]) for k in keeps),
+                        "heroes": len(data["heroes"]), "items": len(data["items"])})
 
         def _open_fribbels(self, body: dict) -> None:
             settings = appdata.load_settings()

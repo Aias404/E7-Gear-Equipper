@@ -11,9 +11,10 @@ from __future__ import annotations
 import copy
 import time
 import uuid
+from collections import defaultdict
 from dataclasses import replace
 
-from e7ge.save import Hero, Save
+from e7ge.save import Hero, Item, Save
 from e7ge.stats import GEAR_SLOTS
 
 
@@ -78,15 +79,18 @@ def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: 
 
 def reconcile(save: Save | None, settings: dict) -> bool:
     """Bring the moves and created heroes up to date with Fribbels' save. True if anything changed."""
-    if save is None or not (settings.get("moves") or settings.get("createdHeroes")):
+    if save is None or not (settings.get("moves") or settings.get("createdHeroes") or settings.get("keeps")):
         return False
     before = (settings.get("createdHeroes") or [], settings.get("moves") or [], settings.get("links") or {})
     created, mv, links = adopt_fribbels_copies(save, *before)
     created = valid_created(save, created)
-    mv = valid_moves(add_created(save, created), mv)
-    if (created, mv, links) == before:
+    full = add_created(save, created)
+    mv = valid_moves(full, mv)
+    keeps = valid_keeps(full, settings.get("keeps") or [])
+    if (created, mv, links) == before and keeps == (settings.get("keeps") or []):
         return False
     settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
+    settings["keeps"] = keeps
     return True
 
 
@@ -188,6 +192,166 @@ def apply_moves(save: Save, moves: list) -> Save:
     return Save(path=save.path, heroes=heroes, items=items)
 
 
+# --- builds kept from the game (Henwei 2026-12-14) ---
+# "When I change something manually in game but it hasn't changed in Fribbels, the app wants to put
+# the Fribbels build back." Keeping a slot makes the piece the hero wears in game its planned piece:
+# the optimizer's piece for that slot drops off the plan, and a kept piece another optimizer hero had
+# planned leaves that hero's plan (an item belongs to one hero in Fribbels). The export writes it all
+# into Fribbels; once Fribbels' save has it, the keep is done and dropped, like a move.
+#
+# A keep: {"heroId", "heroName", "slots": {slot: in-game item ID}, "items": {in-game ID: scanned item
+# (only for gear Fribbels doesn't have yet, so the export can add it)}, "from": {slot: hero name}, "at"}.
+
+def new_item_id(ingame_id: str) -> str:
+    """Fribbels' ID for a kept piece it doesn't have yet: the same one on every export."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"e7ge-item:{ingame_id}"))
+
+
+def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> list:
+    """Keep what the hero wears in game (`worn`: slot -> scanned item dict) in `slots` (None = all
+    worn slots) as its build. `save` is the save as the app shows it (moves applied)."""
+    hero = _hero(save, hero_id)
+    if hero is None:
+        raise ValueError("That hero isn't in your Fribbels optimizer.")
+    slots = [s for s in (slots or GEAR_SLOTS) if s in GEAR_SLOTS and worn.get(s) and worn[s].get("ingameId")]
+    if not slots:
+        raise ValueError("This hero wears nothing in game to keep in those slots.")
+    by_ingame = {i.ingame_id: i for i in save.items if i.ingame_id}
+    names = {h.id: h.name for h in save.heroes}
+    keeps = [copy.deepcopy(k) for k in keeps]
+    entry = next((k for k in keeps if k["heroId"] == hero_id), None)
+    if entry is None:
+        entry = {"heroId": hero_id, "heroName": hero.name, "slots": {}, "items": {}, "from": {}}
+        keeps.append(entry)
+    entry["at"] = time.time()
+    for slot in slots:
+        gid = str(worn[slot]["ingameId"])
+        for other in keeps:  # an item is kept by one hero: the latest keep wins
+            if other is not entry:
+                for s, g in list(other["slots"].items()):
+                    if g == gid:
+                        _drop_slot(other, s)
+        _drop_slot(entry, slot)
+        entry["slots"][slot] = gid
+        known = by_ingame.get(gid)
+        if known is None:
+            entry["items"][gid] = copy.deepcopy(worn[slot])
+        elif known.equipped_by_id and known.equipped_by_id != hero_id and known.equipped_by_id in names:
+            entry["from"][slot] = names[known.equipped_by_id]
+    return [k for k in keeps if k["slots"]]
+
+
+def _drop_slot(entry: dict, slot: str) -> None:
+    gid = entry["slots"].pop(slot, None)
+    entry.get("from", {}).pop(slot, None)
+    if gid is not None and gid not in entry["slots"].values():
+        entry.get("items", {}).pop(gid, None)
+
+
+def undo_keep(keeps: list, hero_id: str, slot: str | None = None) -> list:
+    """Back to the optimizer's piece in `slot` (None = every kept slot of the hero)."""
+    out = []
+    for k in keeps:
+        k = copy.deepcopy(k)
+        if k["heroId"] == hero_id:
+            for s in [slot] if slot else list(k["slots"]):
+                _drop_slot(k, s)
+        if k["slots"]:
+            out.append(k)
+    return out
+
+
+def valid_keeps(save: Save, keeps: list) -> list:
+    """Keeps that still apply: the hero exists and Fribbels' save doesn't have the piece on it yet."""
+    hero_ids = {h.id for h in save.heroes}
+    by_ingame = {i.ingame_id: i for i in save.items if i.ingame_id}
+    planned = defaultdict(set)  # (hero id, slot) -> item ids
+    for i in save.items:
+        if i.equipped_by_id:
+            planned[(i.equipped_by_id, i.gear)].add(i.id)
+    out = []
+    for k in keeps:
+        if k.get("heroId") not in hero_ids or not isinstance(k.get("slots"), dict):
+            continue
+        k = copy.deepcopy(k)
+        for slot, gid in list(k["slots"].items()):
+            item = by_ingame.get(gid)
+            if item is None and gid not in (k.get("items") or {}):
+                _drop_slot(k, slot)  # gone from the save and nothing kept to add: nothing to do
+            elif item is not None and planned[(k["heroId"], slot)] == {item.id}:
+                _drop_slot(k, slot)  # Fribbels has it
+        if k["slots"]:
+            out.append(k)
+    return out
+
+
+def _keep_changes(save: Save, keeps: list) -> tuple[dict, list]:
+    """(item id -> (hero id or None, hero name or None), new items as raw dicts) for the keeps,
+    on top of the assignments in `save`."""
+    names = {h.id: h.name for h in save.heroes}
+    by_ingame = {i.ingame_id: i for i in save.items if i.ingame_id}
+    owner = {i.id: i.equipped_by_id for i in save.items}
+    by_plan = defaultdict(set)
+    for i in save.items:
+        if i.equipped_by_id:
+            by_plan[(i.equipped_by_id, i.gear)].add(i.id)
+    changes, new = {}, {}
+    for k in sorted(keeps, key=lambda k: k.get("at") or 0):
+        hid = k["heroId"]
+        for slot, gid in k["slots"].items():
+            item = by_ingame.get(gid)
+            kid = item.id if item else new_item_id(gid)
+            for iid in list(by_plan[(hid, slot)]):
+                if iid != kid:
+                    changes[iid] = (None, None)
+                    by_plan[(hid, slot)].discard(iid)
+                    owner[iid] = None
+            if item is None:
+                raw = (k.get("items") or {}).get(gid)
+                if not raw:
+                    continue
+                for other in new.values():  # kept earlier by another hero: this keep wins
+                    if other["ingameId"] == gid:
+                        by_plan[(other["equippedById"], slot)].discard(kid)
+                new[kid] = dict(copy.deepcopy(raw), id=kid, ingameId=gid, equippedById=hid, equippedByName=names.get(hid))
+            else:
+                if owner.get(kid) and owner[kid] != hid:
+                    by_plan[(owner[kid], slot)].discard(kid)
+                changes[kid] = (hid, names.get(hid))
+            owner[kid] = hid
+            by_plan[(hid, slot)].add(kid)
+    return changes, [r for r in new.values() if r["equippedById"] and by_plan[(r["equippedById"], r.get("gear"))] >= {r["id"]}]
+
+
+def _plan_heroes(save: Save, changes: dict) -> set:
+    """Heroes whose plan the changes touch (old and new owners)."""
+    before = {i.id: i.equipped_by_id for i in save.items}
+    return {h for iid, (hid, _) in changes.items() for h in (before.get(iid), hid) if h}
+
+
+def apply_keeps(save: Save, keeps: list) -> Save:
+    """The save with the kept pieces planned on their heroes. Touched heroes lose Fribbels' stats,
+    which were for the old build (Fribbels works them out again once the export is loaded)."""
+    if not keeps:
+        return save
+    changes, new = _keep_changes(save, keeps)
+    items = []
+    for item in save.items:
+        if item.id in changes:
+            hid, name = changes[item.id]
+            item = replace(item, equipped_by_id=hid, equipped_by_name=name)
+        items.append(item)
+    items += [Item.from_json(raw) for raw in new]
+    touched = _plan_heroes(save, changes) | {r["equippedById"] for r in new}
+    heroes = [replace(h, equipment={}, stats={}) if h.id in touched else h for h in save.heroes]
+    return Save(path=save.path, heroes=heroes, items=items)
+
+
+def describe_keeps(keeps: list) -> dict:
+    """hero id -> {slot: name of the optimizer hero that had the piece planned, or None}, for the UI."""
+    return {k["heroId"]: {s: (k.get("from") or {}).get(s) for s in k["slots"]} for k in keeps}
+
+
 # What the game can change on an existing item: reforging raises every value, a substat change
 # swaps one stat for another (marked "modified"), enhancing adds rolls. Fribbels recomputes the
 # rest on Load (augmentedStats, reforgedStats, allowedMods, reforgeable, upgradeable, WSS), and
@@ -205,11 +369,15 @@ def _fresh_stats(raw: dict, fresh: dict | None) -> dict:
     return raw
 
 
-def export_fribbels_save(save: Save, moves: list, scan: dict | None = None) -> dict:
-    """The optimizer save as Fribbels writes it, with the moves applied, ready to Load in Fribbels.
-    With a scan, every item it has (by in-game ID) gets its current stats, so reforges and
+def export_fribbels_save(save: Save, moves: list, scan: dict | None = None, keeps: list = ()) -> dict:
+    """The optimizer save as Fribbels writes it, with the moves and kept builds applied, ready to Load
+    in Fribbels. With a scan, every item it has (by in-game ID) gets its current stats, so reforges and
     substat changes made in game since Fribbels' last import go into Fribbels too."""
     changes = _assignments(save, moves)
+    new_items = []
+    if keeps:
+        kept, new_items = _keep_changes(apply_moves(save, moves), keeps)
+        changes.update(kept)
     scanned = {str(d["ingameId"]): d for d in (scan or {}).get("items") or []
                if isinstance(d, dict) and d.get("ingameId")}
     items = []
@@ -223,7 +391,12 @@ def export_fribbels_save(save: Save, moves: list, scan: dict | None = None) -> d
             raw["equippedById"], raw["equippedByName"] = hid, name
         items.append(raw)
         by_id[item.id] = raw
-    touched = {m["sourceHeroId"] for m in moves} | {m["targetHeroId"] for m in moves}
+    for raw in new_items:  # kept pieces Fribbels doesn't have yet
+        raw = _fresh_stats(copy.deepcopy(raw), scanned.get(str(raw["ingameId"])))
+        raw.setdefault("locked", False)
+        items.append(raw)
+    touched = ({m["sourceHeroId"] for m in moves} | {m["targetHeroId"] for m in moves}
+               | _plan_heroes(save, changes) | {r["equippedById"] for r in new_items})
     heroes = []
     for hero in save.heroes:
         raw = copy.deepcopy(hero.raw) if hero.raw else {"id": hero.id, "name": hero.name}

@@ -182,14 +182,18 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     nicknames = settings.get("nicknames") or {}
     links = settings.get("links") or {}
     move_info = {}
+    kept_info = {}
     created_ids = set()
     if save:
         created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
         created_ids = {c["id"] for c in created}
         save = build_moves.add_created(save, created)
         active_moves = build_moves.valid_moves(save, settings.get("moves") or [])
+        active_keeps = build_moves.valid_keeps(save, settings.get("keeps") or [])
         save = build_moves.apply_moves(save, active_moves)
+        save = build_moves.apply_keeps(save, active_keeps)  # pieces kept from the game win over the plan
         move_info = build_moves.describe(active_moves)
+        kept_info = build_moves.describe_keeps(active_keeps)
 
     # Current state of the game: from the scan when there is one, else from the optimizer save.
     if scan:
@@ -268,7 +272,9 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         slots = []
         for slot in GEAR_SLOTS:
             entry = {"slot": slot, "item": None, "current": None, "status": EMPTY,
-                     "currentOwner": None, "location": None}
+                     "currentOwner": None, "location": None,
+                     "kept": slot in kept_info.get(hero.id if hero else None, {}),
+                     "keptFrom": kept_info.get(hero.id if hero else None, {}).get(slot)}
             now = worn.get(uid, {}).get(slot) if uid else None
             if now is not None:
                 entry["current"] = item_summary(now)
@@ -323,6 +329,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "createdHere": e["heroId"] in created_ids,
             "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),
             "movedTo": move_info.get(e["heroId"], {}).get("movedTo"),
+            "kept": sorted(kept_info.get(e["heroId"], {}), key=GEAR_SLOTS.index) if e["heroId"] else [],
             "slots": slots,
             "toEquip": sum(counts[s] for s in TODO_STATUSES),
             "equipped": counts[EQUIPPED],
