@@ -45,6 +45,7 @@ def cmd_serve(args) -> int:
         server = _start_server(path, args.port, auto, updater)
     except OSError:  # the port is taken: most likely the app is already open
         if desktop.bring_forward():
+            boot.started()  # this start ran the update far enough; else the next start marks it bad
             return 0  # (that app may have the arrow hidden for a run: leave it)
         cursor.restore_leftover()
         raise
