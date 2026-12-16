@@ -128,6 +128,20 @@ def test_upload_and_cross_origin_refused(server, save_dict):
     assert e.value.code == 403
 
 
+def test_other_host_refused(server):
+    # DNS rebinding: a site pointing its own name at 127.0.0.1 sends its own Host and Origin.
+    base, _ = server
+    port = base.rsplit(":", 1)[1]
+    assert _get(base.replace("127.0.0.1", "localhost") + "/api/overview")[0] == 200
+    for req in (urllib.request.Request(base + "/api/overview", headers={"Host": f"evil.example:{port}"}),
+                urllib.request.Request(base + "/api/save-path", data=b"{}", method="POST",
+                                       headers={"Host": f"evil.example:{port}",
+                                                "Origin": f"http://evil.example:{port}"})):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 403
+
+
 def test_no_path_traversal(server):
     base, _ = server
     with pytest.raises(urllib.error.HTTPError) as e:
