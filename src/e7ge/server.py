@@ -560,12 +560,22 @@ def _make_handler(state: AppState):
             raw = self.rfile.read(length)
             return json.loads(raw.decode("utf-8-sig") or "{}")
 
+        def _host_ok(self) -> bool:
+            # A site rebinding its own name to 127.0.0.1 still sends its own Host (DNS rebinding).
+            port = self.server.server_address[1]
+            if self.headers.get("Host", "").lower() in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return True
+            self._error("Unknown host refused.", HTTPStatus.FORBIDDEN)
+            return False
+
         def _same_origin(self) -> bool:
             # Refuse cross-site posts: browsers send Origin on POST.
             origin = self.headers.get("Origin")
             return origin is None or origin == f"http://{self.headers.get('Host', '')}"
 
         def do_GET(self):
+            if not self._host_ok():
+                return
             path = self.path.split("?", 1)[0]
             if path == "/api/overview":
                 self._json(state.overview())
@@ -648,6 +658,8 @@ def _make_handler(state: AppState):
             self._send(f.read_bytes(), _CONTENT_TYPES.get(Path(name).suffix, "application/octet-stream"))
 
         def do_POST(self):
+            if not self._host_ok():
+                return
             if not self._same_origin():
                 self._error("Cross-origin request refused.", HTTPStatus.FORBIDDEN)
                 return
