@@ -282,3 +282,17 @@ def test_boot_start_runs_the_downloaded_code(tmp_path):
     out = out.stdout.split()
     assert out[0] == str(build) and Path(out[1]).parent == folder / "e7ge"
     assert (data / "code" / "starting.json").is_file()  # until the app calls boot.started()
+
+
+def test_a_second_start_keeps_the_update(monkeypatch):
+    """The app is already open: this start only brings it forward, and the code it ran is fine."""
+    import argparse
+
+    from e7ge import appdata, cli, desktop
+
+    data = appdata.data_dir()
+    boot._write(data / "code" / "starting.json", {"build": 105})
+    monkeypatch.setattr(cli, "_start_server", lambda *a: (_ for _ in ()).throw(OSError("port taken")))
+    monkeypatch.setattr(desktop, "bring_forward", lambda: True)
+    assert cli.cmd_serve(argparse.Namespace(save=None, port=0)) == 0
+    assert not (data / "code" / "starting.json").exists()
