@@ -198,8 +198,10 @@ def start_game(settings: dict, opener=None, popen=None, finder=find_in_steam) ->
 
 
 class AutoScanner:
-    """Captures all the time the app runs (only the game's ports). The capture is cleared whenever
-    the game closes, so it always holds the traffic since the game last started."""
+    """Captures all the time the app runs (only the game's ports). The capture is replaced whenever
+    the game closes, so it always holds the traffic since the game last started. Once no decode
+    can come any more (after the late decode, the decodes used up, or a missed login) it stops
+    recording and frees the traffic until the game closes."""
 
     def __init__(self, decoder=None, capture_factory=Capture, game=None, on_done=None,
                  clock=time.monotonic, quiet=QUIET, late=LATE_DECODE_AFTER, starter=start_game,
@@ -311,6 +313,7 @@ class AutoScanner:
         if was is None or self.state == MISSED:
             # The game was already open when listening started: its login was missed.
             self._set(MISSED, "")
+            self._capture.release()
             return
         if self.state == WAITING:
             self._set(CAPTURING, "")
@@ -329,6 +332,8 @@ class AutoScanner:
             self._late_done = True
             if packets > self._decoded_at_packets and self._decodes < MAX_DECODES:
                 self._decode(final=True)
+        if self._late_done or (self.state == CAPTURING and self._decodes >= MAX_DECODES - 1):
+            self._capture.release()  # no decode can come before the game restarts
 
     def _set(self, state: str, message: str) -> None:
         with self._lock:

@@ -73,6 +73,19 @@ class Capture:
         sniffer = self._sniffer
         return getattr(sniffer, "exception", None) if sniffer is not None else None
 
+    def release(self) -> None:
+        """Stop capturing and drop everything captured (the packet count stays), so a long game
+        session doesn't keep its traffic in memory once nothing will be decoded any more."""
+        sniffer, self._sniffer = self._sniffer, None
+        if sniffer is not None:
+            try:
+                sniffer.stop()
+            except Exception:  # noqa: BLE001  already dead; nothing to keep anyway
+                pass
+        with self._lock:
+            self._by_ack.clear()
+            self._seen.clear()
+
     def stop_quietly(self) -> None:
         try:
             self.stop()

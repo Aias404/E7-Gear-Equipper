@@ -14,7 +14,7 @@ class Capture:
     made = []
 
     def __init__(self):
-        self.packets, self.stopped = 0, False
+        self.packets, self.stopped, self.released = 0, False, False
         Capture.made.append(self)
 
     def start(self):
@@ -25,6 +25,9 @@ class Capture:
 
     def stop_quietly(self):
         self.stopped = True
+
+    def release(self):
+        self.released = True
 
     def error(self):
         return None
@@ -114,17 +117,51 @@ def test_late_decode_adds_storage_once(save_dict):
     _run(a, clock, 21)
     n = len(scanner.load_scan()["items"])
     _run(a, clock, 10, packets_per_tick=5)  # storage opened
+    assert not Capture.made[0].released  # still recording for the late decode
     _run(a, clock, 200, packets_per_tick=1)
     assert a.decoder.calls == 2 and len(scanner.load_scan()["items"]) == n + 1
+    assert Capture.made[0].released  # nothing left to decode: the traffic is freed
     _run(a, clock, 400, packets_per_tick=1)
     assert a.decoder.calls == 2
+    game.is_running = False  # the next game start is recorded again
+    a.tick()
+    assert len(Capture.made) == 2 and Capture.made[0].stopped and not Capture.made[1].released
+
+
+def test_capture_stops_once_the_decodes_are_used_up():
+    clock, game = Clock(), Game()
+    a = _scanner(Decoder([]), game, clock)  # every decode finds no gear
+    a.tick()
+    game.is_running = True
+    for _ in range(auto.MAX_DECODES - 1):
+        _run(a, clock, 5, packets_per_tick=10)
+        assert not a._capture.released
+        _run(a, clock, 21)
+    assert a.decoder.calls == auto.MAX_DECODES - 1 and a._capture.released
+
+
+def test_release_frees_the_captured_traffic():
+    from e7ge.scanner.capture import Capture as RealCapture
+
+    class Sniffer:
+        stopped = False
+
+        def stop(self):
+            Sniffer.stopped = True
+
+    c = RealCapture()
+    c._sniffer = Sniffer()
+    c._by_ack, c._seen, c.packets = {1: [(0, b"ab")]}, {b"ab"}, 1
+    c.release()
+    assert Sniffer.stopped and c._sniffer is None and c.snapshot() == [] and not c._seen and c.packets == 1
+    c.release()  # twice is fine
 
 
 def test_game_open_before_the_app_is_missed_until_it_restarts(save_dict):
     clock, game = Clock(), Game(running=True)
     a = _scanner(Decoder([sample_scan.response_for(save_dict)]), game, clock)
     _run(a, clock, 40, packets_per_tick=10)
-    assert a.state == auto.MISSED and a.decoder.calls == 0
+    assert a.state == auto.MISSED and a.decoder.calls == 0 and Capture.made[0].released
     game.is_running = False
     a.tick()
     assert a.state == auto.WAITING and len(Capture.made) == 2 and Capture.made[0].stopped
