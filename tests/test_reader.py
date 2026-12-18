@@ -232,6 +232,8 @@ def test_same_hero_allows_stray_characters():
     assert assist.same_hero("Bunny Girl Great Detectiv Moro", "Bunny Girl Great Detective Moro")
     assert not assist.same_hero("Aki", "Ruele of Light")
     assert assist.same_hero("", "Aki")  # nothing read: no warning
+    assert assist.same_hero("NII", "Nil")  # l read as I (live 2026-12-18)
+    assert not assist.same_hero("Aki", "Nil")
 
 
 # --- reader/__init__.py and rec.py ---
