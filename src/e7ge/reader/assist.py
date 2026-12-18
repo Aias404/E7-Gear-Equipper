@@ -32,7 +32,8 @@ def _sort_text(stat: str, descending: bool) -> str:
 
 def same_hero(read: str, name: str) -> bool:
     """Whether the name read at the top of the screen is this hero's (stray characters after it are fine)."""
-    want, got = match._norm(name), match._norm(read)
+    # Windows OCR reads l as I ("Nil" as "NII", live 2026-12-18), so fold them as navigate's name check does.
+    want, got = (match._norm(t).replace("l", "i") for t in (name, read))
     if not want or not got:
         return True  # nothing to compare: don't warn
     return got.startswith(want) or SequenceMatcher(None, got[:len(want)], want).ratio() >= 0.8
