@@ -1539,6 +1539,23 @@ async function captureScreen() {
       <a href="/screens/${encodeURIComponent(r.name)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(r.name)}" alt="The captured game screen"></a>`);
   } catch (err) { showMessage(err.message); }
 }
+async function readShop() {
+  try {
+    showNotice("Reading the Secret Shop…");
+    const r = await call("/api/reader/shop", {});
+    hideMessage();
+    const num = (v) => (v == null ? "?" : Number(v).toLocaleString("en-US"));
+    const img = `<a href="/screens/${encodeURIComponent(r.image)}" target="_blank"><img class="capture" src="/screens/${encodeURIComponent(r.image)}" alt="The game screen that was read"></a>`;
+    const d = r.dialog;
+    let body;
+    if (d && d.kind === "buy") body = `Buy dialog: ${esc(d.category || "?")} · <b>${esc(d.name || "?")}</b> for ${num(d.price)} gold.`;
+    else if (d && d.kind === "refresh") body = "Refresh dialog: “Use Skystone to refresh?”";
+    else if (d) body = "A dialog is open, but its text doesn't say whether it's Buy or Refresh.";
+    else if (!r.isShop) body = "The game isn't showing the Secret Shop (read the title as “" + esc(r.title || "nothing") + "”).";
+    else body = `Gold ${num(r.gold)} · skystones ${num(r.skystones)}<ul>${r.rows.map((row) => `<li>${esc(row.category || "?")} · <b>${esc(row.name || "?")}</b> · ${num(row.price)} gold${row.sold ? " · sold" : ""}${row.wanted ? ` · <b>wanted (${esc(row.wanted)})</b>` : ""}</li>`).join("") || "<li>No whole row on screen.</li>"}</ul>`;
+    showNotice(`${body}${img}`);
+  } catch (err) { $("notice").hidden = true; showMessage(err.message); }
+}
 $("notice").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-use-size]");
   if (b) { const [w, h] = b.dataset.useSize.split("x"); saveGameSize(w, h); }
@@ -1561,6 +1578,7 @@ $("menu").addEventListener("click", (e) => {
     scan: () => { $("scanDialog").showModal(); pollScan(); pollAuto(); },
     gameReload,
     capture: captureScreen,
+    readShop,
     export: exportToFribbels,
     openFribbels: () => openFribbels(),
     loadSave: () => $("fileInput").click(),
