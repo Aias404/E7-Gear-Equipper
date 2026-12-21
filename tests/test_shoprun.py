@@ -319,3 +319,121 @@ def test_buy_frames_are_kept(tmp_path, monkeypatch):
     buys = [x["frame"] for x in lines if x["step"]["what"].endswith("buy")]
     kept = sorted(p.name for p in (tmp_path / "frames").glob("frame-*.png"))
     assert len(buys) == 6 and set(buys) <= set(kept) and len(kept) == len(buys) + 2
+
+
+# --- from any screen to the shop (phase 4) ---
+
+class World:
+    """The game from closed to the shop: title → (tap) → a login popup → (Esc) → lobby → (Secret Shop) → shop.
+    Esc on the title or the lobby brings up the quit question, whose Cancel goes back."""
+
+    def __init__(self, shop_game, open_=False, lobby_button=True):
+        self.shop = shop_game
+        self.screen = "title" if open_ else None
+        self.quit = False
+        self.lobby_button = lobby_button
+        self.started = 0
+        self.keys = []
+
+    # screen.GameProcess
+    def running(self):
+        return self.screen is not None
+
+    def to_front(self):
+        return True
+
+    def start(self):
+        self.started += 1
+        self.screen = "title"
+
+    def read(self, img=None):
+        if self.screen == "shop":
+            return self.shop.read()
+        r = {"width": 1493, "height": 840, "isShop": False, "title": "", "dialog": None, "rows": []}
+        if self.quit:
+            r["dialog"] = {"kind": "unknown", "cancel": [621, 536], "confirm": [896, 536],
+                           "text": "are you sure you want to quit the game?"}
+        return r
+
+    def way(self, img, reading):
+        lobby = self.screen == "lobby"
+        return {"lobby": lobby, "shopAt": [180, 400] if lobby and self.lobby_button else None}
+
+    def click(self, x, y):
+        if self.screen == "shop":
+            return self.shop.click(x, y)
+        if self.quit:
+            assert [x, y] == [621, 536], "only Cancel on the quit question"
+            self.quit = False
+        elif self.screen == "title" and [x, y] == [746, 420]:
+            self.screen = "popup"
+        elif self.screen == "lobby" and [x, y] == [180, 400]:
+            self.screen = "shop"
+        elif self.screen == "lobby" and [x, y] == [746, 420]:
+            pass  # a quiet lobby's tap
+        else:
+            raise AssertionError(f"click {x, y} on the {self.screen}")
+
+    def scroll(self, notches):
+        self.shop.scroll(notches)
+
+    def key(self, name):
+        self.keys.append(name)
+        if self.screen == "popup":
+            self.screen = "lobby"
+        elif self.screen in ("title", "lobby"):
+            self.quit = True
+
+
+class WorldInput(FakeInput):
+    def key(self, name):
+        self.game.key(name)
+
+
+def run_world(world, budget=3):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    inp = WorldInput(world)
+    t = [0.0]
+
+    def sleep(s):
+        t[0] += s
+    r = shoprun.ShopRun(["covenant"], budget, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
+                        clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: None,
+                        read_way=world.way)
+    r.run()
+    return r, inp
+
+
+def test_from_a_closed_game_to_the_shop():
+    world = World(Game([junk((0, COV))]))
+    r, inp = run_world(world)
+    s = r.status()
+    assert world.started == 1 and s["state"] == "finished", s["message"]
+    assert s["bought"] == {"covenant": 2} and s["refreshes"] == 1
+    assert world.keys == ["esc", "esc"]  # title: quit question (cancelled, then a tap); popup: closed
+    assert inp.kinds[:4] == ["dialog", "tap", "menu", "item"]
+
+
+def test_an_open_shop_is_never_left():
+    world = World(Game([junk((0, COV))]))
+    world.screen = "shop"
+    r, _ = run_world(world)
+    assert world.started == 0 and world.keys == [] and r.status()["state"] == "finished"
+
+
+def test_a_lobby_without_a_shop_button_and_an_unknown_dialog_stop():
+    world = World(Game([junk()]), open_=True, lobby_button=False)
+    world.screen = "lobby"
+    r, _ = run_world(world)
+    assert r.status()["state"] == "stopped" and "no Secret Shop button" in r.status()["message"]
+    way = shoprun.Way()
+    d = {"width": 1493, "height": 840, "dialog": {"kind": "unknown", "cancel": [621, 536], "text": "download 2 gb?"}}
+    assert shoprun.way_step(d, way, 0.0).kind == "stop"
+
+
+def test_a_screen_that_never_gets_anywhere_times_out():
+    way = shoprun.Way()
+    r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": False}}
+    kinds = [shoprun.way_step(r, way, t).kind for t in range(0, 400, 1)]
+    assert kinds[0] == "wait" and "key" in kinds and kinds[-1] == "stop"

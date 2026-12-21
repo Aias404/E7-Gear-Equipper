@@ -843,7 +843,7 @@ function renderShop() {
   const can = state.shopWant.size && state.shopBudget >= 3;
   $("detail").innerHTML = `
     <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Refresh the Secret Shop</h1></div>
-    <p class="muted">Open the Secret Shop in the game, then press Start. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p>
+    <p class="muted">Works from any screen, even with the game closed: the app opens Epic Seven, goes to the Secret Shop, then refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p>
     <div class="page-tools shop-tools">
       <label title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Budget
         <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> skystones
@@ -854,7 +854,7 @@ function renderShop() {
       ${running ? `<button type="button" id="shopStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="shopResume" class="primary" title="Go on with the same budget and counts">▶ Resume</button>
           <button type="button" id="shopStart" ${can ? "" : "disabled"} title="Forget the stopped run and start a new one">Start over</button>`
-        : `<button type="button" id="shopStart" class="primary" ${can ? "" : "disabled"} title="${can ? "The app clicks in the game: it buys the ticked items on screen, scrolls, refreshes and repeats. It only presses the shop's own Buy and Refresh dialogs." : "Tick at least one item and set a budget of 3 or more"}">Start</button>`}
+        : `<button type="button" id="shopStart" class="primary" ${can ? "" : "disabled"} title="${can ? "Starts Epic Seven if it's closed (through Steam), gets past the title screen and popups with Esc and taps, opens the Secret Shop from the lobby, then buys the ticked items, scrolls, refreshes and repeats. It only presses the shop's own Buy and Refresh dialogs and Cancel on the game's quit question; any other dialog stops it." : "Tick at least one item and set a budget of 3 or more"}">Open game and refresh</button>`}
       ${running ? "" : mouseToggle()}
     </div>
     ${run}${totals}`;
