@@ -17,6 +17,7 @@ KEEP_IMAGES = 10  # marked captures kept in the screens folder
 # Tested by shrinking captures: everything reads right down to 1024 × 576, the selected item's
 # panel starts failing at 960 × 540. Warn below 1152 to keep a margin.
 MIN_WIDTH = 1152
+READ_MIN = 1024  # below this a run can't read the game: runs refuse to start (server.fit_game)
 
 
 def to_bgr(width: int, height: int, bgra: bytes):

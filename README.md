@@ -97,7 +97,7 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **Equip several heroes can't find a hero.** Set Element, Class and Grade back to *All* in the game's hero list filter. The app tries this by itself.
 
-**The app reads the screen wrong.** The app resizes the game window to 1493 × 840 when a run starts (**Settings → Game screen size** sets the size, and **Resize the game** does it right away). It needs at least 1152 wide. In full screen it can't resize the game, so play in a window.
+**The app reads the screen wrong.** The app resizes the game window to 1493 × 840 when a run starts (**Settings → Game screen size** sets the size, and **Resize the game** does it right away). 1152 wide or more reads safely; below 1024 a run won't start. In full screen it can't resize the game, so play in a window.
 
 **The app won't start, or something else went wrong.** Your data is in `%LOCALAPPDATA%\E7GearEquipper`. The reason the app didn't start is in `app.log` there. Each run keeps the pictures it read in `screens\`. Use **☰ Menu → Screenshot the game** and send it with the run's `screens` folder.
 

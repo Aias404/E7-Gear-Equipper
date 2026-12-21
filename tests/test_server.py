@@ -417,6 +417,9 @@ def test_runs_resize_the_game_first_and_refuse_a_game_too_small_to_read(slow_sta
     got["fullScreen"] = True
     with pytest.raises(RuntimeError, match="full screen"):
         state.fit_game()
+    # small but readable (a small monitor or setting): the run goes on, as before
+    got.update(width=1100, height=619, fullScreen=False)
+    assert state.fit_game()["width"] == 1100
     # the game can't be seen: the run starts and says so itself
     def unseen(w, h):
         raise screen.ScreenError("Epic Seven isn't running.")

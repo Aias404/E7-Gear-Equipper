@@ -29,6 +29,11 @@ def isolated_app_data(tmp_path, monkeypatch):
     monkeypatch.setattr(save, "documents_dir", lambda: tmp_path / "home" / "Documents")
     from e7ge.scanner import auto
     monkeypatch.setattr(auto, "steam_dirs", lambda: [])  # never the real Steam
+    from e7ge import screen
+
+    def no_game(width, height):
+        raise screen.ScreenError("No game in tests.")
+    monkeypatch.setattr(screen, "fit_window", no_game)  # never resize the real game window
     gamedata.set_hero_data(dict(HERO_DATA))
     yield
     gamedata._heroes = None

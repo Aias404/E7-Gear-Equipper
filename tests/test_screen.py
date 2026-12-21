@@ -108,8 +108,3 @@ def test_window_place_keeps_the_window_on_its_monitor():
     x, y, w, h = screen.window_place((1493, 840), (16, 39), (0, 0), (0, 0, 1366, 728))
     assert (x, y) == (0, 0) and w + 16 <= 1366 and h + 39 <= 728 and abs(w / h - 1493 / 840) < 0.01
 
-
-def test_fit_window_needs_windows(monkeypatch):
-    monkeypatch.setattr(screen.sys, "platform", "linux")
-    with pytest.raises(screen.ScreenError):
-        screen.fit_window(1493, 840)

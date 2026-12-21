@@ -158,6 +158,11 @@ def window_place(target: tuple, border: tuple, at: tuple, work: tuple) -> tuple:
     return x, y, cw, ch
 
 
+def _near(size: tuple, want: tuple) -> bool:
+    """Within 2 px: the game can round its size (1492 × 839 for 1493 × 840, seen 2026-12-08)."""
+    return abs(size[0] - want[0]) <= 2 and abs(size[1] - want[1]) <= 2
+
+
 def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
     """Make the game's picture (the window without its border) width × height. Only called before a
     run starts, never during one. A maximised window is restored first; a window without a title bar
@@ -195,7 +200,7 @@ def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
 
         before = size()
         done = {"width": before[0], "height": before[1], "changed": False, "fullScreen": False}
-        if before == (width, height):
+        if _near(before, (width, height)):
             return done
         if not user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION:
             return {**done, "fullScreen": True}
@@ -205,13 +210,14 @@ def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
         # The border is measured, not computed: it is right for this window at any DPI.
         border = (win.right - win.left - client.right, win.bottom - win.top - client.bottom)
         info = MONITORINFO(ctypes.sizeof(MONITORINFO))
-        user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ctypes.byref(info))
+        if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ctypes.byref(info)):
+            return done  # no monitor to fit it on: leave it alone
         work = info.rcWork
         x, y, cw, ch = window_place((width, height), border, (win.left, win.top),
                                     (work.left, work.top, work.right, work.bottom))
         user32.SetWindowPos(hwnd, None, x, y, cw + border[0], ch + border[1], SWP_NOZORDER | SWP_NOACTIVATE)
         end = time.monotonic() + wait
-        while size() != (cw, ch) and time.monotonic() < end:
+        while not _near(size(), (cw, ch)) and time.monotonic() < end:
             time.sleep(0.05)
         after = size()
         if after != before:

@@ -294,19 +294,19 @@ class AppState:
     def fit_game(self) -> dict | None:
         """Before a run starts (never during one): the game's picture to the gameScreen size (Henwei
         2026-12-21: his window was 988 × 556, too small to read). None when the game can't be seen;
-        the run says why itself. A game still too small to read afterwards stops the start."""
+        the run says why itself. A game still too small to read afterwards (below 1024 wide) stops the start."""
         try:
             got = screen.fit_window(*screen.game_size(appdata.load_settings()))
         except screen.ScreenError:
             return None
         from e7ge.reader import assist
-        if got["width"] < assist.MIN_WIDTH:
+        if got["width"] < assist.READ_MIN:
             raise RuntimeError(
                 f"The game is {got['width']} × {got['height']}, too small for the app to read "
-                f"(it needs at least {assist.MIN_WIDTH} wide), and "
+                f"(it needs at least {assist.READ_MIN} wide, {assist.MIN_WIDTH} to be safe), and "
                 + ("it's in full screen, so the app can't resize it. Switch the game to a window"
-                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game screen size, "
-                   "or drag the game window's corner")
+                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game screen size "
+                   "(the size runs set), or drag the game window's corner")
                 + ", then start again.")
         return got
 
@@ -754,11 +754,9 @@ def _make_handler(state: AppState):
                 elif path == "/api/fribbels/open":
                     self._open_fribbels(self._body_json())
                 elif path == "/api/screen/fit":
-                    busy = state._busy()
-                    if busy:  # never resize the game under a run
-                        self._error(busy, HTTPStatus.CONFLICT)
-                        return
-                    self._json(screen.fit_window(*screen.game_size(appdata.load_settings())))
+                    with state._starting():  # never under a run, or one being started (409)
+                        got = screen.fit_window(*screen.game_size(appdata.load_settings()))
+                    self._json(got)
                 elif path == "/api/screen/capture":
                     self._json(screen.save_capture(appdata.load_settings()))
                 elif path == "/api/reader/gear-list":
