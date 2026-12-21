@@ -240,6 +240,20 @@ class AppState:
         result["image"] = assist.save_marked(assist.mark(img, result), screen.screens_dir())
         return result
 
+    def read_shop(self, grab=None, read=None) -> dict:
+        """Capture the game once and read the Secret Shop (reader/shop.py). Never clicks."""
+        from e7ge import reader
+        if read is None:
+            reader.require()
+        from e7ge.reader import assist, rec, shop
+        if read is None:
+            rec.ensure_model()
+        w, h, pixels = (grab or screen.capture)()
+        img = assist.to_bgr(w, h, pixels)
+        result = (read or shop.read_shop)(img)
+        result["image"] = assist.save_marked(img, screen.screens_dir())  # to check a misread against
+        return result
+
     # --- one run at a time ---
     @contextmanager
     def _starting(self):
@@ -733,6 +747,8 @@ def _make_handler(state: AppState):
                     self._json(screen.save_capture(appdata.load_settings()))
                 elif path == "/api/reader/gear-list":
                     self._json(state.read_gear_list(self._body_json().get("heroKey")))
+                elif path == "/api/reader/shop":
+                    self._json(state.read_shop())
                 elif path == "/api/watch/start":
                     self._json(state.watch_start(self._body_json().get("heroKey")))
                 elif path == "/api/watch/stop":

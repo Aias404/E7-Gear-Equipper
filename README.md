@@ -42,6 +42,7 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 - **Gear to reforge** (menu): every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
 - **Move build…** (hero page): gives a build to another hero. Then **☰ Menu → Export to Fribbels** and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
 - **Keep worn** (on a gear card) / **Keep worn gear** (hero page): you changed a hero's gear in the game and want to keep it. The piece the hero wears now becomes its planned piece, so **Equip** leaves it on. If Fribbels had planned that piece for another hero, it comes off that hero's plan. **Undo** goes back to Fribbels' piece. **Export to Fribbels** (as above) writes the kept pieces into Fribbels' builds, even gear Fribbels doesn't have yet.
+- **Read the Secret Shop** (menu): open the Secret Shop in the game first. Shows your gold and skystones and each whole row on screen: item, price, sold or not, and whether it's a Covenant Bookmarks (184,000 gold) or Mystic Medals (280,000) deal. It also reads the Buy and Refresh dialogs. It only looks: the shop refresh that buys comes later.
 - Every gear load also writes a `gear.txt` in `Documents\FribbelsOptimizerSaves`, for Fribbels' **Importer → Merge**.
 
 ![The menu](docs/images/menu.png)

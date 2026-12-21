@@ -1,0 +1,179 @@
+"""Reads a capture of the Secret Shop (only reads, never clicks): phase 2 of the shop refresh.
+
+Positions were measured on Henwei's 988 × 556 captures (2026-12-21) and are stored at the gear
+reader's 1493 × 840 reference, scaled to the capture's real size.
+
+What is read:
+- the title ("Secret Shop"), gold and skystones (top right);
+- every shop row that is fully visible: category, name, price, sold or not, where its Buy is;
+- the Refresh button's place;
+- a dialog on top: "Use Skystone to refresh?" (Cancel / Confirm) or Buy (Cancel / Buy with the
+  price), each told by its buttons' colours and its text.
+
+Rows are found by the gold coin left of each price, which a sold row (greyed, "0/1") keeps too.
+Items are told apart by name and price only: no game picture is kept in this repository.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+
+from e7ge.reader import gearlist, ocr
+
+TITLE = (0, 0, 300, 80)
+GOLD = (886, 21, 1034, 57)
+SKYSTONES = (1067, 21, 1136, 57)
+REFRESH_AT = (254, 769)
+LIST_TOP = 83  # rows above this lie under the header
+COIN_X = (1251, 1288)
+COIN_H = (30, 48)  # a whole coin is ~39 px tall
+ROW_PITCH = 169.25
+# Relative to a row's coin centre (y), all at 1493 wide
+TEXT = (801, -32, 1232, 104)  # category, name (1 or 2 lines), "Only 1 available"
+PRICE = (1300, -18, 1448, 18)
+BUTTON = (1247, 37, 1443, 91)  # the "1/1 Buy" button, green unless sold
+BUY_AT = (1390, 64)
+
+# The Refresh dialog has the quit dialog's buttons (gearlist.QUIT_*); this is its message.
+REFRESH_TEXT = (453, 355, 1043, 400)
+BUY_TITLE = (665, 159, 831, 212)
+BUY_ITEM = (740, 363, 1179, 426)  # category, then name
+BUY_CANCEL = (453, 564, 668, 624)
+BUY_BUTTON = (892, 564, 1043, 624)  # right half of the green Buy (the left half holds the price)
+BUY_PRICE = (751, 579, 855, 610)
+
+# What the shop refresh buys: name and the exact gold price (seen 2026-12-21).
+WANTED = {"covenant": ("Covenant Bookmarks", 184_000), "mystic": ("Mystic Medals", 280_000)}
+
+
+def _text(img, sc, box) -> list:
+    """OCR lines of a box (capture pixels), top to bottom."""
+    lines = ocr.read(gearlist._crop(img, box), scale=max(1.0, 1.5 / sc.s))
+    return [line.text.strip() for line in sorted(lines, key=lambda l: l.y) if line.text.strip()]
+
+
+def _number(img, box) -> int | None:
+    from e7ge.reader import rec
+    text, conf = rec.read_line(gearlist._crop(img, box))
+    digits = re.sub(r"[^0-9]", "", text or "")
+    return int(digits) if conf >= 0.8 and digits else None
+
+
+def _green(bgr) -> bool:
+    b, g, r = bgr
+    return g > b + 15 and g > r + 15 and g > 45
+
+
+def _brown(bgr) -> bool:
+    b, g, r = bgr
+    return r > b + 15 and r > g + 5
+
+
+def _mean(img, box) -> tuple | None:
+    """Mean BGR of a box in capture pixels."""
+    part = gearlist._crop(img, box)
+    return tuple(float(v) for v in part.reshape(-1, 3).mean(axis=0)) if part.size else None
+
+
+def _centre(box) -> list:
+    x0, y0, x1, y1 = box
+    return [round((x0 + x1) / 2), round((y0 + y1) / 2)]
+
+
+def coin_rows(img, sc) -> list:
+    """Centre y (capture pixels) of each row's coin that is fully below the header."""
+    x0, x1 = sc(COIN_X[0]), sc(COIN_X[1])
+    part = img[:, x0:x1].astype(int)
+    b, g, r = part[..., 0], part[..., 1], part[..., 2]
+    on = list(((r - b > 30) & (r > g + 12)).mean(axis=1) > 0.3)  # orange, also greyed (sold: ~BGR 12,38,58)
+    out, start = [], None
+    for y, v in enumerate(on + [False]):
+        if v and start is None:
+            start = y
+        elif not v and start is not None:
+            if start >= sc(LIST_TOP) and sc(COIN_H[0]) <= y - start <= sc(COIN_H[1]):
+                out.append((start + y - 1) / 2)
+            start = None
+    return out
+
+
+def read_row(img, sc, cy: float, text: bool = True) -> dict | None:
+    """One row at coin centre cy, or None if part of it (text or button) is off screen."""
+    h = img.shape[0]
+
+    def box(rel):
+        return (sc(rel[0]), round(cy + sc(rel[1])), sc(rel[2]), round(cy + sc(rel[3])))
+
+    if round(cy + sc(TEXT[1])) < sc(LIST_TOP) or box(BUTTON)[3] > h:
+        return None
+    button = _mean(img, box(BUTTON))
+    row = {"y": round(cy), "category": None, "name": None, "price": None, "sold": button is None or not _green(button),
+           "buy": [sc(BUY_AT[0]), round(cy + sc(BUY_AT[1]))]}
+    if text:
+        lines = [t for t in _text(img, sc, box(TEXT)) if "available" not in t.lower()]
+        if len(lines) >= 2:
+            row["category"] = lines.pop(0)
+        row["name"] = " ".join(lines) or None
+        row["price"] = _number(img, box(PRICE))
+    return row
+
+
+def read_dialog(img, sc, text: bool = True) -> dict | None:
+    """The Buy or Refresh dialog when one is on top, else None. kind "unknown": the buttons are
+    there but the text doesn't say which dialog (never confirm that one)."""
+    cancel, buy = _mean(img, sc.box(BUY_CANCEL)), _mean(img, sc.box(BUY_BUTTON))
+    if cancel and buy and _brown(cancel) and _green(buy):
+        out = {"kind": "buy", "cancel": _centre(sc.box(BUY_CANCEL)), "buy": _centre(sc.box(BUY_BUTTON)),
+               "category": None, "name": None, "price": None}
+        if text:
+            if "buy" not in " ".join(_text(img, sc, sc.box(BUY_TITLE))).lower():
+                out["kind"] = "unknown"
+            lines = _text(img, sc, sc.box(BUY_ITEM))
+            if len(lines) >= 2:
+                out["category"] = lines.pop(0)
+            out["name"] = " ".join(lines) or None
+            out["price"] = _number(img, sc.box(BUY_PRICE))
+        return out
+    confirm = gearlist.read_quit_dialog(img, sc)
+    if confirm:
+        out = {"kind": "refresh", "cancel": _centre(sc.box(gearlist.QUIT_CANCEL)), "confirm": confirm}
+        if text and "refresh" not in " ".join(_text(img, sc, sc.box(REFRESH_TEXT))).lower():
+            out["kind"] = "unknown"  # the same buttons as the game's quit dialog
+        return out
+    return None
+
+
+def read_shop(img) -> dict:
+    """Read a BGR capture (numpy array) of the game. isShop False: not the Secret Shop (or a dialog
+    hides the title); then only `dialog` may be set."""
+    h, w = img.shape[:2]
+    sc = gearlist._Scale(w, h)
+    out = {"width": w, "height": h, "isShop": False, "title": "", "gold": None, "skystones": None,
+           "rows": [], "refresh": [sc(REFRESH_AT[0]), sc(REFRESH_AT[1])], "dialog": read_dialog(img, sc)}
+    if out["dialog"]:
+        return out  # don't guess what's under it
+    out["title"] = " ".join(_text(img, sc, sc.box(TITLE)))
+    out["isShop"] = "secret shop" in out["title"].lower()
+    if not out["isShop"]:
+        return out
+    out["gold"] = _number(img, sc.box(GOLD))
+    out["skystones"] = _number(img, sc.box(SKYSTONES))
+    out["rows"] = [row for cy in coin_rows(img, sc) if (row := read_row(img, sc, cy))]
+    for row in out["rows"]:
+        row["wanted"] = wanted(row)
+    return out
+
+
+def _letters(s: str | None) -> str:
+    return re.sub(r"[^a-z]", "", (s or "").lower())
+
+
+def wanted(item: dict) -> str | None:
+    """"covenant" / "mystic" when a row's (or the Buy dialog's) name and exact price are that
+    item's, else None. The price must match exactly: a misread name never buys something else."""
+    for key, (name, price) in WANTED.items():
+        if item.get("price") == price and difflib.SequenceMatcher(None, _letters(item.get("name")),
+                                                                  _letters(name)).ratio() >= 0.8:
+            return key
+    return None
