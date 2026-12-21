@@ -1,0 +1,260 @@
+"""The Secret Shop refresh loop (reader/shoprun.py), against a small model of the shop: no OCR, no game."""
+
+import json
+
+import pytest
+
+from e7ge.reader import shop, shoprun
+
+COV, MYS, FP = ("Covenant Bookmarks", 184_000), ("Mystic Medals", 280_000), ("Friendship Points", 18_000)
+JUNK = [("Peridot Dragon", 29_000), ("Spider Lord's Helm", 750_000), ("Ironblood Swordsman", 29_000),
+        ("Warrior's Carapace Necklace", 240_000), ("Blood-Skull Warrior", 29_000), ("Demon's Cursed Heavy Armor", 540_000)]
+BUY_DIALOG_AT, CONFIRM_AT = [967, 594], [896, 536]
+
+
+class Game:
+    """The shop at 1493 × 840: 6 rows, 4 whole ones on screen, at the top (offset 0) or the bottom."""
+
+    def __init__(self, rounds, gold=10_000_000, skystones=300):
+        self.rounds, self.round = list(rounds), 0
+        self.items = list(self.rounds[0])
+        self.sold = [False] * 6
+        self.bottom = False
+        self.dialog = None
+        self.gold, self.skystones = gold, skystones
+        self.bought, self.refreshes = [], 0
+        self.swallow = 0  # clicks lost (a Steam notification over the corner)
+        self.scroll_works = True
+
+    def rows(self):
+        first = 2 if self.bottom else 0
+        out = []
+        for i in range(first, first + 4):
+            y = 127 + 169 * i - (254 if self.bottom else 0)
+            name, price = self.items[i]
+            row = {"y": y, "name": name, "price": price, "sold": self.sold[i], "buy": [1390, y + 64], "category": "x"}
+            row["wanted"] = shop.wanted(row)
+            out.append((i, row))
+        return out
+
+    def read(self, img=None):
+        r = {"width": 1493, "height": 840, "isShop": True, "gold": self.gold, "skystones": self.skystones,
+             "refresh": [254, 769], "rows": [], "dialog": None}
+        if self.dialog:
+            r["isShop"] = False
+            r["dialog"] = dict(self.dialog)
+            return r
+        r["rows"] = [row for _, row in self.rows()]
+        return r
+
+    def click(self, x, y):
+        if self.swallow:
+            self.swallow -= 1
+            return
+        if self.dialog and self.dialog["kind"] == "buy" and [x, y] == BUY_DIALOG_AT:
+            i = self.dialog["row"]
+            self.sold[i], self.dialog = True, None
+            self.gold -= self.items[i][1]
+            self.bought.append(self.items[i][0])
+        elif self.dialog and self.dialog["kind"] == "refresh" and [x, y] == CONFIRM_AT:
+            self.dialog = None
+            self.skystones -= 3
+            self.refreshes += 1
+            self.round += 1
+            self.items = list(self.rounds[self.round % len(self.rounds)])
+            self.sold, self.bottom = [False] * 6, False
+        elif self.dialog:
+            raise AssertionError(f"click {x, y} on a dialog, not its button")
+        elif [x, y] == [254, 769]:
+            self.dialog = {"kind": "refresh", "confirm": CONFIRM_AT, "cancel": [621, 536]}
+        else:
+            for i, row in self.rows():
+                if row["buy"] == [x, y] and not row["sold"]:
+                    name, price = self.items[i]
+                    self.dialog = {"kind": "buy", "row": i, "name": name, "price": price, "category": "x",
+                                   "buy": BUY_DIALOG_AT, "cancel": [560, 594]}
+                    return
+            raise AssertionError(f"click {x, y} on nothing")
+
+    def scroll(self, notches):
+        if self.scroll_works:
+            self.bottom = notches > 0
+
+
+class FakeInput:
+    def __init__(self, game):
+        self.game, self.stopped, self.clicks, self.kinds = game, None, 0, []
+
+    def check(self):
+        if self.stopped:
+            raise self.stopped
+
+    def begin(self):
+        self.stopped = None
+
+    def reset(self):
+        self.stopped = None
+
+    def stop(self, reason):
+        from e7ge.inputs import Stopped
+        self.stopped = Stopped(reason)
+
+    def click(self, x, y, kind="click"):
+        self.clicks += 1
+        self.kinds.append(kind)
+        self.game.click(x, y)
+
+    def scroll(self, x, y, notches):
+        self.game.scroll(notches)
+
+
+def run(game, want=("covenant", "mystic"), budget=30, tmp_path=None):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")  # the loop's "is the picture still" check
+    inp = FakeInput(game)
+    t = [0.0]
+
+    def sleep(s):
+        t[0] += s
+    r = shoprun.ShopRun(want, budget, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=game.read,
+                        clock=lambda: t[0], sleep=sleep, history=tmp_path / "h.jsonl" if tmp_path else None,
+                        save_dir=tmp_path / "frames" if tmp_path else None)
+    r.run()
+    return r, inp
+
+
+def junk(*swap):
+    rows = list(JUNK)
+    for i, item in swap:
+        rows[i] = item
+    return rows
+
+
+def test_buys_what_shows_up_and_stops_at_the_budget(tmp_path):
+    game = Game([junk((1, COV)), junk(), junk((5, MYS), (3, FP))])
+    r, inp = run(game, budget=9, tmp_path=tmp_path)
+    s = r.status()
+    assert s["state"] == "finished" and "Budget used" in s["message"]
+    assert game.refreshes == 3 and s["spent"] == 9 and s["refreshes"] == 3
+    assert game.bought == ["Covenant Bookmarks", "Mystic Medals", "Covenant Bookmarks"]  # FP not ticked
+    assert s["bought"] == {"covenant": 2, "mystic": 1} and s["goldSpent"] == 2 * 184_000 + 280_000
+    assert "item" in inp.kinds and "go" in inp.kinds and "dialog" in inp.kinds
+    totals = shoprun.history_totals(tmp_path / "h.jsonl")
+    assert totals["refreshes"] == 3 and totals["bought"] == {"covenant": 2, "mystic": 1}
+    assert (tmp_path / "frames" / "log.jsonl").is_file()
+
+
+def test_friendship_points_when_ticked(tmp_path):
+    game = Game([junk((3, FP))])
+    run(game, want=("covenant", "friendship"), budget=3)
+    assert game.bought == ["Friendship Points", "Friendship Points"]  # before and after the one refresh
+
+
+def test_stops_below_three_skystones_and_without_gold():
+    game = Game([junk()], skystones=5)
+    r, _ = run(game, budget=300)
+    assert game.refreshes == 1 and r.status()["state"] == "finished" and "2 skystones" in r.status()["message"]
+    game = Game([junk((0, MYS))], gold=100_000)
+    r, _ = run(game, want=("mystic", "covenant"), budget=300)
+    assert game.bought == [] and game.refreshes == 0 and "gold left" in r.status()["message"]
+
+
+def test_unreadable_skystones_never_refresh():
+    game = Game([junk()])
+    game.read_ = game.read
+    game.read = lambda img=None: {**game.read_(img), "skystones": None}
+    r, _ = run(game)
+    assert game.refreshes == 0 and r.status()["state"] == "stopped" and r.status()["stoppedBy"] == "check"
+
+
+def test_a_lost_click_is_pressed_again_once():
+    game = Game([junk((0, COV))])
+    game.swallow = 1
+    r, _ = run(game, budget=3)
+    assert game.bought.count("Covenant Bookmarks") == 2 and r.status()["state"] == "finished"
+
+
+def test_a_dialog_for_something_else_is_never_confirmed():
+    game = Game([junk((0, COV))])
+    real = game.click
+
+    def click(x, y):
+        real(x, y)
+        if game.dialog and game.dialog["kind"] == "buy":
+            game.dialog["name"] = "Spider Lord's Helm"  # the dialog doesn't name what was clicked
+    game.click = click
+    r, _ = run(game)
+    assert game.bought == [] and r.status()["state"] == "stopped" and r.status()["stoppedBy"] == "check"
+
+
+def test_an_unknown_dialog_or_screen_stops():
+    st = shoprun.ShopState({"covenant"}, 30)
+    r = Game([junk()]).read()
+    r["dialog"] = {"kind": "unknown"}
+    assert shoprun.shop_step(r, st).kind == "stop"
+    r = {"width": 1493, "height": 840, "isShop": False, "dialog": None}
+    steps = [shoprun.shop_step(r, st).kind for _ in range(shoprun.UNKNOWN_LOOKS)]
+    assert steps[:-1] == ["wait"] * (shoprun.UNKNOWN_LOOKS - 1) and steps[-1] == "stop"
+
+
+def test_a_refresh_that_changes_nothing_three_times_stops():
+    game = Game([junk()])
+    real = game.click
+
+    def click(x, y):
+        if game.dialog and game.dialog["kind"] == "refresh" and [x, y] == CONFIRM_AT:
+            game.dialog = None  # confirmed, but nothing happened
+            return
+        real(x, y)
+    game.click = click
+    r, _ = run(game, budget=300)
+    assert r.status()["state"] == "stopped" and "changed nothing" in r.status()["message"]
+
+
+def test_scrolling_that_does_nothing_stops():
+    game = Game([junk()])
+    game.scroll_works = False
+    r, _ = run(game)
+    assert r.status()["state"] == "stopped" and "Scrolling" in r.status()["message"]
+
+
+def test_resume_after_a_user_stop(tmp_path):
+    game = Game([junk((4, COV))])
+    inp_holder = {}
+    real = game.click
+
+    def click(x, y):
+        real(x, y)
+        if game.refreshes == 1 and "stopped" not in inp_holder:
+            from e7ge.inputs import Stopped
+            inp_holder["stopped"] = True
+            raise Stopped("mouse_moved")
+    game.click = click
+    r, _ = run(game, budget=6, tmp_path=tmp_path)
+    assert r.status()["canResume"] and r.status()["stoppedBy"] == "user"
+    r.resume()
+    r._thread.join(5)
+    s = r.status()
+    assert s["state"] == "finished" and s["refreshes"] == 2 and s["bought"] == {"covenant": 3}
+    lines = (tmp_path / "h.jsonl").read_text().splitlines()
+    assert len(lines) == 2 and sum(json.loads(x)["refreshes"] for x in lines) == 2
+
+
+def test_server_start_checks_and_one_run_at_a_time(save_file):
+    pytest.importorskip("cv2")
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    state.make_helper = lambda: None
+    game = Game([junk((0, COV))])
+    grab = lambda: (32, 18, bytes(32 * 18 * 4))
+    with pytest.raises(ValueError):
+        state.shop_start([], 30, grab=grab, read=game.read, inp=FakeInput(game))
+    with pytest.raises(ValueError):
+        state.shop_start(["covenant", "gems"], 30, grab=grab, read=game.read, inp=FakeInput(game))
+    with pytest.raises(ValueError):
+        state.shop_start(["covenant"], 2, grab=grab, read=game.read, inp=FakeInput(game))
+    st = state.shop_start(["covenant"], 3, grab=grab, read=game.read, inp=FakeInput(game))
+    assert st["budget"] == 3 and "totals" in st
+    state.shop._thread.join(5)
+    st = state.shop_status()
+    assert st["state"] == "finished" and st["totals"]["refreshes"] == 1 and game.bought == [COV[0], COV[0]]

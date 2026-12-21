@@ -43,8 +43,10 @@ BUY_CANCEL = (453, 564, 668, 624)
 BUY_BUTTON = (892, 564, 1043, 624)  # right half of the green Buy (the left half holds the price)
 BUY_PRICE = (751, 579, 855, 610)
 
-# What the shop refresh buys: name and the exact gold price (seen 2026-12-21).
-WANTED = {"covenant": ("Covenant Bookmarks", 184_000), "mystic": ("Mystic Medals", 280_000)}
+# What the shop refresh can buy: name and the exact gold price (seen 2026-12-21). Friendship Points only
+# when ticked (Henwei 2026-12-21).
+WANTED = {"covenant": ("Covenant Bookmarks", 184_000), "mystic": ("Mystic Medals", 280_000),
+          "friendship": ("Friendship Points", 18_000)}
 
 
 def _text(img, sc, box) -> list:

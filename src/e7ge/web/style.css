@@ -343,3 +343,7 @@ button.link:hover { text-decoration: underline; }
 .chibi-sliders #chibiReset { justify-self: start; margin-top: 4px; }
 .chibi-check { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); }
 .chibi-check input { accent-color: var(--accent); }
+
+/* Secret Shop page */
+.shop-tools { flex-wrap: wrap; gap: 8px 18px; }
+.shop-tools input[type="number"] { width: 6em; }
