@@ -256,6 +256,7 @@ def test_server_start_checks_and_one_run_at_a_time(save_file):
         state.shop_start(["covenant"], 2, grab=grab, read=game.read, inp=FakeInput(game))
     st = state.shop_start(["covenant"], 3, grab=grab, read=game.read, inp=FakeInput(game))
     assert st["budget"] == 3 and "totals" in st
+    assert st["running"]  # already in the start's answer, or the page never polls (live 2026-12-21)
     state.shop._thread.join(5)
     st = state.shop_status()
     assert st["state"] == "finished" and st["totals"]["refreshes"] == 1 and game.bought == [COV[0], COV[0]]
@@ -309,3 +310,13 @@ def test_a_shop_that_stays_grey_stops():
     g.sold = [True] * 6
     kinds = [shoprun.shop_step(g.read(), st).kind for _ in range(shoprun.UNKNOWN_LOOKS)]
     assert kinds[-1] == "stop" and set(kinds[:-1]) == {"wait"}
+
+
+def test_buy_frames_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(shoprun, "KEEP_FRAMES", 2)
+    game = Game([junk((0, COV))])
+    run(game, budget=6, tmp_path=tmp_path)
+    lines = [json.loads(x) for x in (tmp_path / "frames" / "log.jsonl").read_text().splitlines()]
+    buys = [x["frame"] for x in lines if x["step"]["what"].endswith("buy")]
+    kept = sorted(p.name for p in (tmp_path / "frames").glob("frame-*.png"))
+    assert len(buys) == 6 and set(buys) <= set(kept) and len(kept) == len(buys) + 2

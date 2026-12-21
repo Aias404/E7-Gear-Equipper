@@ -37,7 +37,7 @@ SETTLE = 0.15
 SETTLE_TIMEOUT = 3.0
 HANDS_OFF = 1.5
 START_TIMEOUT = 30.0
-KEEP_FRAMES = 60  # the latest pictures of a run are kept (with every decision in log.jsonl)
+KEEP_FRAMES = 60  # the latest pictures of a run are kept, and every buy's (every decision is in log.jsonl)
 RESUMABLE = ("user", "game")
 HISTORY = "shop-history.jsonl"  # one line per run (and per resume): what it spent and bought
 # Roughly one Covenant per 25 refreshes and one Mystic per 98 (Asgarrrr/e7-shop-refresher, MIT)
@@ -257,7 +257,7 @@ class ShopRun:
         self.st = ShopState(set(want), int(budget))
         self._inp, self.helper = inp, helper
         self._grab, self._read = grab or screen.capture, read or shop.read_shop
-        self._save_dir, self._saved = save_dir, 0
+        self._save_dir, self._saved, self._rolling = save_dir, 0, []
         self._clock, self._sleep = clock, sleep
         self._history = history  # path of shop-history.jsonl (None: not kept)
         self._logged = ShopState(set(), 0)  # what the history already holds of this run
@@ -272,6 +272,7 @@ class ShopRun:
     # --- thread and status ---
     def start(self) -> None:
         self._stop.clear()
+        self._update(running=True)  # before the thread opens the chibi: the page stops polling on running False
         self._thread = threading.Thread(target=self.run, name="e7ge-shop", daemon=True)
         self._thread.start()
 
@@ -451,7 +452,10 @@ class ShopRun:
             self._saved += 1
             name = f"frame-{self._saved:04d}.png"
             cv2.imwrite(str(self._save_dir / name), img)
-            (self._save_dir / f"frame-{self._saved - KEEP_FRAMES:04d}.png").unlink(missing_ok=True)
+            if not step.what.endswith("buy"):
+                self._rolling.append(name)
+                if len(self._rolling) > KEEP_FRAMES:
+                    (self._save_dir / self._rolling.pop(0)).unlink(missing_ok=True)
             read = {k: reading.get(k) for k in ("isShop", "title", "gold", "skystones", "dialog")}
             read["rows"] = [{k: r.get(k) for k in ("y", "name", "price", "sold", "wanted")} for r in reading.get("rows") or []]
             line = {"frame": name, "t": round(self._clock(), 2), "step": step.as_dict(), "read": read}
