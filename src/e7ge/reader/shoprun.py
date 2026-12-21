@@ -1,0 +1,515 @@
+"""Refreshes the Secret Shop and buys what's wanted: phase 3 of the shop refresh (plan
+https://claude.ai/artifact/VZhNsEA295SYfv6FLt4PuG). The same loop as equipping: read the screen
+(`shop.read_shop`) → decide one step (`shop_step`, which only updates the run's `ShopState`) → act → read again.
+
+A round: the list at the top (scrolled up if it isn't), buy each wanted row on screen, scroll down to the
+bottom (6 rows, about 4 on screen), buy again, then Refresh. Safety (every buy and refresh spends something):
+- only the shop's own dialogs are confirmed: a Buy dialog naming the item and price that was clicked, or the
+  Refresh dialog with "refresh" in its text. Any other dialog or screen = stop;
+- Refresh only with 3+ skystones read in the header and the budget not used up (never real money);
+- Buy only on a row whose name and exact price are a ticked item (`shop.wanted`), at most once per item and
+  refresh, and only with enough gold read;
+- a refresh counts when the skystones went down or the rows changed; 3 that didn't = stop.
+A click on Buy or Refresh only opens a dialog, so a click lost (a Steam notification over the corner) is
+pressed again once; a confirm is pressed again only while its dialog is still up after a few looks.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import dataclass, field
+
+from e7ge.reader import gearlist, shop
+
+REFRESH_COST = 3  # skystones
+SCROLL_AT = (1000, 450)  # over the rows' text
+SCROLL_NOTCHES = 6  # the list is ~1.5 rows longer than the screen: overshoot, the list stops at its end
+TOP_Y = 167  # first whole row's coin above this (reference px): the list is at the top (seen at 127)
+BOTTOM_Y = 679  # last whole row's coin below this: at the bottom (seen at 719; at the top it's 635)
+MAX_SCROLLS = 4  # per round, to reach the top or the bottom
+LOOKS = 4  # looks for a click's answer before pressing again
+PRESSES = 2  # presses of one button before stopping
+MAX_FAILED = 3  # refreshes that changed nothing
+UNKNOWN_LOOKS = 8  # looks at something that isn't the shop before stopping
+SETTLE = 0.15
+SETTLE_TIMEOUT = 3.0
+HANDS_OFF = 1.5
+START_TIMEOUT = 30.0
+KEEP_FRAMES = 60  # the latest pictures of a run are kept, and every buy's (every decision is in log.jsonl)
+RESUMABLE = ("user", "game")
+HISTORY = "shop-history.jsonl"  # one line per run (and per resume): what it spent and bought
+# Roughly one Covenant per 25 refreshes and one Mystic per 98 (Asgarrrr/e7-shop-refresher, MIT)
+EXPECTED = {"covenant": 1 / 25, "mystic": 1 / 98}
+
+
+@dataclass
+class Step:
+    kind: str  # click / scroll / wait / stop (a check failed) / finish (budget, gold or skystones used up)
+    why: str
+    what: str = ""  # buy / confirm-buy / refresh / confirm-refresh (click), up / down (scroll)
+    x: int | None = None
+    y: int | None = None
+    notches: int = 0
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "why": self.why, "what": self.what, "x": self.x, "y": self.y}
+
+
+@dataclass
+class ShopState:
+    want: set  # keys of shop.WANTED to buy
+    budget: int  # skystones to spend
+    spent: int = 0
+    refreshes: int = 0
+    gold_spent: int = 0
+    bought: dict = field(default_factory=dict)  # key -> count
+    gold: int | None = None
+    skystones: int | None = None
+    start_skystones: int | None = None  # the first count read
+    # this round
+    topped: bool = False  # the list was seen at the top
+    scrolls: int = 0
+    done: set = field(default_factory=set)  # items bought (or tried) since the last refresh
+    # what was clicked and not yet answered: {"what", "key", "y", "name", "price", "presses", "looks", ...}
+    pending: dict | None = None
+    failed: int = 0
+    unknown: int = 0
+    dim: int = 0  # readings in a row with every row grey
+
+    def summary(self) -> dict:
+        return {"budget": self.budget, "spent": self.spent, "refreshes": self.refreshes,
+                "goldSpent": self.gold_spent, "bought": dict(self.bought), "gold": self.gold,
+                "skystones": self.skystones, "want": sorted(self.want)}
+
+
+def _name(key: str) -> str:
+    return shop.WANTED[key][0]
+
+
+def _ref(sc, y: float) -> float:
+    return y / sc.s
+
+
+def _names(rows) -> list:
+    return sorted(shop._letters(r.get("name")) for r in rows)
+
+
+def shop_step(r: dict, st: ShopState) -> Step:
+    """The next step for one reading `r` of `shop.read_shop`; updates `st` (counts, what's pending)."""
+    sc = gearlist._Scale(r["width"], r["height"])
+    p = st.pending
+    d = r.get("dialog")
+    if d:
+        st.unknown = 0
+        if d["kind"] == "buy" and p and p["what"] in ("buy", "confirm-buy"):
+            if shop.wanted(d) != p["key"]:
+                return Step("stop", f"The Buy dialog reads “{d.get('name')}” for {d.get('price')} gold, "
+                                    f"not {_name(p['key'])} at {p['price']:,}: not buying.")
+            return _press(st, "confirm-buy", d["buy"], f"Buy {_name(p['key'])} for {p['price']:,} gold.")
+        if d["kind"] == "refresh" and p and p["what"] in ("refresh", "confirm-refresh"):
+            return _press(st, "confirm-refresh", d["confirm"], "Confirm the refresh (3 skystones).")
+        return Step("stop", "A dialog the run didn't open, or can't read, is on screen: stopped without touching it.")
+    if not r.get("isShop"):
+        st.unknown += 1
+        if st.unknown >= UNKNOWN_LOOKS:
+            return Step("stop", "The game isn't showing the Secret Shop. Open it, then start again.")
+        return Step("wait", "Waiting for the Secret Shop…")
+    st.unknown = 0
+    if r.get("gold") is not None:
+        st.gold = r["gold"]
+    rows = r.get("rows") or []
+
+    if r.get("skystones") is not None:
+        st.skystones = r["skystones"]
+        if st.start_skystones is None:
+            st.start_skystones = r["skystones"]
+    dim = len(rows) > 1 and all(x["sold"] for x in rows)  # every row grey: something may lie over the shop
+    if not dim:
+        st.dim = 0
+
+    if p and p["what"] in ("buy", "confirm-buy"):
+        row = next((x for x in rows if abs(x["y"] - p["y"]) <= sc(20)), None)
+        if p["what"] == "confirm-buy" and row is not None and row["sold"] and not dim:
+            st.pending = None
+            st.bought[p["key"]] = st.bought.get(p["key"], 0) + 1
+            st.gold_spent += p["price"]
+            return shop_step(r, st)  # bought: go on from this same reading
+        if p["what"] == "buy":
+            return _again(st, "buy", p["at"], f"Buy {_name(p['key'])}: waiting for its dialog.")
+        return _waited(st, "The Buy dialog closed but the row isn't sold. Stopped to look.")
+    if p and p["what"] in ("refresh", "confirm-refresh"):
+        sky = r.get("skystones")
+        dropped = sky is not None and p["skystones"] is not None and sky <= p["skystones"] - REFRESH_COST
+        if dropped or (rows and _names(rows) != p["names"]):  # (a refresh without its dialog counts too)
+            st.pending = None
+            st.refreshes += 1
+            st.spent += REFRESH_COST
+            st.failed, st.topped, st.scrolls, st.done = 0, False, 0, set()
+            return shop_step(r, st)
+        if p["what"] == "refresh":
+            return _again(st, "refresh", r["refresh"], "Refresh: waiting for its dialog.")
+        p["looks"] += 1
+        if p["looks"] < LOOKS:
+            return Step("wait", "Waiting for the new items…")
+        st.failed += 1
+        st.pending = None
+        if st.failed >= MAX_FAILED:
+            return Step("stop", f"{MAX_FAILED} refreshes in a row changed nothing. Stopped.")
+        return shop_step(r, st)
+
+    if dim:
+        st.dim += 1
+        if st.dim >= UNKNOWN_LOOKS:
+            return Step("stop", "Every row on screen looks sold or dimmed. Stopped to look.")
+        return Step("wait", "Every row looks sold: waiting in case something lies over the shop…")
+    first, last = (_ref(sc, rows[0]["y"]), _ref(sc, rows[-1]["y"])) if rows else (None, None)
+    if not st.topped:
+        if rows and first < TOP_Y:
+            st.topped = True
+        else:
+            return _scroll(st, -SCROLL_NOTCHES, "up", "Scroll the list to the top.")
+    for row in rows:
+        key = row.get("wanted")
+        if row["sold"] or key not in st.want or key in st.done:
+            continue
+        if st.gold is not None and st.gold < row["price"]:
+            st.done.add(key)  # not this refresh
+            continue
+        st.done.add(key)  # once per refresh, whatever happens
+        st.pending = {"what": "buy", "key": key, "y": row["y"], "at": row["buy"], "price": row["price"],
+                      "presses": 0, "looks": 0}
+        return _press(st, "buy", row["buy"], f"Buy {_name(key)} ({row['price']:,} gold).", keep=True)
+    if not rows or last < BOTTOM_Y:
+        return _scroll(st, SCROLL_NOTCHES, "down", "Scroll down to the rest of the items.")
+    # the whole list was seen: refresh, if it may
+    cheapest = min(shop.WANTED[k][1] for k in st.want)
+    if st.gold is not None and st.gold < cheapest:
+        return Step("finish", f"Only {st.gold:,} gold left: not enough for anything ticked.")
+    sky = r.get("skystones")  # this reading's, never an older one
+    if sky is None:
+        return Step("stop", "Can't read the skystones at the top, so it won't refresh. Stopped.")
+    # also by the skystones gone since the start, in case a refresh went uncounted
+    used = max(st.spent, (st.start_skystones or sky) - sky)
+    if used + REFRESH_COST > st.budget:
+        return Step("finish", f"Budget used: {used} of {st.budget} skystones spent.")
+    if sky < REFRESH_COST:
+        return Step("finish", f"Only {sky} skystones left.")
+    st.pending = {"what": "refresh", "skystones": sky, "names": _names(rows), "presses": 0, "looks": 0}
+    return _press(st, "refresh", r["refresh"], f"Refresh ({st.spent + REFRESH_COST} of {st.budget} skystones).",
+                  keep=True)
+
+
+def _press(st: ShopState, what: str, at, why: str, keep: bool = False) -> Step:
+    """Click `at` for `what`. Pressing the same button again (its answer didn't come) counts towards PRESSES."""
+    p = st.pending
+    if not keep:
+        if p["what"] == what:
+            return _again(st, what, at, why)
+        p.update(what=what, presses=0, looks=0)
+    p["presses"] += 1
+    p["looks"] = 0
+    return Step("click", why, what, round(at[0]), round(at[1]))
+
+
+def _again(st: ShopState, what: str, at, why: str) -> Step:
+    """No answer yet to a click: wait LOOKS looks, then press again, up to PRESSES presses."""
+    p = st.pending
+    p["looks"] += 1
+    if p["looks"] < LOOKS:
+        return Step("wait", why)
+    if p["presses"] >= PRESSES:
+        return Step("stop", f"Pressed {what.replace('-', ' ')} {p['presses']} times without an answer. Stopped.")
+    p["presses"] += 1
+    p["looks"] = 0
+    return Step("click", why + " Pressing again.", what, round(at[0]), round(at[1]))
+
+
+def _waited(st: ShopState, why: str) -> Step:
+    p = st.pending
+    p["looks"] += 1
+    return Step("wait", "Waiting for the shop…") if p["looks"] < LOOKS else Step("stop", why)
+
+
+def _scroll(st: ShopState, notches: int, what: str, why: str) -> Step:
+    st.scrolls += 1
+    if st.scrolls > MAX_SCROLLS:
+        return Step("stop", "Scrolling doesn't move the shop's list. Stopped.")
+    return Step("scroll", why, what, notches=notches)
+
+
+def click_kind(step: Step) -> str:
+    """The chibi's move: a row's Buy is picked, Refresh pressed, a dialog's button slammed (chibi.impact.BODY)."""
+    return {"buy": "item", "refresh": "go"}.get(step.what, "dialog")
+
+
+class Stop(Exception):
+    """The run ends here; the message says why."""
+
+
+class ShopRun:
+    """Runs the shop loop in a thread (live only: it always clicks). Stop/resume like `equip.Equipper`."""
+
+    def __init__(self, want, budget: int, inp, grab=None, read=None, save_dir=None, helper=None,
+                 clock=time.monotonic, sleep=time.sleep, history=None):
+        from e7ge import screen
+        self.st = ShopState(set(want), int(budget))
+        self._inp, self.helper = inp, helper
+        self._grab, self._read = grab or screen.capture, read or shop.read_shop
+        self._save_dir, self._saved, self._rolling = save_dir, 0, []
+        self._clock, self._sleep = clock, sleep
+        self._history = history  # path of shop-history.jsonl (None: not kept)
+        self._logged = ShopState(set(), 0)  # what the history already holds of this run
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._frame = None
+        self._seen_size = (gearlist.REF_W, gearlist.REF_H)
+        self._state = {"running": False, "state": "starting", "message": None, "log": [], "seq": 0,
+                       "error": None, "stoppedBy": None}
+
+    # --- thread and status ---
+    def start(self) -> None:
+        self._stop.clear()
+        self._update(running=True)  # before the thread opens the chibi: the page stops polling on running False
+        self._thread = threading.Thread(target=self.run, name="e7ge-shop", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        stop = getattr(self._inp, "stop", None)
+        if stop is not None:
+            stop("page")
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def stopping(self) -> bool:
+        return self.running and self._stop.is_set()
+
+    @property
+    def resumable(self) -> bool:
+        with self._lock:
+            st = dict(self._state)
+        return not self.running and st["state"] == "stopped" and st["stoppedBy"] in RESUMABLE
+
+    def resume(self) -> None:
+        if self.running:
+            raise ValueError("The run is still going.")
+        if not self.resumable:
+            raise ValueError("This run can't be resumed: it finished, or a check stopped it. Start it again.")
+        self._inp.reset()
+        if self.st.pending:
+            self.st.pending.update(looks=0, presses=0)
+        self.st.unknown = 0
+        self._update(state="starting", message="Resuming…", stoppedBy=None, error=None)
+        self.start()
+
+    def status(self) -> dict:
+        with self._lock:
+            out = dict(self._state)
+            out["log"] = list(out["log"][-40:])
+            out.update(self.st.summary())
+            out["canResume"] = out["state"] == "stopped" and out["stoppedBy"] in RESUMABLE and not self.running
+            return out
+
+    def frame(self) -> bytes | None:
+        with self._lock:
+            return self._frame
+
+    def _update(self, **kw) -> None:
+        with self._lock:
+            self._state.update(kw)
+            self._state["seq"] += 1
+
+    # --- the loop ---
+    def _mood(self, name: str) -> None:
+        if self.helper is not None:
+            self.helper.mood(name)
+
+    def run(self) -> None:
+        if self.helper is None:
+            return self._run()
+        with self.helper.session():
+            self._run()
+
+    def _run(self) -> None:
+        self._update(running=True, state="running")
+        try:
+            self._wait_for_game()
+            self._inp.begin()
+            while True:
+                step = self._look()
+                if step.kind == "finish":
+                    self._update(state="finished", message=step.why)
+                    self._mood("cheer")
+                    return
+                if step.kind == "stop":
+                    raise Stop(step.why)
+                self._act(step)
+        except Stop as e:
+            by = "user" if self._stop.is_set() else "check"
+            self._update(state="stopped", message=str(e), stoppedBy=by)
+            if by == "check":
+                self._mood("confused")
+        except Exception as e:  # noqa: BLE001  the input layer's Stopped (F12, mouse, game not in front) too
+            name = type(e).__name__
+            by = "error"
+            if name == "Stopped":
+                by = "game" if getattr(e, "reason", "") in ("not_in_front", "window_gone") else "user"
+            self._update(state="stopped", message=str(e) if name == "Stopped" else "Stopped by an error.",
+                         error=None if name == "Stopped" else f"{name}: {e}", stoppedBy=by)
+            if by == "error":
+                self._mood("confused")
+        finally:
+            self._write_history()
+            self._update(running=False)
+
+    def _wait_for_game(self) -> None:
+        started = self._clock()
+        while True:
+            self._check_page()
+            try:
+                self._inp.check()
+                self._update(state="running", message="Hands off the mouse: starting…")
+                self._wait(HANDS_OFF)
+                return
+            except Exception as e:
+                if type(e).__name__ != "Stopped" or getattr(e, "reason", "") != "not_in_front":
+                    raise
+                self._inp.stopped = None  # latched until begin(): look again
+            if self._clock() - started > START_TIMEOUT:
+                raise Stop(f"The game window wasn't brought to the front within {START_TIMEOUT:.0f} seconds.")
+            self._update(state="your turn", message="Click on the game window to start.")
+            self._sleep(0.2)
+
+    def _check_page(self) -> None:
+        if self._stop.is_set():
+            raise Stop("Stopped from the page.")
+
+    def _wait(self, seconds: float) -> None:
+        end = self._clock() + seconds
+        while True:
+            self._check_page()
+            self._inp.check()
+            left = end - self._clock()
+            if left <= 0:
+                return
+            self._sleep(min(0.05, left))
+
+    def _look(self) -> Step:
+        """Capture once the picture holds still, read it, decide."""
+        from e7ge.reader import assist, watch
+        self._mood("idle")
+        last, started = None, self._clock()
+        while True:
+            self._check_page()
+            self._inp.check()
+            w, h, pixels = self._grab()
+            img = assist.to_bgr(w, h, pixels)
+            sig = watch.signature(img, (0, 0, gearlist.REF_W, gearlist.REF_H), gearlist._Scale(w, h))
+            if watch.same(sig, last) or self._clock() - started > SETTLE_TIMEOUT:
+                break
+            last = sig
+            self._wait(0.1)
+        still = getattr(self.helper, "still", None)
+        if still is not None:
+            still()
+        self._seen_size = (w, h)
+        reading = self._read(img)
+        step = shop_step(reading, self.st)
+        self._update(message=step.why)
+        with self._lock:
+            if step.kind != "wait" or not self._state["log"] or self._state["log"][-1]["why"] != step.why:
+                self._state["log"].append({**step.as_dict(), "t": round(self._clock(), 2)})
+        self._show(img, step)
+        self._keep(img, reading, step)
+        return step
+
+    def _act(self, step: Step) -> None:
+        if step.kind == "click":
+            self._inp.click(step.x, step.y, click_kind(step))
+        elif step.kind == "scroll":
+            sc = gearlist._Scale(*self._seen_size)
+            self._inp.scroll(sc(SCROLL_AT[0]), sc(SCROLL_AT[1]), step.notches)
+        self._wait(SETTLE)
+
+    def _keep(self, img, reading: dict, step: Step) -> None:
+        """The picture (the latest KEEP_FRAMES kept) and the decision (every one, in log.jsonl)."""
+        if self._save_dir is None:
+            return
+        try:
+            import cv2
+            self._save_dir.mkdir(parents=True, exist_ok=True)
+            self._saved += 1
+            name = f"frame-{self._saved:04d}.png"
+            cv2.imwrite(str(self._save_dir / name), img)
+            if not step.what.endswith("buy"):
+                self._rolling.append(name)
+                if len(self._rolling) > KEEP_FRAMES:
+                    (self._save_dir / self._rolling.pop(0)).unlink(missing_ok=True)
+            read = {k: reading.get(k) for k in ("isShop", "title", "gold", "skystones", "dialog")}
+            read["rows"] = [{k: r.get(k) for k in ("y", "name", "price", "sold", "wanted")} for r in reading.get("rows") or []]
+            line = {"frame": name, "t": round(self._clock(), 2), "step": step.as_dict(), "read": read}
+            with open(self._save_dir / "log.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+        except Exception:  # noqa: BLE001  saving must never stop a run
+            pass
+
+    def _show(self, img, step: Step) -> None:
+        try:
+            import cv2
+
+            from e7ge.reader import watch
+            out = img.copy()
+            if step.x is not None:
+                r = max(8, round(img.shape[1] / 60))
+                cv2.circle(out, (step.x, step.y), r, (0, 160, 255), max(2, r // 4))
+            frame = watch._jpeg(out)
+        except ImportError:
+            frame = None
+        with self._lock:
+            self._frame = frame
+
+    def _write_history(self) -> None:
+        """Append what this run spent and bought since the last line (a resumed run adds its own line)."""
+        if self._history is None:
+            return
+        st, old = self.st, self._logged
+        line = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "refreshes": st.refreshes - old.refreshes,
+                "skystones": st.spent - old.spent, "gold": st.gold_spent - old.gold_spent,
+                "bought": {k: n - old.bought.get(k, 0) for k, n in st.bought.items() if n - old.bought.get(k, 0)}}
+        if not (line["refreshes"] or line["gold"]):
+            return
+        try:
+            with open(self._history, "a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+            self._logged = ShopState(set(), 0, spent=st.spent, refreshes=st.refreshes, gold_spent=st.gold_spent,
+                                     bought=dict(st.bought))
+        except OSError:
+            pass
+
+
+def history_totals(path) -> dict:
+    """All shop runs added up, with what the drop rates would give for that many refreshes."""
+    out = {"runs": 0, "refreshes": 0, "skystones": 0, "gold": 0, "bought": {}}
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    for text in lines:
+        try:
+            line = json.loads(text)
+        except ValueError:
+            continue
+        out["runs"] += 1
+        for k in ("refreshes", "skystones", "gold"):
+            out[k] += int(line.get(k) or 0)
+        for k, n in (line.get("bought") or {}).items():
+            out["bought"][k] = out["bought"].get(k, 0) + int(n)
+    out["expected"] = {k: round(out["refreshes"] * rate, 1) for k, rate in EXPECTED.items()}
+    return out

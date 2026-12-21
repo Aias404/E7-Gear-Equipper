@@ -361,16 +361,20 @@ def bring_forward(title: str = TITLE) -> bool:
 
 
 def run_status(state) -> dict:
-    """Running = one hero being equipped (Guide me / Equip for me) or several (Equip several heroes)."""
+    """Running = one hero being equipped (Guide me / Equip for me), several (Equip several heroes) or the
+    Secret Shop refreshed."""
     equip = state.equip_status() or {}
     fleet = state.fleet_status() if hasattr(state, "fleet_status") else {}
-    return {"running": bool(equip.get("running") or (fleet or {}).get("running"))}
+    shop = getattr(state, "shop", None)
+    return {"running": bool(equip.get("running") or (fleet or {}).get("running") or (shop is not None and shop.running))}
 
 
 def stop_runs(state) -> None:
     state.equip_stop()
     if hasattr(state, "fleet_stop"):
         state.fleet_stop()
+    if hasattr(state, "shop_stop"):
+        state.shop_stop()
 
 
 def run(server, url: str, state, data: Path) -> None:

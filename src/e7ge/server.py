@@ -49,6 +49,7 @@ class AppState:
         self.equipper = None  # reader.equip.Equipper while one hero is being equipped
         self.equip_key = None
         self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
+        self.shop = None  # reader.shoprun.ShopRun while the Secret Shop is refreshed
         # One start at a time (see `_starting`); `_runs_lock` guards swapping the runs and the
         # "Stop pressed while a start was being prepared" flag.
         self._start_lock = threading.Lock()
@@ -73,7 +74,7 @@ class AppState:
         from e7ge.chibi import helper
         cfg = helper.settings_of(settings)
         seen = set()
-        for run in (self.equipper, self.fleet, self):
+        for run in (self.equipper, self.fleet, self.shop, self):
             h = getattr(run, "_new_helper" if run is self else "helper", None)
             if h is not None and id(h) not in seen and hasattr(h, "apply"):
                 seen.add(id(h))
@@ -276,7 +277,8 @@ class AppState:
 
     def _busy(self) -> str | None:
         """Why a new run can't start now, or None. Watch mode only reads, so a run may replace it."""
-        for run, what in ((self.fleet, "Equip several heroes"), (self.equipper, "Equipping a hero")):
+        for run, what in ((self.fleet, "Equip several heroes"), (self.equipper, "Equipping a hero"),
+                          (self.shop, "The shop refresh")):
             if run is not None and run.running:
                 if getattr(run, "stopping", False):
                     return f"{what} is still stopping. Try again in a moment."
@@ -291,7 +293,7 @@ class AppState:
         with self._runs_lock:
             if self._start_cancelled:
                 raise RuntimeError("Stopped before the run began.")
-            for run in (self.watcher, self.equipper, self.fleet):
+            for run in (self.watcher, self.equipper, self.fleet, self.shop):
                 if run is not None and run is not keep:
                     run.stop()
             yield
@@ -516,6 +518,58 @@ class AppState:
             return {"running": False, "seq": 0, "state": None, "heroes": [], "equip": None}
         return {**self.fleet.status(), "chibi": _helper_status(self.fleet)}
 
+    # --- refreshing the Secret Shop (reader/shoprun.py) ---
+    def shop_start(self, want: list, budget: int, grab=None, read=None, inp=None) -> dict:
+        """Refresh the Secret Shop the game shows and buy the ticked items, until `budget` skystones are spent."""
+        from e7ge.reader import shop, shoprun
+        want = set(want or ())
+        if not want or not want <= set(shop.WANTED):
+            raise ValueError("Tick at least one item to buy.")
+        if not isinstance(budget, int) or budget < shoprun.REFRESH_COST:
+            raise ValueError(f"The budget must be at least {shoprun.REFRESH_COST} skystones (one refresh).")
+        with self._starting():
+            from e7ge import reader
+            if read is None:
+                reader.require()
+                from e7ge.reader import rec
+                rec.ensure_model()
+            if grab is None:
+                self.fit_game()
+            helper = self._helper()
+            if inp is None:
+                try:
+                    from e7ge import inputs
+                except ImportError as e:
+                    raise RuntimeError("The shop refresh needs the input layer, which isn't installed.") from e
+                inp = inputs.Input(dry_run=False, presenter=helper)
+            run = shoprun.ShopRun(want, budget, inp, grab=grab, read=read, save_dir=self._run_dir("shop"),
+                                  helper=helper, history=appdata.data_dir() / shoprun.HISTORY)
+            with self._launch():
+                self.shop = run
+                run.start()
+        return self.shop_status()
+
+    def shop_stop(self) -> dict:
+        self._stop_run("shop")
+        return self.shop_status()
+
+    def shop_resume(self) -> dict:
+        with self._starting():
+            if self.shop is None:
+                raise ValueError("There's no stopped run to resume.")
+            with self._launch(keep=self.shop):
+                self.shop.resume()
+        return self.shop_status()
+
+    def shop_status(self) -> dict:
+        from e7ge.reader import shoprun
+        running = self.shop is not None and self.shop.running
+        # the totals only between runs: the overlay strip polls this 4 times a second
+        totals = None if running else shoprun.history_totals(appdata.data_dir() / shoprun.HISTORY)
+        if self.shop is None:
+            return {"running": False, "seq": 0, "state": None, "totals": totals}
+        return {**self.shop.status(), "chibi": _helper_status(self.shop), "totals": totals}
+
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():
             return self.save_path.parent
@@ -653,8 +707,12 @@ def _make_handler(state: AppState):
             if path == "/api/fleet/status":
                 self._json(state.fleet_status())
                 return
-            if path == "/api/fleet/frame.jpg":
-                frame = state.fleet.frame() if state.fleet else None
+            if path == "/api/shop/status":
+                self._json(state.shop_status())
+                return
+            if path in ("/api/fleet/frame.jpg", "/api/shop/frame.jpg"):
+                run = state.fleet if path == "/api/fleet/frame.jpg" else state.shop
+                frame = run.frame() if run else None
                 if frame:
                     self._send(frame, "image/jpeg", cache="private, max-age=60")
                 else:
@@ -801,6 +859,18 @@ def _make_handler(state: AppState):
                     self._json(state.fleet_stop())
                 elif path == "/api/fleet/resume":
                     self._json(state.fleet_resume())
+                elif path == "/api/shop/start":
+                    body = self._body_json()
+                    want, budget = body.get("want"), body.get("budget")
+                    if not (isinstance(want, list) and all(isinstance(k, str) for k in want)):
+                        raise ValueError("want must be a list of items.")
+                    if isinstance(budget, bool) or not isinstance(budget, int):
+                        raise ValueError("budget must be a whole number of skystones.")
+                    self._json(state.shop_start(want, budget))
+                elif path == "/api/shop/stop":
+                    self._json(state.shop_stop())
+                elif path == "/api/shop/resume":
+                    self._json(state.shop_resume())
                 elif path.startswith("/api/chibi/"):
                     self._chibi(path[len("/api/chibi/"):], self._body_json())
                 else:

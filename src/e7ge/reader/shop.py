@@ -36,15 +36,18 @@ BUTTON = (1247, 37, 1443, 91)  # the "1/1 Buy" button, green unless sold
 BUY_AT = (1390, 64)
 
 # The Refresh dialog has the quit dialog's buttons (gearlist.QUIT_*); this is its message.
-REFRESH_TEXT = (453, 355, 1043, 400)
+REFRESH_TEXT = (453, 355, 1043, 400)  # "Use Skystone to refresh?"
+REFRESH_NOT = ("not enough", "insufficient", "purchase", "buy", "lack")
 BUY_TITLE = (665, 159, 831, 212)
 BUY_ITEM = (740, 363, 1179, 426)  # category, then name
 BUY_CANCEL = (453, 564, 668, 624)
 BUY_BUTTON = (892, 564, 1043, 624)  # right half of the green Buy (the left half holds the price)
 BUY_PRICE = (751, 579, 855, 610)
 
-# What the shop refresh buys: name and the exact gold price (seen 2026-12-21).
-WANTED = {"covenant": ("Covenant Bookmarks", 184_000), "mystic": ("Mystic Medals", 280_000)}
+# What the shop refresh can buy: name and the exact gold price (seen 2026-12-21). Friendship Points only
+# when ticked (Henwei 2026-12-21).
+WANTED = {"covenant": ("Covenant Bookmarks", 184_000), "mystic": ("Mystic Medals", 280_000),
+          "friendship": ("Friendship Points", 18_000)}
 
 
 def _text(img, sc, box) -> list:
@@ -114,7 +117,8 @@ def read_row(img, sc, cy: float, text: bool = True) -> dict | None:
         lines = [t for t in _text(img, sc, box(TEXT)) if "available" not in t.lower()]
         if len(lines) >= 2:
             row["category"] = lines.pop(0)
-        row["name"] = " ".join(lines) or None
+        # OCR can run the faded "Only 1 available" line into the name ("… Only l.vailable", live 2026-12-21)
+        row["name"] = re.sub(r"\s+only\b.*$", "", " ".join(lines), flags=re.I) or None
         row["price"] = _number(img, box(PRICE))
     return row
 
@@ -138,8 +142,9 @@ def read_dialog(img, sc, text: bool = True) -> dict | None:
     confirm = gearlist.read_quit_dialog(img, sc)
     if confirm:
         out = {"kind": "refresh", "cancel": _centre(sc.box(gearlist.QUIT_CANCEL)), "confirm": confirm}
-        if text and "refresh" not in " ".join(_text(img, sc, sc.box(REFRESH_TEXT))).lower():
-            out["kind"] = "unknown"  # the same buttons as the game's quit dialog
+        said = " ".join(_text(img, sc, sc.box(REFRESH_TEXT))).lower() if text else ""
+        if text and not ("refresh" in said and "skystone" in said and not any(w in said for w in REFRESH_NOT)):
+            out["kind"] = "unknown"  # the same buttons as the game's quit dialog; never "not enough skystones"
         return out
     return None
 

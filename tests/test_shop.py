@@ -85,6 +85,8 @@ def test_refresh_dialog_is_told_from_the_quit_dialog(monkeypatch):
     assert shop.read_shop(img)["dialog"]["kind"] == "refresh"
     _fake(monkeypatch, dialog_text={wide: ["Are you sure you want to quit the game?"]})
     assert shop.read_shop(img)["dialog"]["kind"] == "unknown"
+    _fake(monkeypatch, dialog_text={wide: ["Not enough Skystones to refresh. Purchase more?"]})
+    assert shop.read_shop(img)["dialog"]["kind"] == "unknown"
 
 
 def test_wanted_needs_name_and_exact_price():
@@ -127,3 +129,9 @@ def test_read_shop_end_to_end(save_file):
     state = AppState(save_file)
     r = state.read_shop(grab=lambda: (1493, 840, bytes(1493 * 840 * 4)), read=lambda img: {"isShop": False})
     assert (screen.screens_dir() / r["image"]).is_file()
+
+
+def test_only_available_run_into_the_name(monkeypatch):
+    _fake(monkeypatch, row=["Summon", "Covenant Bookmarks Only l.vailable"])
+    row = shop.read_shop(_shop_image([(269, False)]))["rows"][0]
+    assert row["name"] == "Covenant Bookmarks" and row["wanted"] == "covenant"

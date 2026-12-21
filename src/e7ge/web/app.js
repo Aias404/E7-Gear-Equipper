@@ -47,6 +47,9 @@ const state = {
   equip: null, // equipping one hero: { key, running, seq, frameSeq, st }
   fleet: null, // equipping several heroes: { running, seq, st }
   fleetOff: new Set(stored("fleetOff", [])), // heroes unticked on the "Equip several heroes" page
+  shop: null, // refreshing the Secret Shop: { running, seq, st }
+  shopWant: new Set(stored("shopWant", ["covenant", "mystic"])), // items ticked on the shop page
+  shopBudget: stored("shopBudget", 90), // skystones to spend per run
   reforgeWorn: stored("reforgeWorn", false), // "Gear to reforge" page: gear worn now instead of the planned builds
   reforgeSort: stored("reforgeSort", "rank"), // "rank" (Fribbels' hero rank) or "most"
   reforgeHidden: new Set(stored("reforgeHidden", [])), // heroes left off the reforge list
@@ -429,7 +432,7 @@ function resultBlock(res, hero) {
 // Preparing a run can take seconds; a second press used to start a second run (live, 2026-12-07).
 // While a start is on its way every start button is greyed out (the .starting class survives the
 // page's redraws) and further presses are ignored; the server refuses a second start as well.
-const START_BUTTONS = ["watchStart", "equipLive", "equipGuide", "equipUndo", "equipResume", "fleetStart", "fleetResume"];
+const START_BUTTONS = ["watchStart", "equipLive", "equipGuide", "equipUndo", "equipResume", "fleetStart", "fleetResume", "shopStart", "shopResume"];
 async function starting(button, fn) {
   if (state.starting) return;
   state.starting = true;
@@ -632,13 +635,14 @@ function render() {
   if (state.route.page === "settings") renderSettings();
   else if (state.route.page === "several") renderFleet();
   else if (state.route.page === "reforge") renderReforge();
+  else if (state.route.page === "shop") renderShop();
   else if (state.route.page === "move") renderMove();
   else renderDetail();
 }
 
 // ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/settings, #/several) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|settings|several|reforge)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|settings|several|reforge|shop)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
@@ -809,6 +813,87 @@ function updateFleetFrame() {
   next.onload = () => { state.fleet.frameUrl = url; const el = $("fleetFrame"); if (el) { el.src = url; el.hidden = false; } };
   next.onerror = () => {};
   next.src = url;
+}
+
+// ---- refreshing the Secret Shop (reader/shoprun.py) ----
+const SHOP_ITEMS = [["covenant", "Covenant Bookmarks", "184,000 gold"], ["mystic", "Mystic Medals", "280,000 gold"],
+  ["friendship", "Friendship Points", "18,000 gold"]];
+function renderShop() {
+  const q = state.shop;
+  const st = q && q.st;
+  const running = q && q.running;
+  if (!q) pollShop(); // the stopped run and the totals, once
+  const num = (v) => (v == null ? "?" : Number(v).toLocaleString("en-US"));
+  const ticks = SHOP_ITEMS.map(([key, name, price]) => `<label title="Buy ${name} whenever a row shows it for exactly ${price}">
+    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${name} <span class="muted">${price}</span></label>`).join("");
+  let run = "";
+  if (st && st.state) {
+    // minimal (Henwei 2026-12-21): what it spent and what it bought; why it stopped only when it stopped
+    const b = st.bought || {};
+    const got = SHOP_ITEMS.filter(([k]) => b[k] || (st.want || []).includes(k)).map(([k, name]) => `${b[k] || 0} ${name}`).join(", ");
+    const why = st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
+    run = `<section class="game-check fleet-run">
+      <p>Spent <b>${num(st.spent)}</b> of ${num(st.budget)} skystones (${num(st.refreshes)} refreshes) and ${num(st.goldSpent)} gold · bought <b>${esc(got)}</b></p>
+      ${why ? `<div class="read-msg ${st.state === "stopped" ? "bad" : ""}">${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}</section>`;
+  }
+  const t = st && st.totals;
+  const totals = t && t.runs ? `<p class="note" title="Every shop run added up. Expected: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher).">
+    All runs: ${num(t.refreshes)} refreshes, ${num(t.skystones)} skystones, ${num(t.gold)} gold ·
+    Covenant ${t.bought.covenant || 0} (expected ${t.expected.covenant}) · Mystic ${t.bought.mystic || 0} (expected ${t.expected.mystic})${t.bought.friendship ? ` · Friendship Points ${t.bought.friendship}` : ""}</p>` : "";
+  const can = state.shopWant.size && state.shopBudget >= 3;
+  $("detail").innerHTML = `
+    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Refresh the Secret Shop</h1></div>
+    <p class="muted">Open the Secret Shop in the game, then press Start. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p>
+    <div class="page-tools shop-tools">
+      <label title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Budget
+        <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> skystones
+        <span class="muted">(${Math.floor(state.shopBudget / 3)} refreshes)</span></label>
+      ${ticks}
+    </div>
+    <div class="page-tools">
+      ${running ? `<button type="button" id="shopStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
+        : st && st.canResume ? `<button type="button" id="shopResume" class="primary" title="Go on with the same budget and counts">▶ Resume</button>
+          <button type="button" id="shopStart" ${can ? "" : "disabled"} title="Forget the stopped run and start a new one">Start over</button>`
+        : `<button type="button" id="shopStart" class="primary" ${can ? "" : "disabled"} title="${can ? "The app clicks in the game: it buys the ticked items on screen, scrolls, refreshes and repeats. It only presses the shop's own Buy and Refresh dialogs." : "Tick at least one item and set a budget of 3 or more"}">Start</button>`}
+      ${running ? "" : mouseToggle()}
+    </div>
+    ${run}${totals}`;
+}
+async function startShop() {
+  try {
+    const st = await call("/api/shop/start", { want: [...state.shopWant], budget: Number(state.shopBudget) });
+    state.shop = { running: st.running, seq: 0, st };
+    hideMessage();
+    renderShop();
+    pollShop();
+  } catch (err) { showMessage(err.message); }
+}
+async function resumeShop() {
+  const q = state.shop;
+  if (!q) return;
+  try {
+    const st = await call("/api/shop/resume", {});
+    q.running = st.running; q.st = st; q.seq = st.seq;
+    hideMessage();
+    renderShop();
+    pollShop();
+  } catch (err) { showMessage(err.message); }
+}
+async function stopShop() {
+  try { await call("/api/shop/stop", {}); } catch { /* the server may be gone */ }
+}
+async function pollShop() {
+  if (!state.shop) state.shop = { running: false, seq: -1, st: null };
+  const q = state.shop;
+  let st;
+  try { st = await call("/api/shop/status"); } catch { st = null; }
+  if (state.shop !== q) return;
+  if (!st) { q.running = false; return; }
+  if (st.seq !== q.seq || st.running !== q.running || !q.st) {
+    q.seq = st.seq; q.st = st; q.running = st.running;
+    if (state.route.page === "shop" && !(document.activeElement && document.activeElement.id === "shopBudget")) renderShop();
+  }
+  if (q.running) setTimeout(pollShop, 400);
 }
 
 // ---- move build page ----
@@ -1296,6 +1381,16 @@ $("detail").addEventListener("change", async (e) => {
   if (e.target.dataset && e.target.dataset.chibi) return saveChibi({ [e.target.dataset.chibi]: Number(e.target.value) });
   if (e.target.id === "chibiImpact") return saveChibi({ impact: e.target.checked });
   const hero = selectedHero();
+  if (e.target.matches("input[data-shop-want]")) {
+    if (e.target.checked) state.shopWant.add(e.target.dataset.shopWant); else state.shopWant.delete(e.target.dataset.shopWant);
+    store("shopWant", [...state.shopWant]);
+    return renderShop();
+  }
+  if (e.target.id === "shopBudget") {
+    state.shopBudget = Math.max(0, Math.floor(Number(e.target.value) || 0));
+    store("shopBudget", state.shopBudget);
+    return renderShop();
+  }
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
     store("fleetOff", [...state.fleetOff]);
@@ -1325,6 +1420,8 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "equipUndo" ? startEquip("live", true)
       : t.id === "equipResume" ? resumeEquip()
       : t.id === "fleetStart" ? startFleet()
+      : t.id === "shopStart" ? startShop()
+      : t.id === "shopResume" ? resumeShop()
       : resumeFleet());
   }
   if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
@@ -1357,6 +1454,7 @@ $("detail").addEventListener("click", (e) => {
   const rh = e.target.closest("tr[data-hero]");
   if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
   if (e.target.id === "fleetStop") return stopFleet();
+  if (e.target.id === "shopStop") return stopShop();
   if (e.target.id === "fleetAll" || e.target.id === "fleetNone") {
     state.fleetOff = new Set(e.target.id === "fleetAll" ? [] : state.overview.toChange);
     store("fleetOff", [...state.fleetOff]);
@@ -1597,6 +1695,7 @@ $("menu").addEventListener("click", (e) => {
     settings: () => go("#/settings"),
     checkUpdate,
     several: () => go("#/several"),
+    shop: () => go("#/shop"),
     reforge: () => go("#/reforge"),
   })[b.dataset.action]();
 });
