@@ -94,3 +94,17 @@ def test_capture_and_size_through_the_app(server, monkeypatch):  # noqa: F811
             _get(base + "/screens/" + bad)
         assert e.value.code == 404
 
+
+
+def test_window_place_keeps_the_window_on_its_monitor():
+    work = (0, 0, 1920, 1040)  # 1080p less the taskbar
+    # fits where it is: only the size changes
+    assert screen.window_place((1493, 840), (16, 39), (100, 50), work) == (100, 50, 1493, 840)
+    # would run off the right and bottom: moved back just enough
+    assert screen.window_place((1493, 840), (16, 39), (900, 600), work) == (411, 161, 1493, 840)
+    # a second monitor on the left (negative x) works the same
+    assert screen.window_place((1493, 840), (16, 39), (-1900, 0), (-1920, 0, 0, 1040)) == (-1900, 0, 1493, 840)
+    # monitor too small: shrunk with the same shape
+    x, y, w, h = screen.window_place((1493, 840), (16, 39), (0, 0), (0, 0, 1366, 728))
+    assert (x, y) == (0, 0) and w + 16 <= 1366 and h + 39 <= 728 and abs(w / h - 1493 / 840) < 0.01
+

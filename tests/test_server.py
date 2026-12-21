@@ -390,3 +390,51 @@ def test_keep_worn_gear_and_export(server, save_dict):
     with pytest.raises(urllib.error.HTTPError) as e:
         _post(base, "/api/settings", {"keep": {"heroId": "hero-ruele", "unitId": "1001", "slots": ["Ring"]}})
     assert e.value.code == 422
+
+
+def test_runs_resize_the_game_first_and_refuse_a_game_too_small_to_read(slow_state, monkeypatch):
+    """Henwei 2026-12-21: his game window was 988 × 556, too small to read."""
+    from e7ge import appdata, screen
+    state, gate, go = slow_state
+    go.set()
+    asked = []
+    got = {"width": 1493, "height": 840, "changed": True, "fullScreen": False}
+    monkeypatch.setattr(screen, "fit_window", lambda w, h: asked.append((w, h)) or got)
+    settings = appdata.load_settings()
+    screen.set_game_size(settings, 1600, 900)
+    appdata.save_settings(settings)
+    state.equip_start("h1", "guide", read=lambda img: None)
+    assert asked == [(1600, 900)] and state.equipper.running
+    state.equip_stop()
+    # a test's own pictures (grab) never touch the real window
+    state.equip_start("h1", "guide", grab=lambda: (1493, 840, b""), read=lambda img: None)
+    assert len(asked) == 1
+    state.equip_stop()
+    # the game kept a size the app can't read: no run
+    got.update(width=988, height=556, changed=False)
+    with pytest.raises(RuntimeError, match="couldn't make it bigger"):
+        state.equip_start("h1", "guide", read=lambda img: None)
+    got["fullScreen"] = True
+    with pytest.raises(RuntimeError, match="full screen"):
+        state.fit_game()
+    # small but readable (a small monitor or setting): the run goes on, as before
+    got.update(width=1100, height=619, fullScreen=False)
+    assert state.fit_game()["width"] == 1100
+    # the game can't be seen: the run starts and says so itself
+    def unseen(w, h):
+        raise screen.ScreenError("Epic Seven isn't running.")
+    monkeypatch.setattr(screen, "fit_window", unseen)
+    assert state.fit_game() is None
+
+
+def test_resize_button_is_refused_while_a_run_goes(server, monkeypatch):
+    from e7ge import screen
+    from e7ge.server import AppState
+    monkeypatch.setattr(screen, "fit_window", lambda w, h: {"width": w, "height": h, "changed": True,
+                                                            "fullScreen": False})
+    base, _ = server
+    assert _post(base, "/api/screen/fit", {})["width"] == 1493
+    monkeypatch.setattr(AppState, "_busy", lambda self: "Equipping a hero is already running. Stop it first.")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base, "/api/screen/fit", {})
+    assert e.value.code == 409

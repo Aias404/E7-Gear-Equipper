@@ -145,6 +145,86 @@ def window_size() -> tuple:
         return rect.right, rect.bottom
 
 
+def window_place(target: tuple, border: tuple, at: tuple, work: tuple) -> tuple:
+    """(x, y, width, height) of the game's picture for SetWindowPos: `target` (client width, height),
+    shrunk with the same shape when the monitor's work area (left, top, right, bottom) can't hold it
+    with the window's `border` (extra width, height), and moved from `at` (the window's top left)
+    only as far as needed to keep the whole window on that work area."""
+    (tw, th), (bw, bh), (left, top, right, bottom) = target, border, work
+    scale = min(1.0, (right - left - bw) / tw, (bottom - top - bh) / th)
+    cw, ch = int(tw * scale), int(th * scale)
+    x = max(min(at[0], right - cw - bw), left)
+    y = max(min(at[1], bottom - ch - bh), top)
+    return x, y, cw, ch
+
+
+def _near(size: tuple, want: tuple) -> bool:
+    """Within 2 px: the game can round its size (1492 × 839 for 1493 × 840, seen 2026-12-08)."""
+    return abs(size[0] - want[0]) <= 2 and abs(size[1] - want[1]) <= 2
+
+
+def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
+    """Make the game's picture (the window without its border) width × height. Only called before a
+    run starts, never during one. A maximised window is restored first; a window without a title bar
+    (full screen) is left alone. Returns the size the game has afterwards, since it can refuse:
+    {width, height, changed, fullScreen}."""
+    ctypes, wintypes, user32, _ = _win32()
+    R = ctypes.POINTER(wintypes.RECT)
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                    ("dwFlags", wintypes.DWORD)]
+
+    for name, args, res in (
+        ("GetWindowRect", [wintypes.HWND, R], wintypes.BOOL),
+        ("GetWindowLongW", [wintypes.HWND, ctypes.c_int], wintypes.LONG),
+        ("IsZoomed", [wintypes.HWND], wintypes.BOOL),
+        ("ShowWindow", [wintypes.HWND, ctypes.c_int], wintypes.BOOL),
+        ("MonitorFromWindow", [wintypes.HWND, wintypes.DWORD], wintypes.HANDLE),
+        ("GetMonitorInfoW", [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)], wintypes.BOOL),
+        ("SetWindowPos", [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                          wintypes.UINT], wintypes.BOOL),
+    ):
+        getattr(user32, name).argtypes, getattr(user32, name).restype = args, res
+    GWL_STYLE, WS_CAPTION, SW_RESTORE, MONITOR_DEFAULTTONEAREST = -16, 0x00C00000, 9, 2
+    SWP_NOZORDER, SWP_NOACTIVATE = 0x0004, 0x0010
+
+    with _DpiAware(ctypes, user32):  # real pixels for every size and place below
+        hwnd = _find(user32)
+        client, win = wintypes.RECT(), wintypes.RECT()
+
+        def size():
+            user32.GetClientRect(hwnd, ctypes.byref(client))
+            user32.GetWindowRect(hwnd, ctypes.byref(win))
+            return client.right, client.bottom
+
+        before = size()
+        done = {"width": before[0], "height": before[1], "changed": False, "fullScreen": False}
+        if _near(before, (width, height)):
+            return done
+        if not user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION:
+            return {**done, "fullScreen": True}
+        if user32.IsZoomed(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            size()
+        # The border is measured, not computed: it is right for this window at any DPI.
+        border = (win.right - win.left - client.right, win.bottom - win.top - client.bottom)
+        info = MONITORINFO(ctypes.sizeof(MONITORINFO))
+        if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ctypes.byref(info)):
+            return done  # no monitor to fit it on: leave it alone
+        work = info.rcWork
+        x, y, cw, ch = window_place((width, height), border, (win.left, win.top),
+                                    (work.left, work.top, work.right, work.bottom))
+        user32.SetWindowPos(hwnd, None, x, y, cw + border[0], ch + border[1], SWP_NOZORDER | SWP_NOACTIVATE)
+        end = time.monotonic() + wait
+        while not _near(size(), (cw, ch)) and time.monotonic() < end:
+            time.sleep(0.05)
+        after = size()
+        if after != before:
+            time.sleep(0.3)  # let the game draw itself at the new size before the first look
+        return {**done, "width": after[0], "height": after[1], "changed": after != before}
+
+
 def capture() -> tuple:
     """(width, height, top-down BGRA bytes) of the game, without the window border."""
     ctypes, wintypes, user32, gdi32 = _win32()

@@ -304,6 +304,26 @@ class AppState:
         if run is not None:
             run.stop()
 
+    # --- the game's size before a run ---
+    def fit_game(self) -> dict | None:
+        """Before a run starts (never during one): the game's picture to the gameScreen size (Henwei
+        2026-12-21: his window was 988 × 556, too small to read). None when the game can't be seen;
+        the run says why itself. A game still too small to read afterwards (below 1024 wide) stops the start."""
+        try:
+            got = screen.fit_window(*screen.game_size(appdata.load_settings()))
+        except screen.ScreenError:
+            return None
+        from e7ge.reader import assist
+        if got["width"] < assist.READ_MIN:
+            raise RuntimeError(
+                f"The game is {got['width']} × {got['height']}, too small for the app to read "
+                f"(it needs at least {assist.READ_MIN} wide, {assist.MIN_WIDTH} to be safe), and "
+                + ("it's in full screen, so the app can't resize it. Switch the game to a window"
+                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game screen size "
+                   "(the size runs set), or drag the game window's corner")
+                + ", then start again.")
+        return got
+
     # --- watch mode: read the game every 0.2 s (reader/watch.py) ---
     def watch_start(self, hero_key: str | None, grab=None) -> dict:
         with self._starting():
@@ -352,6 +372,8 @@ class AppState:
                                        "Use Guide instead.") from e
                 inp = inputs.Input(dry_run=False, presenter=helper)
             context, equipped, finished = self._equip_parts(hero_key, undo)
+            if grab is None:  # resize only once the hero and its undo are known good
+                self.fit_game()
             from e7ge.reader import equip
             # Live: find the hero first, when it's in the scan. Without a unit ID the app can't tell which
             # copy of a name it is (a second build of a hero owned twice), so the user opens its screen.
@@ -453,6 +475,8 @@ class AppState:
         for key in hero_keys:
             if not self.hero_context(key).hero.get("unitId"):
                 raise ValueError(f"{key} isn't in the latest scan, so the app can't find it in the game.")
+        if grab is None:
+            self.fit_game()
         helper = self._helper()
         if inp is None:
             try:
@@ -743,6 +767,10 @@ def _make_handler(state: AppState):
                     self._export()
                 elif path == "/api/fribbels/open":
                     self._open_fribbels(self._body_json())
+                elif path == "/api/screen/fit":
+                    with state._starting():  # never under a run, or one being started (409)
+                        got = screen.fit_window(*screen.game_size(appdata.load_settings()))
+                    self._json(got)
                 elif path == "/api/screen/capture":
                     self._json(screen.save_capture(appdata.load_settings()))
                 elif path == "/api/reader/gear-list":

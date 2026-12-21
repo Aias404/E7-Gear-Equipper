@@ -969,7 +969,7 @@ function renderSettings() {
         <p title="Without the window border. Full screen on a 1920 × 1080 monitor is 1920 × 1080.">The game's picture in pixels.</p>
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
-          <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button></form></div>
+          <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button><button type="button" id="fitGameSize" title="Resize the Epic Seven window to the saved size now. Runs do this by themselves when they start, so the app can read the game.">Resize the game</button></form></div>
       ${mouseSetting()}
       ${chibiSetting(ov)}
       ${updateSetting(ov.update)}
@@ -1331,6 +1331,7 @@ $("detail").addEventListener("click", (e) => {
   const mouse = e.target.closest("button[data-mouse]");
   if (mouse) return setMouseMode(mouse.dataset.mouse === "animated");
   if (e.target.id === "detectGameSize") return detectGameSize();
+  if (e.target.id === "fitGameSize") return fitGameSize();
   if (e.target.id === "updateCheck") return checkUpdate();
   if (e.target.id === "updateApply") return applyUpdate();
   if (e.target.id === "readGearList") return readGearList();
@@ -1526,6 +1527,16 @@ async function detectGameSize() {
     const form = $("gameScreenForm");
     if (form) { form.width.value = r.width; form.height.value = r.height; }
     await saveGameSize(r.width, r.height);
+  } catch (err) { showMessage(err.message); }
+}
+async function fitGameSize() {
+  try {
+    const r = await call("/api/screen/fit", {});
+    const want = state.overview.gameScreen, size = `${r.width} × ${r.height}`;
+    hideMessage();
+    if (Math.abs(r.width - want.width) <= 2 && Math.abs(r.height - want.height) <= 2) showNotice(`The game is ${size}${r.changed ? " now" : " already"}.`);
+    else showNotice(`<span class="warn">The game is ${size}, not ${want.width} × ${want.height}: ${r.fullScreen
+      ? "it's in full screen, so the app leaves it alone." : "the monitor is too small for it, or the game kept its own size."}</span>`);
   } catch (err) { showMessage(err.message); }
 }
 async function captureScreen() {
