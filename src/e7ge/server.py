@@ -349,8 +349,6 @@ class AppState:
             from e7ge.reader import rec
             if read is None:
                 rec.ensure_model()
-            if grab is None:
-                self.fit_game()
             helper = self._helper()
             if mode == "live" and inp is None:
                 try:
@@ -360,6 +358,8 @@ class AppState:
                                        "Use Guide instead.") from e
                 inp = inputs.Input(dry_run=False, presenter=helper)
             context, equipped, finished = self._equip_parts(hero_key, undo)
+            if grab is None:  # resize only once the hero and its undo are known good
+                self.fit_game()
             from e7ge.reader import equip
             # Live: find the hero first, when it's in the scan. Without a unit ID the app can't tell which
             # copy of a name it is (a second build of a hero owned twice), so the user opens its screen.

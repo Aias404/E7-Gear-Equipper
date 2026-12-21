@@ -1534,7 +1534,7 @@ async function fitGameSize() {
     const r = await call("/api/screen/fit", {});
     const want = state.overview.gameScreen, size = `${r.width} × ${r.height}`;
     hideMessage();
-    if (r.width === want.width && r.height === want.height) showNotice(`The game is ${size}${r.changed ? " now" : " already"}.`);
+    if (Math.abs(r.width - want.width) <= 2 && Math.abs(r.height - want.height) <= 2) showNotice(`The game is ${size}${r.changed ? " now" : " already"}.`);
     else showNotice(`<span class="warn">The game is ${size}, not ${want.width} × ${want.height}: ${r.fullScreen
       ? "it's in full screen, so the app leaves it alone." : "the monitor is too small for it, or the game kept its own size."}</span>`);
   } catch (err) { showMessage(err.message); }
