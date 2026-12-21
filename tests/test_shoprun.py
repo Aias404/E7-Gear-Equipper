@@ -258,3 +258,45 @@ def test_server_start_checks_and_one_run_at_a_time(save_file):
     state.shop._thread.join(5)
     st = state.shop_status()
     assert st["state"] == "finished" and st["totals"]["refreshes"] == 1 and game.bought == [COV[0], COV[0]]
+
+
+def test_skystones_unreadable_after_a_refresh_stop_it():
+    """Never refresh on an older count (the review: 3 skystones, then unreadable, refreshed on and on)."""
+    game = Game([junk()], skystones=3)
+    game.read_ = game.read
+    game.read = lambda img=None: {**game.read_(img), "skystones": 3 if game.refreshes == 0 else None}
+    r, _ = run(game, budget=300)
+    assert game.refreshes == 1 and r.status()["stoppedBy"] == "check"
+
+
+def test_skystones_gone_count_towards_the_budget():
+    st = shoprun.ShopState({"covenant"}, 8)
+    g = Game([junk()], skystones=100)
+    g.bottom = True
+    st.topped = True
+    assert shoprun.shop_step(g.read(), st).what == "refresh"  # 100 read first
+    st.pending = None
+    g.skystones = 94  # two refreshes the run didn't count
+    step = shoprun.shop_step(g.read(), st)
+    assert step.kind == "finish" and "6 of 8" in step.why
+
+
+def test_rows_all_grey_after_a_buy_are_not_taken_for_bought():
+    st = shoprun.ShopState({"covenant"}, 30)
+    g = Game([junk((0, COV))])
+    st.topped = True
+    assert shoprun.shop_step(g.read(), st).what == "buy"
+    st.pending["what"] = "confirm-buy"
+    g.sold = [True] * 6  # something dims the whole shop
+    kinds = [shoprun.shop_step(g.read(), st).kind for _ in range(shoprun.LOOKS)]
+    assert kinds[-1] == "stop" and st.bought == {}
+
+
+def test_a_refresh_without_its_dialog_counts():
+    st = shoprun.ShopState({"covenant"}, 30)
+    g = Game([junk(), junk((0, COV))])
+    g.bottom, st.topped = True, True
+    assert shoprun.shop_step(g.read(), st).what == "refresh"
+    g.round, g.items, g.bottom, g.skystones = 1, junk((0, COV)), False, g.skystones - 3
+    step = shoprun.shop_step(g.read(), st)
+    assert st.refreshes == 1 and step.what == "buy"

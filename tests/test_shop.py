@@ -85,6 +85,8 @@ def test_refresh_dialog_is_told_from_the_quit_dialog(monkeypatch):
     assert shop.read_shop(img)["dialog"]["kind"] == "refresh"
     _fake(monkeypatch, dialog_text={wide: ["Are you sure you want to quit the game?"]})
     assert shop.read_shop(img)["dialog"]["kind"] == "unknown"
+    _fake(monkeypatch, dialog_text={wide: ["Not enough Skystones to refresh. Purchase more?"]})
+    assert shop.read_shop(img)["dialog"]["kind"] == "unknown"
 
 
 def test_wanted_needs_name_and_exact_price():

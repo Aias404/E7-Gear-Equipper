@@ -563,7 +563,9 @@ class AppState:
 
     def shop_status(self) -> dict:
         from e7ge.reader import shoprun
-        totals = shoprun.history_totals(appdata.data_dir() / shoprun.HISTORY)
+        running = self.shop is not None and self.shop.running
+        # the totals only between runs: the overlay strip polls this 4 times a second
+        totals = None if running else shoprun.history_totals(appdata.data_dir() / shoprun.HISTORY)
         if self.shop is None:
             return {"running": False, "seq": 0, "state": None, "totals": totals}
         return {**self.shop.status(), "chibi": _helper_status(self.shop), "totals": totals}

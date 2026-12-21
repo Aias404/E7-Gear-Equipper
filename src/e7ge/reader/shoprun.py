@@ -67,6 +67,7 @@ class ShopState:
     bought: dict = field(default_factory=dict)  # key -> count
     gold: int | None = None
     skystones: int | None = None
+    start_skystones: int | None = None  # the first count read
     # this round
     topped: bool = False  # the list was seen at the top
     scrolls: int = 0
@@ -119,9 +120,15 @@ def shop_step(r: dict, st: ShopState) -> Step:
         st.gold = r["gold"]
     rows = r.get("rows") or []
 
+    if r.get("skystones") is not None:
+        st.skystones = r["skystones"]
+        if st.start_skystones is None:
+            st.start_skystones = r["skystones"]
+    dim = len(rows) > 1 and all(x["sold"] for x in rows)  # every row grey: something may lie over the shop
+
     if p and p["what"] in ("buy", "confirm-buy"):
         row = next((x for x in rows if abs(x["y"] - p["y"]) <= sc(20)), None)
-        if row is not None and row["sold"]:
+        if p["what"] == "confirm-buy" and row is not None and row["sold"] and not dim:
             st.pending = None
             st.bought[p["key"]] = st.bought.get(p["key"], 0) + 1
             st.gold_spent += p["price"]
@@ -132,7 +139,7 @@ def shop_step(r: dict, st: ShopState) -> Step:
     if p and p["what"] in ("refresh", "confirm-refresh"):
         sky = r.get("skystones")
         dropped = sky is not None and p["skystones"] is not None and sky <= p["skystones"] - REFRESH_COST
-        if p["what"] == "confirm-refresh" and (dropped or (rows and _names(rows) != p["names"])):
+        if dropped or (rows and _names(rows) != p["names"]):  # (a refresh without its dialog counts too)
             st.pending = None
             st.refreshes += 1
             st.spent += REFRESH_COST
@@ -149,8 +156,11 @@ def shop_step(r: dict, st: ShopState) -> Step:
             return Step("stop", f"{MAX_FAILED} refreshes in a row changed nothing. Stopped.")
         return shop_step(r, st)
 
-    if r.get("skystones") is not None:
-        st.skystones = r["skystones"]
+    if dim:
+        st.unknown += 1
+        if st.unknown >= UNKNOWN_LOOKS:
+            return Step("stop", "Every row on screen looks sold or dimmed. Stopped to look.")
+        return Step("wait", "Every row looks sold: waiting in case something lies over the shop…")
     first, last = (_ref(sc, rows[0]["y"]), _ref(sc, rows[-1]["y"])) if rows else (None, None)
     if not st.topped:
         if rows and first < TOP_Y:
@@ -174,13 +184,16 @@ def shop_step(r: dict, st: ShopState) -> Step:
     cheapest = min(shop.WANTED[k][1] for k in st.want)
     if st.gold is not None and st.gold < cheapest:
         return Step("finish", f"Only {st.gold:,} gold left: not enough for anything ticked.")
-    if st.spent + REFRESH_COST > st.budget:
-        return Step("finish", f"Budget used: {st.spent} of {st.budget} skystones spent.")
-    if st.skystones is None:
+    sky = r.get("skystones")  # this reading's, never an older one
+    if sky is None:
         return Step("stop", "Can't read the skystones at the top, so it won't refresh. Stopped.")
-    if st.skystones < REFRESH_COST:
-        return Step("finish", f"Only {st.skystones} skystones left.")
-    st.pending = {"what": "refresh", "skystones": st.skystones, "names": _names(rows), "presses": 0, "looks": 0}
+    # also by the skystones gone since the start, in case a refresh went uncounted
+    used = max(st.spent, (st.start_skystones or sky) - sky)
+    if used + REFRESH_COST > st.budget:
+        return Step("finish", f"Budget used: {used} of {st.budget} skystones spent.")
+    if sky < REFRESH_COST:
+        return Step("finish", f"Only {sky} skystones left.")
+    st.pending = {"what": "refresh", "skystones": sky, "names": _names(rows), "presses": 0, "looks": 0}
     return _press(st, "refresh", r["refresh"], f"Refresh ({st.spent + REFRESH_COST} of {st.budget} skystones).",
                   keep=True)
 

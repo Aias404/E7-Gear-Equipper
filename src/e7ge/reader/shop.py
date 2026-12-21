@@ -36,7 +36,8 @@ BUTTON = (1247, 37, 1443, 91)  # the "1/1 Buy" button, green unless sold
 BUY_AT = (1390, 64)
 
 # The Refresh dialog has the quit dialog's buttons (gearlist.QUIT_*); this is its message.
-REFRESH_TEXT = (453, 355, 1043, 400)
+REFRESH_TEXT = (453, 355, 1043, 400)  # "Use Skystone to refresh?"
+REFRESH_NOT = ("not enough", "insufficient", "purchase", "buy", "lack")
 BUY_TITLE = (665, 159, 831, 212)
 BUY_ITEM = (740, 363, 1179, 426)  # category, then name
 BUY_CANCEL = (453, 564, 668, 624)
@@ -140,8 +141,9 @@ def read_dialog(img, sc, text: bool = True) -> dict | None:
     confirm = gearlist.read_quit_dialog(img, sc)
     if confirm:
         out = {"kind": "refresh", "cancel": _centre(sc.box(gearlist.QUIT_CANCEL)), "confirm": confirm}
-        if text and "refresh" not in " ".join(_text(img, sc, sc.box(REFRESH_TEXT))).lower():
-            out["kind"] = "unknown"  # the same buttons as the game's quit dialog
+        said = " ".join(_text(img, sc, sc.box(REFRESH_TEXT))).lower() if text else ""
+        if text and not ("refresh" in said and "skystone" in said and not any(w in said for w in REFRESH_NOT)):
+            out["kind"] = "unknown"  # the same buttons as the game's quit dialog; never "not enough skystones"
         return out
     return None
 

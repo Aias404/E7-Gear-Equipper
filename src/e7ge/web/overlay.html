@@ -31,7 +31,7 @@ async function poll() {
       const b = shop.bought || {};
       mode = "Shop refresh";
       st = { ...shop, slots: {}, seq: `shop-${shop.seq}` };
-      document.getElementById("slots").textContent = `${shop.spent}/${shop.budget} skystones · Covenant ${b.covenant || 0} · Mystic ${b.mystic || 0}`;
+      document.getElementById("slots").textContent = `${shop.spent}/${shop.budget} skystones · Covenant ${b.covenant || 0} · Mystic ${b.mystic || 0}${(shop.want || []).includes("friendship") ? ` · Friendship ${b.friendship || 0}` : ""}`;
     } else if (fleet && fleet.running) {  // several heroes: the current hero's run, or the hero-to-hero steps
       const done = fleet.heroes.filter((h) => h.state === "done").length;
       const cur = fleet.heroes.find((h) => h.key === fleet.current);
