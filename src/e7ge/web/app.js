@@ -843,7 +843,7 @@ function renderShop() {
   const t = st && st.totals;
   const totals = t && t.runs ? `<p class="note" title="Every shop run added up. Expected: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher).">
     All runs: ${num(t.refreshes)} refreshes, ${num(t.skystones)} skystones, ${num(t.gold)} gold ·
-    Covenant ${t.bought.covenant || 0} (expected ${t.expected.covenant}) · Mystic ${t.bought.mystic || 0} (expected ${t.expected.mystic})</p>` : "";
+    Covenant ${t.bought.covenant || 0} (expected ${t.expected.covenant}) · Mystic ${t.bought.mystic || 0} (expected ${t.expected.mystic})${t.bought.friendship ? ` · Friendship Points ${t.bought.friendship}` : ""}</p>` : "";
   const can = state.shopWant.size && state.shopBudget >= 3;
   $("detail").innerHTML = `
     <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Refresh the Secret Shop</h1></div>
