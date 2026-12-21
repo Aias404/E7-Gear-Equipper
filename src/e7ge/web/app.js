@@ -828,17 +828,13 @@ function renderShop() {
     <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${name} <span class="muted">${price}</span></label>`).join("");
   let run = "";
   if (st && st.state) {
-    const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
+    // minimal (Henwei 2026-12-21): what it spent and what it bought; why it stopped only when it stopped
     const b = st.bought || {};
     const got = SHOP_ITEMS.filter(([k]) => b[k] || (st.want || []).includes(k)).map(([k, name]) => `${b[k] || 0} ${name}`).join(", ");
-    const log = (st.log || []).slice(-8).reverse().map((l) => `<li>${esc(l.why)}</li>`).join("");
+    const why = st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
     run = `<section class="game-check fleet-run">
-      ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}
-      ${st.canResume && !running ? `<div class="note">Stopped. <b>▶ Resume</b> goes on from where it stopped.</div>` : ""}
-      ${st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : ""}
-      <p><b>${num(st.refreshes)}</b> refreshes · <b>${num(st.spent)}</b> of ${num(st.budget)} skystones · ${num(st.goldSpent)} gold spent · bought ${esc(got)}</p>
-      ${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}
-      ${running ? `<img class="capture" id="shopFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
+      <p>Spent <b>${num(st.spent)}</b> of ${num(st.budget)} skystones (${num(st.refreshes)} refreshes) and ${num(st.goldSpent)} gold · bought <b>${esc(got)}</b></p>
+      ${why ? `<div class="read-msg ${st.state === "stopped" ? "bad" : ""}">${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}</section>`;
   }
   const t = st && st.totals;
   const totals = t && t.runs ? `<p class="note" title="Every shop run added up. Expected: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher).">
@@ -862,7 +858,6 @@ function renderShop() {
       ${running ? "" : mouseToggle()}
     </div>
     ${run}${totals}`;
-  if (running) updateShopFrame();
 }
 async function startShop() {
   try {
@@ -899,17 +894,6 @@ async function pollShop() {
     if (state.route.page === "shop" && !(document.activeElement && document.activeElement.id === "shopBudget")) renderShop();
   }
   if (q.running) setTimeout(pollShop, 400);
-}
-function updateShopFrame() {
-  const img = $("shopFrame");
-  if (!img) return;
-  const url = `/api/shop/frame.jpg?seq=${state.shop.seq}`;
-  if (img.dataset.want === url) return;
-  img.dataset.want = url;
-  const next = new Image();
-  next.onload = () => { state.shop.frameUrl = url; const el = $("shopFrame"); if (el) { el.src = url; el.hidden = false; } };
-  next.onerror = () => {};
-  next.src = url;
 }
 
 // ---- move build page ----

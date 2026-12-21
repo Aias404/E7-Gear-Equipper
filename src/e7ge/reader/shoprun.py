@@ -344,7 +344,7 @@ class ShopRun:
             while True:
                 step = self._look()
                 if step.kind == "finish":
-                    self._update(state="finished", message=self._done(step.why))
+                    self._update(state="finished", message=step.why)
                     self._mood("cheer")
                     return
                 if step.kind == "stop":
@@ -352,7 +352,7 @@ class ShopRun:
                 self._act(step)
         except Stop as e:
             by = "user" if self._stop.is_set() else "check"
-            self._update(state="stopped", message=self._done(str(e)), stoppedBy=by)
+            self._update(state="stopped", message=str(e), stoppedBy=by)
             if by == "check":
                 self._mood("confused")
         except Exception as e:  # noqa: BLE001  the input layer's Stopped (F12, mouse, game not in front) too
@@ -360,18 +360,13 @@ class ShopRun:
             by = "error"
             if name == "Stopped":
                 by = "game" if getattr(e, "reason", "") in ("not_in_front", "window_gone") else "user"
-            self._update(state="stopped", message=self._done(str(e) if name == "Stopped" else "Stopped by an error."),
+            self._update(state="stopped", message=str(e) if name == "Stopped" else "Stopped by an error.",
                          error=None if name == "Stopped" else f"{name}: {e}", stoppedBy=by)
             if by == "error":
                 self._mood("confused")
         finally:
             self._write_history()
             self._update(running=False)
-
-    def _done(self, why: str) -> str:
-        st = self.st
-        got = ", ".join(f"{st.bought.get(k, 0)} {_name(k)}" for k in shop.WANTED if k in st.want)
-        return f"{why} {st.refreshes} refreshes ({st.spent} skystones), bought {got}."
 
     def _wait_for_game(self) -> None:
         started = self._clock()
