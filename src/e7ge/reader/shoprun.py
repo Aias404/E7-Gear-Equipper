@@ -308,16 +308,20 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         return Step("stop", "A dialog the app doesn't know is on screen: stopped without touching it.")
     w = r.get("way") or {}
     if w.get("lobby"):
-        way.since, way.quit_seen = now, False
+        way.since = now
         if w.get("shopAt"):
+            way.quit_seen = False
             way.shop_clicks += 1
             if way.shop_clicks > MAX_SAME:
                 return Step("stop", f"Clicked the lobby's Secret Shop button {MAX_SAME} times, but the shop "
                                     "didn't open.")
             return Step("click", "Open the Secret Shop.", "shop-button", *w["shopAt"])
         way.wakes += 1
-        if way.wakes > MAX_SAME:
+        if way.wakes > 2 * MAX_SAME:
             return Step("stop", "The lobby shows no Secret Shop button the app can read. Stopped.")
+        if not way.quit_seen:  # a popup may cover the button: Esc, never a tap that could land on it
+            return Step("key", "Press Esc: something may cover the lobby's Secret Shop button.", "esc")
+        way.quit_seen = False  # Esc found nothing over the lobby: it hides its buttons
         return Step("click", "Tap the lobby so it shows its buttons.", "wake", sc(WAKE_AT[0]), sc(WAKE_AT[1]))
     if way.quit_seen:  # right after the cancel: the screen Esc found nothing over
         way.quit_seen, way.since = False, now
@@ -401,7 +405,7 @@ class ShopRun:
             self.st.pending.update(looks=0, presses=0)
         self.st.unknown = 0
         if self._way is not None:
-            self._way.started = None
+            self._way = Way(arrived=self._way.arrived)
         self._update(state="starting", message="Resuming…", stoppedBy=None, error=None)
         self.start()
 
@@ -472,6 +476,9 @@ class ShopRun:
         if self._start_game is None:
             raise Stop("Epic Seven isn't open.")
         self._update(state="running", message="Starting Epic Seven…")
+        # a resumed run whose game closed starts over from the title screen, with nothing pending
+        self._way = Way()
+        self.st.pending, self.st.topped, self.st.scrolls, self.st.unknown = None, False, 0, 0
         self._start_game()
         started = self._clock()
         while not self._game.running():
@@ -529,6 +536,10 @@ class ShopRun:
             except Exception as e:  # noqa: BLE001  the window may show nothing yet while the game starts
                 if self._way is None or self._way.arrived or type(e).__name__ != "ScreenError":
                     raise
+                if self._way.started is None:
+                    self._way.started = self._clock()
+                if self._clock() - self._way.started > OPEN_TIMEOUT:
+                    raise Stop(f"The game showed no picture for {OPEN_TIMEOUT / 60:.0f} minutes: {e}") from e
                 self._wait(WAY_PAUSE)
                 continue
             img = assist.to_bgr(w, h, pixels)

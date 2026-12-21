@@ -425,8 +425,10 @@ def test_an_open_shop_is_never_left():
 def test_a_lobby_without_a_shop_button_and_an_unknown_dialog_stop():
     world = World(Game([junk()]), open_=True, lobby_button=False)
     world.screen = "lobby"
-    r, _ = run_world(world)
+    r, inp = run_world(world)
     assert r.status()["state"] == "stopped" and "no Secret Shop button" in r.status()["message"]
+    # Esc first (a popup may cover the button), the middle tapped only right after Esc found the quit question
+    assert world.keys[0] == "esc" and inp.kinds[:2] == ["dialog", "tap"]
     way = shoprun.Way()
     d = {"width": 1493, "height": 840, "dialog": {"kind": "unknown", "cancel": [621, 536], "text": "download 2 gb?"}}
     assert shoprun.way_step(d, way, 0.0).kind == "stop"
@@ -437,3 +439,43 @@ def test_a_screen_that_never_gets_anywhere_times_out():
     r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": False}}
     kinds = [shoprun.way_step(r, way, t).kind for t in range(0, 400, 1)]
     assert kinds[0] == "wait" and "key" in kinds and kinds[-1] == "stop"
+
+
+def test_a_title_screen_a_tap_never_starts_stops_after_some_cancels():
+    world = World(Game([junk()]), open_=True)
+    world.click = lambda x, y: setattr(world, "quit", False)  # Cancel works, the tap does nothing
+    r, _ = run_world(world)
+    assert r.status()["state"] == "stopped" and "quit question" in r.status()["message"]
+    assert world.keys.count("esc") == shoprun.MAX_CANCELS + 1
+
+
+def test_no_picture_or_no_game_window_stops():
+    from e7ge import screen
+    pytest.importorskip("cv2")
+    world = World(Game([junk()]), open_=True)
+    t = [0.0]
+
+    def grab():
+        raise screen.ScreenError("black picture")
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=grab, read=world.read, clock=lambda: t[0],
+                        sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, read_way=world.way)
+    r.run()
+    assert r.status()["state"] == "stopped" and "no picture" in r.status()["message"]
+    world = World(Game([junk()]))
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=grab, read=world.read, clock=lambda: t[0],
+                        sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, start_game=lambda: None)
+    r.run()
+    assert r.status()["state"] == "stopped" and "didn't open" in r.status()["message"]
+
+
+def test_server_passes_the_game_so_a_closed_one_is_started(save_file):
+    pytest.importorskip("cv2")
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    state.make_helper = lambda: None
+    world = World(Game([junk((0, COV))]))
+    world.screen = "shop"
+    st = state.shop_start(["covenant"], 3, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
+                          inp=WorldInput(world), game=world)
+    state.shop._thread.join(5)
+    assert state.shop._way is not None and state.shop_status()["state"] == "finished"
