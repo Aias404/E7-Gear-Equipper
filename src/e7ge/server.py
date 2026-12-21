@@ -290,6 +290,26 @@ class AppState:
         if run is not None:
             run.stop()
 
+    # --- the game's size before a run ---
+    def fit_game(self) -> dict | None:
+        """Before a run starts (never during one): the game's picture to the gameScreen size (Henwei
+        2026-12-21: his window was 988 × 556, too small to read). None when the game can't be seen;
+        the run says why itself. A game still too small to read afterwards stops the start."""
+        try:
+            got = screen.fit_window(*screen.game_size(appdata.load_settings()))
+        except screen.ScreenError:
+            return None
+        from e7ge.reader import assist
+        if got["width"] < assist.MIN_WIDTH:
+            raise RuntimeError(
+                f"The game is {got['width']} × {got['height']}, too small for the app to read "
+                f"(it needs at least {assist.MIN_WIDTH} wide), and "
+                + ("it's in full screen, so the app can't resize it. Switch the game to a window"
+                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game screen size, "
+                   "or drag the game window's corner")
+                + ", then start again.")
+        return got
+
     # --- watch mode: read the game every 0.2 s (reader/watch.py) ---
     def watch_start(self, hero_key: str | None, grab=None) -> dict:
         with self._starting():
@@ -329,6 +349,8 @@ class AppState:
             from e7ge.reader import rec
             if read is None:
                 rec.ensure_model()
+            if grab is None:
+                self.fit_game()
             helper = self._helper()
             if mode == "live" and inp is None:
                 try:
@@ -439,6 +461,8 @@ class AppState:
         for key in hero_keys:
             if not self.hero_context(key).hero.get("unitId"):
                 raise ValueError(f"{key} isn't in the latest scan, so the app can't find it in the game.")
+        if grab is None:
+            self.fit_game()
         helper = self._helper()
         if inp is None:
             try:
@@ -729,6 +753,12 @@ def _make_handler(state: AppState):
                     self._export()
                 elif path == "/api/fribbels/open":
                     self._open_fribbels(self._body_json())
+                elif path == "/api/screen/fit":
+                    busy = state._busy()
+                    if busy:  # never resize the game under a run
+                        self._error(busy, HTTPStatus.CONFLICT)
+                        return
+                    self._json(screen.fit_window(*screen.game_size(appdata.load_settings())))
                 elif path == "/api/screen/capture":
                     self._json(screen.save_capture(appdata.load_settings()))
                 elif path == "/api/reader/gear-list":
