@@ -830,7 +830,7 @@ function renderShop() {
   if (st && st.state) {
     const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
     const b = st.bought || {};
-    const got = SHOP_ITEMS.filter(([k]) => b[k]).map(([k, name]) => `${b[k]} ${name}`).join(", ") || "nothing yet";
+    const got = SHOP_ITEMS.filter(([k]) => b[k] || (st.want || []).includes(k)).map(([k, name]) => `${b[k] || 0} ${name}`).join(", ");
     const log = (st.log || []).slice(-8).reverse().map((l) => `<li>${esc(l.why)}</li>`).join("");
     run = `<section class="game-check fleet-run">
       ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}

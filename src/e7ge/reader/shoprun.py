@@ -369,7 +369,7 @@ class ShopRun:
 
     def _done(self, why: str) -> str:
         st = self.st
-        got = ", ".join(f"{n} {_name(k)}" for k, n in st.bought.items() if n) or "nothing"
+        got = ", ".join(f"{st.bought.get(k, 0)} {_name(k)}" for k in shop.WANTED if k in st.want)
         return f"{why} {st.refreshes} refreshes ({st.spent} skystones), bought {got}."
 
     def _wait_for_game(self) -> None:

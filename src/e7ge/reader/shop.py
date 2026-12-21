@@ -117,7 +117,8 @@ def read_row(img, sc, cy: float, text: bool = True) -> dict | None:
         lines = [t for t in _text(img, sc, box(TEXT)) if "available" not in t.lower()]
         if len(lines) >= 2:
             row["category"] = lines.pop(0)
-        row["name"] = " ".join(lines) or None
+        # OCR can run the faded "Only 1 available" line into the name ("… Only l.vailable", live 2026-12-21)
+        row["name"] = re.sub(r"\s+only\b.*$", "", " ".join(lines), flags=re.I) or None
         row["price"] = _number(img, box(PRICE))
     return row
 

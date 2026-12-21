@@ -138,6 +138,7 @@ def test_buys_what_shows_up_and_stops_at_the_budget(tmp_path):
     assert game.refreshes == 3 and s["spent"] == 9 and s["refreshes"] == 3
     assert game.bought == ["Covenant Bookmarks", "Mystic Medals", "Covenant Bookmarks"]  # FP not ticked
     assert s["bought"] == {"covenant": 2, "mystic": 1} and s["goldSpent"] == 2 * 184_000 + 280_000
+    assert s["message"].endswith("bought 2 Covenant Bookmarks, 1 Mystic Medals.")
     assert "item" in inp.kinds and "go" in inp.kinds and "dialog" in inp.kinds
     totals = shoprun.history_totals(tmp_path / "h.jsonl")
     assert totals["refreshes"] == 3 and totals["bought"] == {"covenant": 2, "mystic": 1}
