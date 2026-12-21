@@ -300,3 +300,11 @@ def test_a_refresh_without_its_dialog_counts():
     g.round, g.items, g.bottom, g.skystones = 1, junk((0, COV)), False, g.skystones - 3
     step = shoprun.shop_step(g.read(), st)
     assert st.refreshes == 1 and step.what == "buy"
+
+
+def test_a_shop_that_stays_grey_stops():
+    st = shoprun.ShopState({"covenant"}, 30)
+    g = Game([junk()])
+    g.sold = [True] * 6
+    kinds = [shoprun.shop_step(g.read(), st).kind for _ in range(shoprun.UNKNOWN_LOOKS)]
+    assert kinds[-1] == "stop" and set(kinds[:-1]) == {"wait"}

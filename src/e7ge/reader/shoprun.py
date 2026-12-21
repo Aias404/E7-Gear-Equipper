@@ -76,6 +76,7 @@ class ShopState:
     pending: dict | None = None
     failed: int = 0
     unknown: int = 0
+    dim: int = 0  # readings in a row with every row grey
 
     def summary(self) -> dict:
         return {"budget": self.budget, "spent": self.spent, "refreshes": self.refreshes,
@@ -125,6 +126,8 @@ def shop_step(r: dict, st: ShopState) -> Step:
         if st.start_skystones is None:
             st.start_skystones = r["skystones"]
     dim = len(rows) > 1 and all(x["sold"] for x in rows)  # every row grey: something may lie over the shop
+    if not dim:
+        st.dim = 0
 
     if p and p["what"] in ("buy", "confirm-buy"):
         row = next((x for x in rows if abs(x["y"] - p["y"]) <= sc(20)), None)
@@ -157,8 +160,8 @@ def shop_step(r: dict, st: ShopState) -> Step:
         return shop_step(r, st)
 
     if dim:
-        st.unknown += 1
-        if st.unknown >= UNKNOWN_LOOKS:
+        st.dim += 1
+        if st.dim >= UNKNOWN_LOOKS:
             return Step("stop", "Every row on screen looks sold or dimmed. Stopped to look.")
         return Step("wait", "Every row looks sold: waiting in case something lies over the shop…")
     first, last = (_ref(sc, rows[0]["y"]), _ref(sc, rows[-1]["y"])) if rows else (None, None)
