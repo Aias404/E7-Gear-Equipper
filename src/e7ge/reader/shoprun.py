@@ -16,6 +16,7 @@ pressed again once; a confirm is pressed again only while its dialog is still up
 
 from __future__ import annotations
 
+import difflib
 import json
 import threading
 import time
@@ -256,8 +257,10 @@ OPEN_TIMEOUT = 300.0  # seconds from the start (or the game's window) to the Sec
 GAME_START_TIMEOUT = 120.0  # seconds for the game's window after starting it
 ESC_AFTER = 4.0  # seconds an unknown screen stays before Esc (loading screens pass by themselves)
 WAY_PAUSE = 0.5
+BLACK = 5  # mean brightness: a black picture is the game loading
 MAX_CANCELS = 6  # quit questions cancelled before giving up
 MAX_SAME = 3  # clicks on the lobby's Secret Shop button, or taps on a lobby without one
+MAX_STOVE = 10  # times STOVE windows are closed in one run before giving up (one that won't close)
 MAX_TAPS = 15  # taps on known screens (title, check-in, popups) before giving up
 TAPS = (("taptostart", "title", "Tap to Start."), ("taptoclose", "close-popup", "Close the popup (Tap to close)."))
 
@@ -280,6 +283,8 @@ def read_way(img, reading: dict) -> dict:
     from e7ge.reader import navigate, ocr
     h, w = img.shape[:2]
     sc = gearlist._Scale(w, h)
+    if img.mean() < BLACK:
+        return {"lobby": False, "shopAt": None, "tap": None, "loading": True}
     lines = [(shop._letters(line.text), [round((line.x + line.right) / 2), round(line.cy)], line.x)
              for line in ocr.read_level(img, scales=(max(1.0, 1.5 / sc.s), 1.0, 2.0))]  # a tap goes where it read
     out = {"lobby": False, "shopAt": None, "tap": None, "what": None, "why": None}
@@ -291,10 +296,12 @@ def read_way(img, reading: dict) -> dict:
         at = next((at for text, at, x in lines if text == "confirm" and x > w / 2), None)
         if at:
             return {**out, "tap": at, "what": "check-in", "why": "Confirm the check-in reward."}
+    # OCR reads the label as "Sécrgt Shop" too (live 2026-12-24)
     out["lobby"] = (navigate.menu_icon(img, sc) == "menu" and not (reading.get("title") or "").lstrip().startswith("<")
                     and gearlist._active_tab(img, sc) is None)
     if out["lobby"]:
-        out["shopAt"] = next((at for text, at, _ in lines if "secretshop" in text and at[0] < sc(LOBBY_LEFT_X)), None)
+        out["shopAt"] = next((at for text, at, _ in lines if at[0] < sc(LOBBY_LEFT_X)
+                              and difflib.SequenceMatcher(None, text, "secretshop").ratio() >= 0.7), None)
     return out
 
 
@@ -322,6 +329,9 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
                         round(d["cancel"][1]))
         return Step("stop", "A dialog the app doesn't know is on screen: stopped without touching it.")
     w = r.get("way") or {}
+    if w.get("loading"):
+        way.since, way.quit_seen = now, False
+        return Step("wait", "The game is loading…")
     if w.get("tap"):
         way.since, way.quit_seen = now, False
         way.taps += 1
@@ -377,6 +387,7 @@ class ShopRun:
         # closed, then `fit()` sizes its window; None: the shop must already be open (phase 3).
         self._game, self._start_game, self._fit, self._read_way = game, start_game, fit, read_way
         self._way = Way() if game is not None else None
+        self._stove = 0  # times STOVE windows were closed
         self._close_popups = close_popups  # () -> how many STOVE popups it closed (screen.close_stove)
         self._inp, self.helper = inp, helper
         self._grab, self._read = grab or screen.capture, read or shop.read_shop
@@ -430,6 +441,7 @@ class ShopRun:
         self.st.unknown = 0
         if self._way is not None:
             self._way = Way(arrived=self._way.arrived)
+        self._stove = 0
         self._update(state="starting", message="Resuming…", stoppedBy=None, error=None)
         self.start()
 
@@ -468,14 +480,24 @@ class ShopRun:
             self._wait_for_game()
             self._inp.begin()
             while True:
-                step = self._look()
+                try:
+                    if self._clear_stove():
+                        continue
+                    step = self._look()
+                    if step.kind not in ("finish", "stop"):
+                        if self._clear_stove():
+                            continue  # it opened since that look: look again before acting
+                        self._act(step)
+                        continue
+                except Exception as e:  # noqa: BLE001
+                    if getattr(e, "reason", "") == "not_in_front" and self._clear_stove(tries=10):
+                        continue
+                    raise
                 if step.kind == "finish":
                     self._update(state="finished", message=step.why)
                     self._mood("cheer")
                     return
-                if step.kind == "stop":
-                    raise Stop(step.why)
-                self._act(step)
+                raise Stop(step.why)
         except Stop as e:
             by = "user" if self._stop.is_set() else "check"
             self._update(state="stopped", message=str(e), stoppedBy=by)
@@ -515,20 +537,34 @@ class ShopRun:
         if self._fit is not None:
             self._fit()
 
-    def _popups(self) -> None:
-        """On the way: close STOVE's ad windows over the game (never clicked), then give the game the
-        front again; one that took the front meanwhile isn't a stop."""
-        if self._close_popups is None or self._way is None or self._way.arrived:
-            return
-        if not self._close_popups():
-            return
-        self._update(message="Closed a STOVE popup.")
+    def _clear_stove(self, tries: int = 1) -> bool:
+        """Close STOVE's ad windows over the game (never clicked), then take the game and the mouse back.
+        False: none was open. They take the front as they open, so losing the front to one isn't a stop."""
+        if self._close_popups is None:
+            return False
+        for k in range(tries):
+            if k:
+                self._check_page()
+                self._sleep(0.2)
+            if self._close_popups():
+                break
+        else:
+            return False
+        self._stove += 1
+        if self._stove > MAX_STOVE:
+            raise Stop("A STOVE window over the game doesn't close. Close it yourself, then start again.")
+        self._update(message="Closed a STOVE window over the game.")
         self._sleep(1.0)
         if self._game is not None:
             self._game.to_front()
-        self._sleep(0.5)
-        if getattr(self._inp.stopped, "reason", None) == "not_in_front":
-            self._inp.stopped = None  # latched while the popup had the front: look again
+        self._inp.reset()
+        self._wait_for_game()
+        self._inp.begin()
+        if self.st.pending:  # the click it waits for may have been lost: like a resume
+            self.st.pending.update(looks=0, presses=0)
+        if self._way is not None:
+            self._way.since = self._clock()
+        return True
 
     def _wait_for_game(self) -> None:
         started = self._clock()
@@ -543,6 +579,8 @@ class ShopRun:
                 if type(e).__name__ != "Stopped" or getattr(e, "reason", "") != "not_in_front":
                     raise
                 self._inp.stopped = None  # latched until begin(): look again
+                if self._close_popups is not None and self._close_popups() and self._game is not None:
+                    self._game.to_front()  # a STOVE window (another one) had the front
             if self._clock() - started > START_TIMEOUT:
                 raise Stop(f"The game window wasn't brought to the front within {START_TIMEOUT:.0f} seconds.")
             self._update(state="your turn", message="Click on the game window to start.")
@@ -569,7 +607,6 @@ class ShopRun:
         last, started = None, self._clock()
         while True:
             self._check_page()
-            self._popups()
             self._inp.check()
             try:
                 w, h, pixels = self._grab()
@@ -577,7 +614,7 @@ class ShopRun:
                 if self._way is None or self._way.arrived or type(e).__name__ != "ScreenError":
                     raise
                 if self._way.started is None:
-                    self._way.started = self._clock()
+                    self._way.started = self._way.since = self._clock()
                 if self._clock() - self._way.started > OPEN_TIMEOUT:
                     raise Stop(f"The game showed no picture for {OPEN_TIMEOUT / 60:.0f} minutes: {e}") from e
                 self._wait(WAY_PAUSE)
@@ -609,11 +646,6 @@ class ShopRun:
         return step
 
     def _act(self, step: Step) -> None:
-        on_way = self._way is not None and not self._way.arrived
-        if on_way and step.kind in ("click", "key") and self._close_popups is not None and self._close_popups():
-            self._update(message="Closed a STOVE popup.")  # it lay over the game: look again before acting
-            self._wait(1.0)
-            return
         if step.kind == "click":
             self._inp.click(step.x, step.y, click_kind(step))
         elif step.kind == "scroll":

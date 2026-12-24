@@ -303,11 +303,11 @@ def save_capture(settings: dict, grab=None) -> dict:
 # --- STOVE popups (Henwei 2026-12-24): at login the Steam client also opens ad windows titled "STOVE"
 # over the game, not in its capture; their banners link to the Smilegate shop, so they are closed like
 # their own title-bar ✕ does (WM_CLOSE), never clicked.
-STOVE_TITLE = "STOVE"
+STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24; its outer ✕ is its own window, "StovePanelClose"
 
 
 def close_stove() -> int:
-    """Close every visible window titled "STOVE". How many were asked to close (0 off Windows)."""
+    """Close every visible STOVE ad window (not the STOVE launcher). How many were asked to close (0 off Windows)."""
     if sys.platform != "win32":
         return 0
     ctypes, wintypes, user32, _ = _win32()
@@ -316,7 +316,7 @@ def close_stove() -> int:
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     closed, hwnd = 0, None
     for _ in range(20):  # a few popups at most
-        hwnd = user32.FindWindowExW(None, hwnd, None, STOVE_TITLE)
+        hwnd = user32.FindWindowExW(None, hwnd, STOVE_CLASS, STOVE_TITLE)
         if not hwnd:
             break
         if user32.IsWindowVisible(hwnd):

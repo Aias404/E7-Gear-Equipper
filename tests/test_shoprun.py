@@ -407,8 +407,21 @@ class World:
 
 
 class WorldInput(FakeInput):
+    """A STOVE window takes the front from the game as it opens; the stop stays until begin() or reset()."""
+
+    def check(self):
+        from e7ge.inputs import Stopped
+        if self.stopped is None and self.game.stove:
+            self.stopped = Stopped("not_in_front")
+        super().check()
+
     def key(self, name):
+        self.check()
         self.game.key(name)
+
+    def click(self, x, y, kind="click"):
+        self.check()
+        super().click(x, y, kind)
 
 
 def run_world(world, budget=3):
@@ -512,7 +525,7 @@ def test_server_passes_the_game_so_a_closed_one_is_started(save_file):
 def test_read_way_finds_the_known_screens(monkeypatch):
     np = pytest.importorskip("numpy")
     from e7ge.reader import ocr
-    img = np.zeros((840, 1493, 3), dtype="uint8")
+    img = np.full((840, 1493, 3), 60, dtype="uint8")
     said = []
     monkeypatch.setattr(ocr, "read_level", lambda im, scales=(): [ocr.Line(t, (ocr.Word(t, x, y, 80, 20),)) for t, x, y in said])
     said[:] = [("Repair Resources", 1250, 40), ("Tap to Start", 700, 685)]
@@ -524,7 +537,18 @@ def test_read_way_finds_the_known_screens(monkeypatch):
     assert shoprun.read_way(img, {})["what"] == "check-in"
     said[:] = [("Secret Shop", 20, 413), ("Shop", 1380, 600)]
     w = shoprun.read_way(img, {})
-    assert w["tap"] is None and not w["lobby"]  # no menu button in a black picture: not the lobby
+    assert w["tap"] is None and not w["lobby"]  # no menu button in the picture: not the lobby
+    from e7ge.reader import navigate
+    monkeypatch.setattr(navigate, "menu_icon", lambda im, sc: "menu")
+    for text in ("Secret Shop,", "Sécrgt Shop", "Sécret Shop"):  # as Windows read it live, 2026-12-24
+        said[:] = [("Shop", 1380, 600), ("Sanctuary", 20, 234), (text, 20, 413)]
+        assert shoprun.read_way(img, {})["shopAt"] == [60, 423]
+    said[:] = [("Shop", 20, 413), ("Secret Shop", 1380, 600)]
+    assert shoprun.read_way(img, {})["shopAt"] is None
+    # a black picture is the game loading: never Esc, never a tap, however long
+    black = {"width": 1493, "height": 840, "dialog": None, "way": shoprun.read_way(img * 0, {})}
+    way = shoprun.Way()
+    assert {shoprun.way_step(black, way, float(t)).kind for t in range(60)} == {"wait"}
 
 
 def test_ocr_reading_taken_as_tilted_is_never_used(monkeypatch):
@@ -537,3 +561,36 @@ def test_ocr_reading_taken_as_tilted_is_never_used(monkeypatch):
     assert [x.text for x in ocr.read_level(None, scales=(1.5, 1.0, 2.0))] == ["at 2.0"]
     angles[2.0] = 3.0
     assert ocr.read_level(None, scales=(1.5, 1.0, 2.0)) == []
+
+
+def test_stove_windows_opening_at_any_moment_never_stop_or_get_clicked():
+    """Live 2026-12-24: one opened between the look and the click in the lobby and stopped the run."""
+    for when in range(1, 60, 3):
+        world = World(Game([junk((0, COV))]))
+        count, real = [0], world.read
+
+        def read(img=None):
+            count[0] += 1
+            if count[0] in (when, when + 4):
+                world.stove = 1
+            return real(img)
+        world.read = read
+        r, _ = run_world(world)
+        s = r.status()
+        assert s["state"] == "finished", (when, s["message"], s["error"])
+        assert s["bought"] == {"covenant": 2} and s["refreshes"] == 1, when
+
+
+def test_a_stove_window_that_never_closes_stops():
+    world = World(Game([junk()]), open_=True)
+    world.close_stove = lambda: 1
+    r, inp = run_world(world)
+    assert r.status()["state"] == "stopped" and "STOVE" in r.status()["message"] and inp.clicks == 0
+
+
+def test_another_window_in_front_still_stops():
+    from e7ge.inputs import Stopped
+    world = World(Game([junk()]), open_=True)
+    world.click = lambda x, y: (_ for _ in ()).throw(Stopped("not_in_front"))
+    r, _ = run_world(world)
+    assert r.status()["stoppedBy"] == "game" and r.status()["canResume"]
