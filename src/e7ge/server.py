@@ -134,23 +134,31 @@ class AppState:
         if self._save is not None and mtime == self._save_mtime:
             return self._save
         self._save_error = None
+        copy = appdata.data_dir() / SAVE_COPY
         if mtime is not None:
             try:
                 raw = self.save_path.read_bytes()
-                self._save, self._save_mtime = parse_save(json.loads(raw), self.save_path), mtime
+                save = parse_save(json.loads(raw), self.save_path)
+                empty = not save.heroes and not save.items
+                if empty and copy.is_file():  # Fribbels just installed, or reset: no reason to forget the plan
+                    raise ValueError("it's empty, so the app goes on with the plan it had")
             except (ValueError, OSError) as e:
                 self._save_error = f"Could not read the optimizer save: {e}"
+                if isinstance(e, OSError):
+                    mtime = None  # locked for a moment: read it again next time
             else:
-                with suppress(OSError):
-                    appdata.write_bytes(SAVE_COPY, raw)
+                self._save, self._save_mtime = save, mtime
+                if not empty:
+                    with suppress(OSError):
+                        appdata.write_bytes(SAVE_COPY, raw)
                 return self._save
         elif self.save_path not in (None, default_save_path()):  # no save in the usual place: no Fribbels here
             self._save_error = f"Optimizer save not found: {self.save_path}"
         try:
-            self._save = load_save(appdata.data_dir() / SAVE_COPY)
+            self._save = load_save(copy)
         except (ValueError, OSError):
             self._save = None
-        self._save_mtime = None  # an unreadable file is read again next time
+        self._save_mtime = mtime
         return self._save
 
     def save(self) -> Save | None:
@@ -1228,8 +1236,10 @@ def _make_handler(state: AppState):
             info = gamedata.lookup(name)
             if not info:
                 raise ValueError(f"No hero data for '{name}': it couldn't be downloaded, or doesn't have this hero yet.")
-            created = moves.new_hero(name, info, unit_id, [h.id for h in state.full_save(settings).heroes if h.name == name])
-            settings.setdefault("createdHeroes", []).append(created)
+            ours = settings.setdefault("createdHeroes", [])
+            created = moves.new_hero(name, info, unit_id, [h.id for h in (state.save() or NO_SAVE).heroes if h.name == name]
+                                     + [c["id"] for c in ours if c["name"] == name])
+            ours.append(created)
             if unit_id:
                 for h, u in list(settings["links"].items()):
                     if u == unit_id:
@@ -1269,9 +1279,13 @@ def _make_handler(state: AppState):
             hero_id, place = str(rank["heroId"]), rank["rank"]
             if type(place) is not int:
                 raise ValueError("A rank is a whole number, 1 for the top.")
-            order = [h.id for h in state.full_save(settings).heroes]
+            heroes = state.full_save(settings).heroes
+            order, names = [h.id for h in heroes], [h.name for h in heroes]
             if hero_id not in order:
                 raise ValueError("That hero isn't in your plan.")
+            for h in state.overview()["heroes"]:  # of two builds with one name, the first gets the hero in game: keep it so
+                if h["heroId"] and h["unitId"] and names.count(h["name"]) > 1:
+                    settings["links"].setdefault(h["heroId"], h["unitId"])
             order.remove(hero_id)
             order.insert(max(place, 1) - 1, hero_id)
             settings["heroOrder"] = order
@@ -1282,9 +1296,11 @@ def _make_handler(state: AppState):
             to_hero = str(move.get("toHeroId") or "") or self._create(
                 settings, str(move.get("toUnitId") or "") or None, str(move.get("toNewHeroName") or ""))
             full = state.full_save(settings)
+            if to_hero != source:  # what was chosen for the target would win over the build it gets
+                settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], to_hero)
             active = moves.valid_moves(full, settings.get("moves") or [], settings.get("keeps") or [])
-            if not any(i.equipped_by_id == source for i in full.items) and not any(m["targetHeroId"] == source for m in active):
-                # All of its build was chosen in this app: the target gets it chosen instead.
+            if any(k["heroId"] == source for k in settings.get("keeps") or []):
+                # (Partly) chosen in this app: the target gets the build as shown, chosen as well.
                 gear = {i.gear: i.raw for i in moves.planned(full, settings).items if i.equipped_by_id == source}
                 if gear:
                     moves.add_keep(full, settings, to_hero, gear)

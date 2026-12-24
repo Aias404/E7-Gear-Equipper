@@ -80,9 +80,11 @@ def test_a_hero_added_here_can_be_removed_but_not_by_undoing_a_move(app):  # noq
     ov = app("/api/settings", {"addHero": {"unitId": "4"}})[1]
     added = ov["moveTargetHeroId"]
     assert unit(ov, "4")["heroId"] == added and unit(ov, "2")["heroId"] == "kise" and list(worn(unit(ov, "4"))) == ["Boots"]
-    app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": added}})
+    tama = worn(hero(ov, "tama"))
+    ov = app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": added}})[1]
+    assert worn(unit(ov, "4")) == tama and not worn(hero(ov, "tama"))  # over the boots it joined with
     ov = app("/api/settings", {"undoMove": {"heroId": added}})[1]
-    assert unit(ov, "4")["heroId"] == added
+    assert unit(ov, "4")["heroId"] == added and worn(hero(ov, "tama")) == tama
     app("/api/settings", {"saveBuild": {"heroId": added, "gear": worn(hero(ov, "aki")), "name": "Mine"}})
     code, ov = app("/api/settings", {"removeHero": {"heroId": added}})
     s = appdata.load_settings()
@@ -128,6 +130,24 @@ def test_ranks(app):  # noqa: F811
         assert app("/api/settings", {"rank": bad})[0] == 422
 
 
+def test_a_build_chosen_here_moves_as_shown(app):  # noqa: F811
+    ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": {"Weapon": "119"}}})[1]
+    shown = worn(hero(ov, "kise"))
+    ov = app("/api/settings", {"move": {"fromHeroId": "kise", "toHeroId": "aki"}})[1]
+    assert shown["Weapon"] == "119" and worn(hero(ov, "aki")) == shown and list(worn(hero(ov, "kise"))) == ["Weapon"]
+
+
+def test_a_rank_does_not_change_which_build_a_hero_in_game_has(app):  # noqa: F811
+    load_gear()
+    data = account()
+    data["heroes"].append({"id": "kise-2", "name": "Kise", "stars": 6})
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    app.state._save = None
+    assert unit(app.state.overview(), "2")["heroId"] == "kise"
+    ov = app("/api/settings", {"rank": {"heroId": "kise-2", "rank": 1}})[1]
+    assert ranks(ov)[0] == "kise-2" and unit(ov, "2")["heroId"] == "kise"
+
+
 def test_a_rank_moves_to_fribbels_copy_of_a_hero():
     save = parse_save(account())
     created = {"id": "mine", "name": "Aki", "unitId": None, "knownIds": [], "raw": {"id": None, "name": "Aki"}}
@@ -144,6 +164,10 @@ def test_the_plan_stays_when_fribbels_save_is_gone_or_half_written(app):  # noqa
     app.state._save_mtime = 0  # as if saved a second later
     ov = app("/api/settings", {"rank": {"heroId": "aki", "rank": 2}})[1]
     assert "Could not read" in ov["saveError"] and sorted(map(str, (worn(h) for h in ov["heroes"]))) == sorted(map(str, before))
+    app.path.write_text('{"heroes": [], "items": []}', encoding="utf-8")  # a fresh Fribbels
+    app.state._save_mtime = 0
+    ov = app.state.overview()
+    assert "empty" in ov["saveError"] and [worn(h) for h in ov["heroes"]] != [] and appdata.load_settings()["keeps"] == keeps
     app.path.unlink()  # Fribbels uninstalled, folder and all
     ov = app("/api/settings", {"rank": {"reset": True}})[1]
     assert [worn(h) for h in ov["heroes"]] == before and appdata.load_settings()["keeps"] == keeps
