@@ -173,7 +173,7 @@ button.danger { border-color: var(--bad); color: var(--bad); }
 .pill.done { background: rgba(79,191,127,.15); color: var(--ok); }
 .pill.none { color: var(--muted); }
 
-.detail { padding: 20px 24px; }
+.detail { padding: 20px 24px; min-width: 0; }
 .empty-state { max-width: 640px; color: var(--muted); line-height: 1.5; }
 .empty-state h2 { color: var(--text); }
 .empty-state b { color: var(--text); }
@@ -348,3 +348,27 @@ button.link:hover { text-decoration: underline; }
 /* Secret Shop page */
 .shop-tools { flex-wrap: wrap; gap: 8px 18px; }
 .shop-tools input[type="number"] { width: 6em; }
+
+/* Optimize page */
+.opt-grid { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; margin-bottom: 14px; }
+.opt-col { flex: 1 1 340px; max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
+.opt-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.opt-label { width: 70px; color: var(--muted); }
+.opt-pick select, .opt-chip { padding: 3px 8px; }
+.opt-chip { border-color: var(--accent); }
+.opt-checks { display: grid; gap: 4px; margin: 8px 0; }
+.opt-checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.opt-limits { border-collapse: collapse; font-size: 13px; }
+.opt-limits th { color: var(--muted); font-weight: normal; text-align: left; padding: 2px 8px 2px 0; }
+.opt-limits td { padding: 2px 4px 2px 0; }
+.opt-limits input[type=number] { width: 78px; padding: 3px 6px; }
+.opt-results { max-height: 380px; overflow: auto; margin-bottom: 16px; }
+.opt-results .reforge-table { overflow: visible; }
+.opt-results .reforge-table th, .opt-results .reforge-table td { padding: 4px 7px; white-space: nowrap; text-align: right; }
+.opt-results thead { position: sticky; top: 0; background: var(--panel); }
+.opt-results th[aria-sort=descending] button, .opt-results td.by { color: var(--accent); font-weight: 600; }
+.opt-results tbody tr.on { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }
+.opt-current td { background: var(--panel-2); font-weight: 600; }
+.hero-stats .up { color: var(--ok); } .hero-stats .down { color: var(--bad); }
+#optFrom { margin: 0; }
+.opt-chosen .box-title { margin: 0; font-size: 18px; }

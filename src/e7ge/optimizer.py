@@ -1,7 +1,7 @@
 """The gear optimizer: finds the best builds for one hero in the gear of a Fribbels save.
 
 Own code, written from the game's formulas (Fribbels' repository has no license). Needs numpy, like the
-screen reader. Nothing in the app uses it yet: the Optimize page comes next.
+screen reader. The Optimize page uses it (`AppState.optimize` in server.py).
 
 How the search works (`search`): weapon + helmet + armor are added up into left halves, necklace + ring +
 boots into right halves, both grouped by which sets they hold, so every pair of groups has fixed set
@@ -129,6 +129,37 @@ class Request:
             equipped=bool(q.get("inputAllowEquippedItems")),
             lower_ranked_only=bool(q.get("inputOrderedHeroPriority")),
             keep_current=bool(q.get("inputKeepCurrentItems")), sort=sort)
+
+    @classmethod
+    def from_page(cls, d: dict) -> "Request":
+        """The Optimize page's form: a Request as JSON (`dataclasses.asdict`). ValueError when it makes no sense."""
+        def number(v):
+            if v is None or isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                return v
+            raise ValueError("Limits and priorities must be numbers.")
+
+        def known(names, allowed, what):
+            for n in names:
+                if n not in allowed:
+                    raise ValueError(f"The optimizer doesn't know the {what} {n!r}.")
+            return list(names)
+
+        try:
+            req = cls(
+                sets=[known(g, SET_NAMES, "set") for g in d["sets"] if g],
+                mains={known([s], GEAR_SLOTS, "slot")[0]: known(m, STAT_OF, "main stat") for s, m in d["mains"].items() if m},
+                limits={known([n], STATS + RATINGS, "stat")[0]: (number(lo), number(hi))
+                        for n, (lo, hi) in d["limits"].items() if (lo, hi) != (None, None)},
+                priority={known([s], STATS, "stat")[0]: number(w) for s, w in d["priority"].items() if w},
+                top=number(d["top"]), exclude_sets=known(d["exclude_sets"], SET_NAMES, "set"),
+                exclude_heroes=[str(h) for h in d["exclude_heroes"]], min_enhance=number(d["min_enhance"]) or 0,
+                **{k: bool(d[k]) for k in ("reforge", "locked", "equipped", "lower_ranked_only", "keep_current")},
+                sort=known([d["sort"]], STATS + RATINGS, "stat")[0])
+        except (KeyError, TypeError, AttributeError) as e:
+            raise ValueError("The search form didn't arrive whole. Reload the page.") from e
+        if req.top is None or not 0 < req.top <= 100:
+            raise ValueError("Top % must be between 1 and 100.")
+        return req
 
 
 # --- Stats -----------------------------------------------------------------------------------------------

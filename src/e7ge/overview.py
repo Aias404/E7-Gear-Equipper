@@ -177,6 +177,19 @@ def _locate(entry: dict, location) -> None:
                              "index": location.index, "total": location.total}
 
 
+def _own_stats(hero: Hero, info: dict, items: list[Item]) -> dict:
+    """The stats of a build put together in this app, which Fribbels hasn't worked out yet. With the gear as
+    it is now, so the check after Equip can compare them with the game."""
+    if len(items) < 6 or not info.get("status"):
+        return {}
+    try:
+        from e7ge import optimizer
+    except ImportError:  # no numpy
+        return {}
+    stats = optimizer.build_stats(optimizer.Unit(info["status"], hero.raw), items, reforge=False)
+    return {k: stats[k] for k in optimizer.STATS}
+
+
 def build_overview(save: Save | None = None, scan: dict | None = None, settings: dict | None = None) -> dict:
     settings = settings or {}
     nicknames = settings.get("nicknames") or {}
@@ -321,7 +334,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "role": info.get("role") or (hero.role if hero else None),
             "rarity": info.get("rarity") or (hero.rarity if hero else None),
             "iconCode": info.get("code") if info.get("icon") else None,
-            "stats": hero.stats if hero else {},
+            "stats": (hero.stats or _own_stats(hero, info, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]))
+            if hero else {},
             "hasBuild": hero is not None,
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "linkOptions": link_options,
