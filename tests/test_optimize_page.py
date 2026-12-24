@@ -1,0 +1,169 @@
+"""The Optimize page's server part: search in the plan and gear as the app shows them, then use a build."""
+
+import json
+import re
+import threading
+import urllib.error
+import urllib.request
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+
+from e7ge import appdata, gamedata, moves, scanner, server  # noqa: E402
+from e7ge import optimizer as opt  # noqa: E402
+from e7ge.save import parse_save  # noqa: E402
+from e7ge.stats import GEAR_SLOTS, SET_NAMES  # noqa: E402
+from test_optimizer import STATUS, gear  # noqa: E402
+
+REQUEST = {"inputSpdMinLimit": 130, "inputSpdPriority": 2, "inputHpPriority": 3, "inputPredictReforges": True,
+           "inputAllowEquippedItems": True, "inputOrderedHeroPriority": True, "inputFilterPriority": 100}
+
+
+def account():
+    """Tama (rank 1), Kise (rank 2, searched) and Aki (rank 3) with six pieces each, and six free ones; the pieces get
+    better in that order, except that Tama's are the best of all."""
+    items = []
+    for power, owner in ((30, "tama"), (4, "kise"), (12, "aki"), (8, None)):
+        for slot in GEAR_SLOTS:
+            n = len(items) + 1
+            items.append(gear(n, slot, "HealthSet", subs=[("HealthPercent", power, 1), ("Speed", 3, 1)],
+                              ingameId=str(100 + n), ingameEquippedId="", locked=False, equippedById=owner))
+    return {"heroes": [{"id": "tama", "name": "Tamarinne", "stars": 6}, {"id": "kise", "name": "Kise", "stars": 6, "optimizationRequest": REQUEST},
+                       {"id": "aki", "name": "Aki", "stars": 6}], "items": items}
+
+
+@pytest.fixture
+def app(tmp_path):
+    gamedata.set_hero_data({n: {"code": n[:4], "status": STATUS} for n in ("Tamarinne", "Kise", "Aki")})
+    path = tmp_path / "autosave.json"
+    path.write_text(json.dumps(account()), encoding="utf-8")
+    srv = server.make_server(path, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def post(url, body):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{url}", json.dumps(body).encode(), method="POST")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+    post.state = srv.state
+    yield post
+    srv.shutdown()
+    srv.server_close()
+
+
+def chosen(result, n=0):
+    items = [result["items"][i] for i in result["builds"][n]["items"]]
+    return {i["gear"]: i["ingameId"] for i in items}
+
+
+def hero(overview, hero_id):
+    return next(h for h in overview["heroes"] if h["heroId"] == hero_id)
+
+
+def test_search_then_use_the_build(app):
+    code, got = app("/api/optimize", {"heroId": "kise", "form": None})
+    assert code == 200 and got["fromFribbels"] and got["complete"]
+    assert got["form"]["limits"] == {"spd": [130, None]} and got["form"]["sort"] == "hp"  # the highest priority
+    # Aki's gear is the best Kise may take: Tama ranks above.
+    assert {got["items"][i]["ownerId"] for i in got["builds"][0]["items"]} == {"aki"}
+    assert got["builds"][0]["stats"]["hp"] > got["current"]["stats"]["hp"] and len(got["current"]["items"]) == 6
+
+    gear_ids = chosen(got)
+    code, ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": gear_ids}})
+    assert code == 200
+    kise, aki = hero(ov, "kise"), hero(ov, "aki")
+    assert {s["slot"]: s["item"]["ingameId"] for s in kise["slots"]} == gear_ids
+    assert all(s["item"] is None for s in aki["slots"])
+    assert kise["stats"]["hp"] == got["builds"][0]["stats"]["hp"]  # worked out here, Fribbels hasn't yet
+    # Searching again starts from the new plan: it is the build planned now.
+    again = app("/api/optimize", {"heroId": "kise", "form": got["form"]})[1]
+    assert set(again["current"]["items"]) == set(again["builds"][0]["items"]) and "form" not in again
+
+
+def test_the_form_can_be_wrong(app):
+    form = asdict(opt.Request())
+    code, got = app("/api/optimize", {"heroId": "kise", "form": {**form, "sets": [["SpeedSet"], ["RageSet"]]}})
+    assert code == 200 and "more than 6 pieces" in got["error"]
+    assert "Top %" in app("/api/optimize", {"heroId": "kise", "form": {**form, "top": 0}})[1]["error"]
+    assert "New" in app("/api/optimize", {"heroId": "kise", "form": {**form, "sets": [["NewSet"]]}})[1]["error"]
+    assert "numbers" in app("/api/optimize", {"heroId": "kise", "form": {**form, "limits": {"spd": ["9", None]}}})[1]["error"]
+    assert "Reload" in app("/api/optimize", {"heroId": "kise", "form": {}})[1]["error"]
+    assert app("/api/optimize", {"heroId": "nobody", "form": None})[0] == 422
+    gamedata.set_hero_data({"Kise": {"code": "c1047"}})
+    code, got = app("/api/optimize", {"heroId": "kise", "form": None})
+    assert code == 422 and "No base stats for Kise" in got["error"]
+
+
+def test_a_build_with_gear_that_is_gone_is_refused(app):
+    code, got = app("/api/settings", {"keep": {"heroId": "kise", "gear": {"Ring": "999999"}}})
+    assert code == 422 and "Search again" in got["error"]
+    assert app("/api/settings", {"keep": {"heroId": "kise", "gear": {"Ring": "101"}}})[0] == 422  # a weapon
+    assert not appdata.load_settings().get("keeps")
+
+
+def test_the_page_form_and_fribbels_search_are_the_same_request():
+    req = opt.Request.from_fribbels({**REQUEST, "inputSetsOne": ["SpeedSet"], "inputBootsStat": ["Speed"], "inputCrMaxLimit": 100,
+                                     "excludeFilter": ["aki"], "inputExcludeSet": ["RageSet"]}, sort="ehp")
+    assert opt.Request.from_page(json.loads(json.dumps(asdict(req)))) == req
+
+
+def test_gear_is_searched_as_the_game_has_it_now():
+    data = account()
+    del data["items"][5]["ingameId"]  # entered by hand
+    scan = {"items": [{k: v for k, v in i.items() if k != "equippedById"} for i in data["items"][:5]], "heroes": []}
+    scan["items"][0] = {**scan["items"][0], "main": {"type": "Attack", "value": 999}}
+    scan["items"].append(gear(0, "Ring", ingameId="555"))  # farmed since Fribbels' last import
+    now, left_out = moves.current_gear(parse_save(data), scan)
+    by_id = {i.ingame_id: i for i in now.items}
+    assert set(by_id) == {"101", "102", "103", "104", "105", "555"} and left_out == len(data["items"]) - 5
+    assert by_id["101"].main["value"] == 999 and by_id["101"].equipped_by_id == "tama"
+    assert by_id["555"].id == moves.new_item_id("555") and by_id["555"].equipped_by_id is None
+    everything, left_out = moves.current_gear(parse_save(data), None)
+    assert len(everything.items) == len(data["items"]) - 1 and left_out == 1
+
+
+def test_new_gear_from_the_scan_can_be_used(app):
+    data = account()
+    ring = gear(0, "Ring", "HealthSet", ("HealthPercent", 65), [("HealthPercent", 40, 5)], ingameId="555")
+    appdata.write_json(appdata.SCAN_FILE, {"items": [*({**i, "id": i["ingameId"]} for i in data["items"]), ring], "heroes": []})
+    got = app("/api/optimize", {"heroId": "kise", "form": asdict(opt.Request(sort="hp"))})[1]
+    assert chosen(got)["Ring"] == "555"
+    assert app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got)}})[0] == 200
+    save = app.state.save()
+    out = moves.export_fribbels_save(save, [], scanner.load_scan(), appdata.load_settings()["keeps"])
+    assert next(i for i in out["items"] if i.get("ingameId") == "555")["equippedById"] == "kise"
+
+
+def test_taking_back_the_own_piece_another_hero_was_given():
+    """Aki was given Kise's planned ring; choosing that ring for Kise again must take it off Aki."""
+    save = parse_save(account())
+    ring = next(i for i in save.items if i.equipped_by_id == "kise" and i.gear == "Ring")
+    keeps = moves.make_keep(save, [], "aki", {"Ring": ring.raw})
+    assert keeps[0]["heroId"] == "aki"
+    assert moves.make_keep(save, keeps, "kise", {"Ring": ring.raw}) == []
+
+
+def test_text_in_a_saved_search_is_ignored():
+    q = {**REQUEST, "inputSpdMinLimit": '"><img src=x>', "inputAtkMaxLimit": "9", "inputFilterPriority": "x", "inputHpPriority": "3"}
+    assert opt.Request.from_fribbels(q) == opt.Request.from_fribbels({"inputSpdPriority": 2, "inputPredictReforges": True,
+        "inputAllowEquippedItems": True, "inputOrderedHeroPriority": True})
+
+
+def test_undoing_a_move_keeps_a_created_hero_that_has_a_chosen_build(app):
+    new = {"id": "new", "name": "Aki", "unitId": None, "at": 1, "knownIds": ["aki"], "raw": {"id": None, "name": "Aki", "stars": 6, "equipment": {}}}
+    appdata.save_settings({**appdata.load_settings(), "createdHeroes": [new]})
+    build = {s: str(119 + n) for n, s in enumerate(GEAR_SLOTS)}  # the six free pieces
+    assert app("/api/settings", {"keep": {"heroId": "new", "gear": build}})[0] == 200
+    code, ov = app("/api/settings", {"undoMove": {"heroId": "tama"}})
+    assert [s["item"]["ingameId"] for s in hero(ov, "new")["slots"]] == list(build.values())
+
+
+def test_the_page_offers_every_set():
+    page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
+    assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE

@@ -218,8 +218,8 @@ def new_item_id(ingame_id: str) -> str:
 
 
 def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> list:
-    """Keep what the hero wears in game (`worn`: slot -> scanned item dict) in `slots` (None = all
-    worn slots) as its build. `save` is the save as the app shows it (moves applied)."""
+    """Keep what the hero wears in game (`worn`: slot -> scanned item dict; or the build chosen on the
+    Optimize page) in `slots` (None = all worn slots) as its build. `save` is the save as the app shows it (moves applied)."""
     hero = _hero(save, hero_id)
     if hero is None:
         raise ValueError("That hero isn't in your Fribbels optimizer.")
@@ -237,17 +237,18 @@ def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> 
     changed = False
     for slot in slots:
         gid = str(worn[slot]["ingameId"])
+        for other in keeps:  # an item is kept by one hero: the latest keep wins
+            if other is not entry:
+                for s, g in list(other["slots"].items()):
+                    if g == gid:
+                        _drop_slot(other, s)
+                        changed = True
         if by_ingame.get(gid) is not None and by_ingame[gid].equipped_by_id == hero_id:
             if slot in entry["slots"]:  # Fribbels' own piece is worn again: the keep there goes
                 _drop_slot(entry, slot)
                 changed = True
             continue  # already its planned piece
         changed = True
-        for other in keeps:  # an item is kept by one hero: the latest keep wins
-            if other is not entry:
-                for s, g in list(other["slots"].items()):
-                    if g == gid:
-                        _drop_slot(other, s)
         _drop_slot(entry, slot)
         entry["slots"][slot] = gid
         known = by_ingame.get(gid)
@@ -396,6 +397,26 @@ def _fresh_stats(raw: dict, fresh: dict | None) -> dict:
         if key in fresh and fresh[key] not in (None, ""):
             raw[key] = copy.deepcopy(fresh[key])
     return raw
+
+
+def current_gear(save: Save, scan: dict | None) -> tuple[Save, int]:
+    """The gear Equip can put on, for the optimizer: `save` with every item's stats from the scan, plus the
+    gear only the scan has. Also how many items were left out: not in the scan any more, or without an
+    in-game ID."""
+    scanned = {str(d["ingameId"]): d for d in (scan or {}).get("items") or []
+               if isinstance(d, dict) and d.get("ingameId")}
+    items = []
+    for item in save.items:
+        fresh = scanned.pop(item.ingame_id, None)
+        if item.ingame_id is None or (scan and fresh is None):
+            continue
+        if fresh:
+            raw = _fresh_stats(dict(item.raw, storage=fresh.get("storage")), fresh)
+            item = replace(Item.from_json(raw), equipped_by_id=item.equipped_by_id, equipped_by_name=item.equipped_by_name)
+        items.append(item)
+    left_out = len(save.items) - len(items)
+    items += [Item.from_json(dict(d, id=new_item_id(gid))) for gid, d in scanned.items()]
+    return Save(path=save.path, heroes=save.heroes, items=items), left_out
 
 
 def export_fribbels_save(save: Save, moves: list, scan: dict | None = None, keeps: list = ()) -> dict:
