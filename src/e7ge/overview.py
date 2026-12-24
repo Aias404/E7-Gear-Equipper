@@ -141,9 +141,12 @@ def _link_heroes(units: list[dict], save: Save | None, links: dict, votes: dict)
     candidates = {h.id: [u for u in by_name.get(h.name, []) if u not in taken] for h in open_heroes}
     # Several scanned heroes with this name: use the optimizer's own import data to tell them apart.
     ambiguous = {h: set(c) for h, c in candidates.items() if len(c) > 1}
-    for h, u in _greedy_match({h: votes.get(h, Counter()) for h in ambiguous}, ambiguous).items():
-        result[h] = u
-        taken.add(u)
+    # Then, for heroes without a plan there, by the gear planned here.
+    for source in (votes, {h: v for h, v in _vote_units(save).items() if h not in votes}):
+        allowed = {h: c - taken for h, c in ambiguous.items() if h not in result}
+        for h, u in _greedy_match({h: source.get(h, Counter()) for h in allowed}, allowed).items():
+            result[h] = u
+            taken.add(u)
     for h in open_heroes:
         if h.id in result:
             continue
@@ -197,7 +200,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     kept_info = {}
     created_ids = set()
     # The votes on which copy a hero is go by Fribbels' plan, without moves and keeps: gear taken from other heroes
-    # says nothing about that. Only a hero without a plan there goes by what is planned here.
+    # says nothing about that.
     votes = _vote_units(save)
     if save:
         created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
@@ -221,7 +224,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
 
     opt_heroes: list[Hero] = list(save.heroes) if save else []
     if scan:
-        hero_to_unit = _link_heroes(units, save, links, votes | {h: v for h, v in _vote_units(save).items() if h not in votes})
+        hero_to_unit = _link_heroes(units, save, links, votes)
     else:
         # No scan: units are only known through the optimizer's own import data.
         hero_to_unit = _greedy_match(votes)

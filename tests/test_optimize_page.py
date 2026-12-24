@@ -232,6 +232,21 @@ def test_equally_good_builds_take_the_least_from_others(app):
     assert not losers and "now" not in rows[0] and not set(gear_of(rows[0]).values()) & set(AKI.values())
 
 
+def test_top_percent_counts_when_nothing_is_taken_from_others(app):
+    # The free gear is the slot's third best of four: Top 50% leaves only Tama's and Aki's (and Tama ranks above).
+    form = asdict(opt.Request(sort="spd", top=50, priority={"hp": 1}, limits={"hp": (1, None)}, lower_ranked_only=False))
+    data = account()
+    for i in data["items"][6:12]:
+        i["equippedById"] = None
+    for i in data["items"][18:]:
+        i["substats"][1]["value"] = 9  # fast, but cut off by the filter
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    row = several(app, {"kise": form})[0][0]
+    alone = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+    assert row["stats"]["spd"] == alone["builds"][0]["stats"]["spd"]
+    assert not set(gear_of(row).values()) & set(FREE.values())
+
+
 def test_a_piece_that_goes_back_with_a_dropped_keep(app):
     """Aki keeps Kise's planned ring. Kise takes it back, so Aki's own ring is planned for Aki again."""
     assert app("/api/settings", {"keep": {"heroId": "aki", "gear": {"Ring": KISE["Ring"]}}})[0] == 200
@@ -278,6 +293,19 @@ def test_a_duplicate_hero_stays_the_same_copy_with_gear_from_others(app):
     app.path.write_text(json.dumps(data), encoding="utf-8")
     ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": {**KISE, "Ring": FREE["Ring"]}}]})[1]
     assert hero(ov, "kise")["unitId"] == "71"
+
+
+def test_a_copy_goes_to_the_hero_that_has_it_in_fribbels(app):
+    data = account()
+    data["heroes"].append({"id": "kise2", "name": "Kise", "stars": 6})  # no plan in Fribbels
+    for i in data["items"][6:12]:
+        i["ingameEquippedId"] = "71" if i["gear"] != "Ring" else "81"
+    data["items"][22]["ingameEquippedId"] = "71"  # a free ring
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    units = [{"unitId": u, "name": "Kise", "stars": 6, "awaken": 6} for u in ("70", "71")]
+    appdata.write_json(appdata.SCAN_FILE, {"items": [{**i, "id": i["ingameId"]} for i in data["items"]], "heroes": units})
+    ov = app("/api/settings", {"keeps": [{"heroId": "kise2", "gear": {**KISE, "Ring": FREE["Ring"]}}]})[1]
+    assert hero(ov, "kise")["unitId"] == "71"  # though kise2 now has more of what copy 71 wears
 
 
 def test_several_builds_are_used_all_or_none(app):
