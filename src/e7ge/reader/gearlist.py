@@ -99,6 +99,18 @@ def _crop(img, box):
     return img[max(0, y0):min(h, y1), max(0, x0):min(w, x1)]
 
 
+def read_hero_name(img, sc) -> str:
+    """The hero's name (then its stars). Windows OCR finds nothing in this wide box when the name is one
+    short word ("Rem", live 2026-12-24): then it's read again as dark text on light with a margin round it."""
+    import numpy as np
+    part, scale = _crop(img, sc.box(HERO)), max(1.0, 1.5 / sc.s)
+    text = " ".join(line.text for line in ocr.read(part, scale=scale))
+    if part.size == 0 or re.search(r"\w\w", text):
+        return text
+    gray = np.pad(255 - part.min(axis=2), sc(20), constant_values=255)
+    return " ".join(line.text for line in ocr.read(np.repeat(gray[:, :, None], 3, axis=2), scale=scale)) or text
+
+
 def read_screen(img) -> GearListScreen:
     """Read a BGR capture (numpy array) of the game."""
     h, w = img.shape[:2]
@@ -111,7 +123,7 @@ def read_screen(img) -> GearListScreen:
         screen.covered = True  # a dialog is on top: don't guess what's under it
         screen.dialog = read_change_dialog(img, sc)
         return screen
-    screen.hero = " ".join(line.text for line in ocr.read(_crop(img, sc.box(HERO)), scale=max(1.0, 1.5 / sc.s)))
+    screen.hero = read_hero_name(img, sc)
     screen.slot = _active_tab(img, sc)
     sub = " ".join(line.text for line in ocr.read(_crop(img, sc.box(SUBSTAT1)), scale=max(1.0, 1.5 / sc.s)))
     screen.sorted_by_stat = not re.search(r"\bA[l1I|]{2}\b", sub)

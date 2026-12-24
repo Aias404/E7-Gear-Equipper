@@ -1225,3 +1225,39 @@ def test_server_equip_live_without_a_unit_id_stays_where_the_user_is(save_file, 
     monkeypatch.setattr(equip.Equipper, "start", lambda self: None)
     state.equip_start("u:r1", "live", grab=lambda: (1493, 840, b""), read=lambda img: None, inp=inp)
     assert isinstance(state.equipper, equip.Equipper) and not inp.log
+
+
+def test_a_short_name_on_manage_equipment_is_read_again_dark_on_light(monkeypatch):
+    """Live 2026-12-24: "Rem" read as nothing on every look, so the run gave the hero up."""
+    np = pytest.importorskip("numpy")
+    from e7ge.reader import ocr, watch
+    img, seen = np.zeros((840, 1493, 3), np.uint8), []
+    img[105:131, 111:164] = 255  # the name's white letters
+
+    def read(im, scale=1.0):  # nothing in the plain box; the name once it's dark on light with a margin
+        seen.append(im.shape[:2])
+        dark_on_light = im[0, 0].min() == 255 and im.min() == 0
+        return [ocr.Line("Rem O", (ocr.Word("Rem O", 5, 5, 60, 20),))] if dark_on_light else []
+    monkeypatch.setattr(ocr, "read", read)
+    sc = gearlist._Scale(1493, 840)
+    assert name_is(gearlist.read_hero_name(img, sc), "Rem", more_after=True)
+    assert seen == [(50, 500), (90, 540)]
+    # both readers of the screen use it
+    monkeypatch.setattr(gearlist, "TITLE", (0, 0, 10, 10))
+    monkeypatch.setattr(gearlist, "is_covered", lambda im, sc: False)
+    plain = read
+
+    def with_title(im, scale=1.0):
+        if im.shape[:2] == (10, 10):
+            return [ocr.Line("Manage Equipment", (ocr.Word("Manage Equipment", 0, 0, 9, 9),))]
+        return plain(im, scale)
+    monkeypatch.setattr(ocr, "read", with_title)
+    for part in ("read_sort_popup", "read_details", "read_hero_panel", "read_picks"):
+        monkeypatch.setattr(gearlist, part, lambda *a, **k: None)
+    monkeypatch.setattr(gearlist, "read_cells", lambda *a, **k: [])
+    assert gearlist.read_screen(img).hero == "Rem O"
+    assert watch.LiveReader().read(img)[0].hero == "Rem O"
+    # a name read the first time isn't read again
+    seen.clear()
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: seen.append(1) or [ocr.Line("Aki", (ocr.Word("Aki", 5, 5, 9, 9),))])
+    assert gearlist.read_hero_name(img, sc) == "Aki" and seen == [1]
