@@ -20,8 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from e7ge import appdata, desktop, fribbels, gamedata, moves, remote, scanner, screen, setups
-from e7ge.overview import build_overview, item_summary
+from e7ge import appdata, desktop, fribbels, gamedata, gearscore, moves, remote, scanner, screen, setups
+from e7ge.overview import build_overview, item_summary, reforgeable
 from e7ge.save import Item, Save, default_save_dir, default_save_path, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
 
@@ -277,6 +277,19 @@ class AppState:
             raise ValueError("That hero isn't in your Fribbels optimizer.")
         return {**setups.describe(hero.raw, gamedata.lookup(hero.name), gamedata.artifact_data()),
                 "heroId": hero_id, "own": hero_id in (settings.get("setups") or {})}
+
+    def enhance(self, goal: float) -> dict:
+        """Every piece below +15 with what enhancing it can bring (gearscore.py), for the Enhance page. Numbers
+        come from the latest gear load, else from the Fribbels save, like the overview."""
+        _optimizer()  # says so when numpy is missing
+        scan = scanner.load_scan()
+        save = None if scan else self.save()
+        gear = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)] if scan else save.items if save else []
+        gear = [i for i in gear if i.enhance < 15]
+        listed = [i for i in gear if gearscore.can_forecast(i)]
+        return {"goal": goal, "worth": gearscore.WORTH, "useful": gearscore.ROLES, "leftOut": len(gear) - len(listed),
+                "items": [{**item_summary(i), "storage": i.storage, "roles": gearscore.forecast(i, goal, reforgeable(i))}
+                          for i in listed]}
 
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
     def optimize(self, hero_id: str, form: dict | None) -> dict:
@@ -1058,6 +1071,12 @@ def _make_handler(state: AppState):
                         self._json(state.optimize(str(body.get("heroId") or ""), body.get("form")))
                     except ValueError as e:
                         self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                elif path == "/api/enhance":
+                    goal = self._body_json().get("goal")
+                    if isinstance(goal, bool) or not isinstance(goal, int) or not 0 <= goal <= 200:
+                        self._error("The goal must be a whole number from 0 to 200.", HTTPStatus.UNPROCESSABLE_ENTITY)
+                    else:
+                        self._json(state.enhance(goal))
                 elif path == "/api/optimize/several":
                     self._optimize_several(self._body_json())
                 elif path == "/api/fribbels/path":
