@@ -257,7 +257,9 @@ class AppState:
             if len(items) == 6 and not setups.modded(b):
                 builds.append((b, items))
             else:
-                unusable.append({"name": b.get("name") or hero.name, "key": key or own.get(tuple(b.get("items") or []))})
+                if not setups.modded(b):  # a modded one may share its gear with a build of ours
+                    key = key or own.get(tuple(b.get("items") or []))
+                unusable.append({"name": b.get("name") or hero.name, "key": key})
         shown = {i.id: i for i in [*now, *(i for _, items in builds for i in items)]}
 
         def described(items):

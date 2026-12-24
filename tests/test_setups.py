@@ -174,7 +174,11 @@ def test_a_build_with_modifications_is_left_alone(kise):
     kise.state.set_save_path(kise.path)
     got = kise.optimize()
     assert [b["name"] for b in got["saved"]] == ["Plain"] and got["savedGone"] == [{"name": "Modded", "key": None}]
-    kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": gear_of(got, got["current"]["items"]), "name": None}})
+    build = gear_of(got, got["current"]["items"])
+    kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": build, "name": "Mine"}})
+    got = kise.optimize()
+    assert [b["name"] for b in got["saved"]] == ["Mine"] and got["savedGone"] == [{"name": "Modded", "key": None}]
+    kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": build, "name": None}})
     assert next(h for h in kise.export()["heroes"] if h["id"] == "kise")["builds"] == [modded]
 
 
