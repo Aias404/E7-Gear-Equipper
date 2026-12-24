@@ -325,26 +325,52 @@ def launcher() -> tuple:
     return str(pythonw if pythonw.is_file() else exe), "-m e7ge", str(src)
 
 
-def make_shortcuts(icon: Path) -> list:
-    """Desktop and Start menu shortcuts "E7 Gear Equipper" (through PowerShell's WScript.Shell)."""
+def _make_link(link: Path, icon: Path, extra: str = "") -> None:
+    """A shortcut that starts the app (through PowerShell's WScript.Shell), with `extra` arguments."""
     target, arguments, workdir = launcher()
-    desktop_dir = Path(os.environ.get("USERPROFILE", Path.home())) / "Desktop"
-    start_dir = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    env = {**os.environ, "E7GE_LNK": str(link), "E7GE_TARGET": target, "E7GE_ARGS": f"{arguments} {extra}".strip(),
+           "E7GE_WORKDIR": workdir, "E7GE_ICON": str(icon)}
+    script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:E7GE_LNK); "
+              "$s.TargetPath = $env:E7GE_TARGET; $s.Arguments = $env:E7GE_ARGS; "
+              "$s.WorkingDirectory = $env:E7GE_WORKDIR; $s.IconLocation = $env:E7GE_ICON; "
+              "$s.Description = 'E7 Gear Equipper'; $s.Save()")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env, check=True,
+                   capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _start_menu() -> Path:
+    return Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+def make_shortcuts(icon: Path) -> list:
+    """Desktop and Start menu shortcuts "E7 Gear Equipper"."""
     made = []
-    for folder in (desktop_dir, start_dir):
-        if not folder.is_dir():
-            continue
-        link = folder / f"{TITLE}.lnk"
-        env = {**os.environ, "E7GE_LNK": str(link), "E7GE_TARGET": target, "E7GE_ARGS": arguments,
-               "E7GE_WORKDIR": workdir, "E7GE_ICON": str(icon)}
-        script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:E7GE_LNK); "
-                  "$s.TargetPath = $env:E7GE_TARGET; $s.Arguments = $env:E7GE_ARGS; "
-                  "$s.WorkingDirectory = $env:E7GE_WORKDIR; $s.IconLocation = $env:E7GE_ICON; "
-                  "$s.Description = 'E7 Gear Equipper'; $s.Save()")
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env, check=True,
-                       capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        made.append(link)
+    for folder in (Path(os.environ.get("USERPROFILE", Path.home())) / "Desktop", _start_menu()):
+        if folder.is_dir():
+            _make_link(folder / f"{TITLE}.lnk", icon)
+            made.append(folder / f"{TITLE}.lnk")
     return made
+
+
+def starts_with_windows() -> bool | None:
+    """The app has a shortcut in the Startup folder (None: not on Windows)."""
+    return (_start_menu() / "Startup" / f"{TITLE}.lnk").is_file() if sys.platform == "win32" else None
+
+
+def start_with_windows(on: bool) -> None:
+    """Start the app, minimised, when the user signs in to Windows, so the phone page finds it running."""
+    if sys.platform != "win32":
+        raise RuntimeError("Starting with Windows only works on Windows.")
+    from e7ge import appdata
+    link = _start_menu() / "Startup" / f"{TITLE}.lnk"
+    try:
+        if on:
+            link.parent.mkdir(exist_ok=True)
+            _make_link(link, icon_file(appdata.data_dir()), "serve --minimized")
+        else:
+            link.unlink(missing_ok=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise RuntimeError(f"Windows refused that: {e}") from e
 
 
 def bring_forward(title: str = TITLE) -> bool:
@@ -377,7 +403,7 @@ def stop_runs(state) -> None:
         state.shop_stop()
 
 
-def run(server, url: str, state, data: Path) -> None:
+def run(server, url: str, state, data: Path, minimized: bool = False) -> None:
     """Serve in the background and show the app window until it is closed."""
     import ctypes
     import webview
@@ -388,7 +414,8 @@ def run(server, url: str, state, data: Path) -> None:
         pass
 
     threading.Thread(target=server.serve_forever, name="server", daemon=True).start()
-    main = webview.create_window(TITLE, url, width=1360, height=900, min_size=(900, 600), text_select=True)
+    main = webview.create_window(TITLE, url, width=1360, height=900, min_size=(900, 600), text_select=True,
+                                 minimized=minimized)
     strip = webview.create_window(OVERLAY_TITLE, url + "overlay.html", width=900, height=OVERLAY_HEIGHT, hidden=True,
                           frameless=True, on_top=True, focus=False, background_color="#1b1d24")
     def closed():  # the hidden strip would keep webview.start() (and the server) running

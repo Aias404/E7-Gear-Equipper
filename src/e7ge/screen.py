@@ -410,7 +410,17 @@ class GameProcess:
             return False
         ctypes, wintypes, user32, _ = _win32()
         user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-        return bool(user32.SetForegroundWindow(hwnd))
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        if user32.GetForegroundWindow() != hwnd:
+            # Windows only lets the program with the latest input change the front window, and in a run started
+            # from the phone nobody clicked here: an empty mouse move makes that this app (as PowerToys does).
+            user32.mouse_event(0x0001, 0, 0, 0, 0)
+            user32.SetForegroundWindow(hwnd)
+        return user32.GetForegroundWindow() == hwnd
 
     def kill(self) -> bool:
         """Force quit (Task Manager's End task): no quit question. Asked for by the user, 2026-12-05.

@@ -18,14 +18,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from e7ge import appdata, fribbels, gamedata, moves, scanner, screen
+from e7ge import appdata, desktop, fribbels, gamedata, moves, remote, scanner, screen
 from e7ge.overview import build_overview
 from e7ge.save import Item, Save, default_save_dir, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
 
 _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
+                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                  ".webmanifest": "application/manifest+json"}
 _MAX_UPLOAD = 200 * 1024 * 1024
 EXPORT_NAME = "e7ge-export.json"  # Export to Fribbels: one file, replaced each time
 UNDO_FILE = "undo.json"  # heroKey -> {"slots": {slot: in-game ID or None}, "at": time}: the gear before Equip
@@ -133,6 +134,8 @@ class AppState:
         w, h = screen.game_size(settings)
         ov["gameScreen"] = {"width": w, "height": h}
         ov["autoScan"] = self.auto_status(settings)
+        cfg = settings.get("remote")
+        ov["remote"] = {"url": f"https://{cfg['host']}/" if cfg else None, "startup": desktop.starts_with_windows()}
         from e7ge.chibi import helper
         ov["chibi"] = helper.settings_of(settings)
         from e7ge.chibi import pack as chibi_pack
@@ -534,6 +537,9 @@ class AppState:
                 reader.require()
                 from e7ge.reader import rec
                 rec.ensure_model()
+            if game is None and grab is None:
+                game = self.auto.game if self.auto is not None else screen.GameProcess()
+                game.to_front()  # first: a minimised game has no size to fit
             if grab is None:
                 self.fit_game()
             helper = self._helper()
@@ -544,8 +550,6 @@ class AppState:
                     raise RuntimeError("The shop refresh needs the input layer, which isn't installed.") from e
                 inp = inputs.Input(dry_run=False, presenter=helper)
             from e7ge.scanner import auto as game_start
-            if game is None and grab is None:
-                game = self.auto.game if self.auto is not None else screen.GameProcess()
             run = shoprun.ShopRun(want, budget, inp, grab=grab, read=read, save_dir=self._run_dir("shop"),
                                   helper=helper, history=appdata.data_dir() / shoprun.HISTORY, game=game,
                                   start_game=lambda: game_start.start_game(appdata.load_settings()),
@@ -555,6 +559,18 @@ class AppState:
                 self.shop = run
                 run.start()
         return self.shop_status()
+
+    # --- the phone page (remote.py) ---
+    def remote_enable(self, on: bool, port: int) -> dict:
+        cfg = remote.turn_on(port) if on else None
+        settings = appdata.load_settings()
+        settings.pop("remote", None)  # off: from here on no request from outside is answered
+        if cfg:
+            settings["remote"] = cfg
+        appdata.save_settings(settings)
+        if not on:
+            remote.turn_off(port)
+        return self.overview()
 
     def shop_stop(self) -> dict:
         self._stop_run("shop")
@@ -643,6 +659,7 @@ def _make_handler(state: AppState):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache)
+            self.send_header("X-Frame-Options", "DENY")  # no other site may lay its page over the buttons
             self.end_headers()
             self.wfile.write(body)
 
@@ -662,7 +679,11 @@ def _make_handler(state: AppState):
         def _host_ok(self) -> bool:
             # A site rebinding its own name to 127.0.0.1 still sends its own Host (DNS rebinding).
             port = self.server.server_address[1]
+            self.remote = False
             if self.headers.get("Host", "").lower() in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return True
+            if remote.allowed(appdata.load_settings(), self.headers, self.command, self.path.split("?", 1)[0]):
+                self.remote = True  # the owner's phone, through Tailscale
                 return True
             self._error("Unknown host refused.", HTTPStatus.FORBIDDEN)
             return False
@@ -670,7 +691,8 @@ def _make_handler(state: AppState):
         def _same_origin(self) -> bool:
             # Refuse cross-site posts: browsers send Origin on POST.
             origin = self.headers.get("Origin")
-            return origin is None or origin == f"http://{self.headers.get('Host', '')}"
+            scheme = "https" if self.remote else "http"
+            return origin is None or origin == f"{scheme}://{self.headers.get('Host', '')}"
 
         def do_GET(self):
             if not self._host_ok():
@@ -750,7 +772,8 @@ def _make_handler(state: AppState):
                         return
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            name = "index.html" if path in ("/", "") else path.lstrip("/")
+            home = "remote.html" if self.remote else "index.html"
+            name = home if path in ("/", "") else path.lstrip("/")
             if "/" in name or name.startswith("."):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
@@ -874,6 +897,11 @@ def _make_handler(state: AppState):
                     if isinstance(budget, bool) or not isinstance(budget, int):
                         raise ValueError("budget must be a whole number of skystones.")
                     self._json(state.shop_start(want, budget))
+                elif path == "/api/remote":
+                    self._json(state.remote_enable(bool(self._body_json().get("on")), self.server.server_address[1]))
+                elif path == "/api/startup":
+                    desktop.start_with_windows(bool(self._body_json().get("on")))
+                    self._json(state.overview())
                 elif path == "/api/shop/stop":
                     self._json(state.shop_stop())
                 elif path == "/api/shop/resume":

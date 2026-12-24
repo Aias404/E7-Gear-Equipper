@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1320">
+<title>E7 Shop refresh</title>
+<link rel="manifest" href="remote.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<!-- The phone page (remote.py), opened through Tailscale: only the shop refresh, so nothing else of the app's
+     web files can be loaded here. -->
+<style>
+  :root { --bg: #0f1320; --panel: #171c2c; --panel-2: #20263a; --border: #2c344d; --text: #e8e9f1; --muted: #98a0b8;
+    --accent: #deb055; --ok: #4fbf7f; --bad: #e46a6a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.4 system-ui, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; display: grid; gap: 16px;
+    padding: calc(20px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 22px; margin: 0; color: var(--accent); }
+  form { display: grid; gap: 16px; }
+  fieldset { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); margin: 0; padding: 4px 16px; }
+  label { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+  label + label { border-top: 1px solid var(--border); }
+  label small { color: var(--muted); margin-left: auto; }
+  input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--accent); margin: 0; }
+  input[type=number] { width: 110px; margin-left: auto; font: inherit; text-align: right; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  fieldset:disabled { opacity: .6; }
+  button { font: inherit; font-weight: 600; min-height: 56px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); width: 100%; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1b1408; }
+  button#stop { background: var(--bad); border-color: var(--bad); color: #210707; }
+  button:disabled { opacity: .5; }
+  :focus-visible { outline: 2px solid #7fb0ff; outline-offset: 2px; }
+  #run { border-left: 4px solid var(--accent); background: var(--panel); border-radius: 8px; padding: 12px 14px; }
+  #run.ok { border-color: var(--ok); } #run.bad { border-color: var(--bad); }
+  #run p { margin: 0; } #run p + p { margin-top: 6px; }
+  .muted { color: var(--muted); font-size: 15px; margin: 0; }
+  #error { color: var(--bad); margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Secret Shop refresh</h1>
+  <section id="run" role="status" hidden><p id="message"></p><p id="counts"></p></section>
+  <p id="error" role="alert" hidden></p>
+  <form id="form">
+    <fieldset id="options" aria-label="Budget and what to buy">
+      <label>Skystones to spend <input id="budget" type="number" inputmode="numeric" min="3" step="1" required></label>
+      <label><input type="checkbox" name="want" value="covenant"> Covenant Bookmarks <small>184,000 gold</small></label>
+      <label><input type="checkbox" name="want" value="mystic"> Mystic Medals <small>280,000 gold</small></label>
+      <label><input type="checkbox" name="want" value="friendship"> Friendship Points <small>18,000 gold</small></label>
+    </fieldset>
+    <button type="button" id="resume" class="primary" hidden>Resume</button>
+    <button type="submit" id="start" class="primary">Open game and refresh</button>
+    <button type="button" id="stop" hidden>Stop</button>
+  </form>
+  <p class="muted">The PC must be on, awake and unlocked. Moving its mouse stops the run.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const NAMES = { covenant: "Covenant Bookmarks", mystic: "Mystic Medals", friendship: "Friendship Points" };
+const num = (v) => Number(v || 0).toLocaleString("en-US");
+const boxes = [...document.querySelectorAll("input[name=want]")];
+let st = null, sending = false, turn = 0; // turn: an answer asked for before the latest press is old news
+
+const saved = JSON.parse(localStorage.getItem("shop") || "null") || { budget: 90, want: ["covenant", "mystic"] };
+$("budget").value = saved.budget;
+for (const b of boxes) b.checked = saved.want.includes(b.value);
+
+async function call(path, body) {
+  // only the status: a first start may take long (it downloads the reading model)
+  const opts = !body ? { signal: AbortSignal.timeout(10000) } : { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
+  let res;
+  try { res = await fetch(path, { cache: "no-store", ...opts }); }
+  catch { throw Object.assign(new Error("Can't reach the PC. Is it on, and is Tailscale on here?"), { offline: true }); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (res.status === 502 ? "The app isn't open on the PC." : `The PC answered with an error (${res.status}).`));
+  return data;
+}
+function showError(text, from = "press") {
+  $("error").textContent = text; $("error").hidden = !text; $("error").dataset.from = from;
+}
+const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; }; // read aloud once
+
+function render() {
+  const running = !!(st && st.running), busy = running || sending;
+  $("options").disabled = busy;
+  $("start").hidden = running;
+  $("start").disabled = sending;
+  $("start").textContent = sending ? "Starting…" : st && st.canResume ? "Start over" : "Open game and refresh";
+  $("start").className = st && st.canResume ? "" : "primary";
+  $("resume").hidden = busy || !(st && st.canResume);
+  $("stop").hidden = !busy;
+  $("run").hidden = !(st && st.state);
+  if (!st || !st.state) return;
+  const bought = Object.keys(NAMES).filter((k) => (st.bought || {})[k] || (st.want || []).includes(k))
+    .map((k) => `${(st.bought || {})[k] || 0} ${NAMES[k]}`).join(", ");
+  setText("message", st.error || st.message || "");
+  setText("counts", `Spent ${num(st.spent)} of ${num(st.budget)} skystones and ${num(st.goldSpent)} gold. Bought ${bought}.`);
+  $("run").className = running ? "" : st.state === "finished" ? "ok" : "bad";
+}
+async function refresh() {
+  const mine = turn;
+  try {
+    const got = await call("/api/shop/status");
+    if (mine !== turn) return;
+    st = got;
+    if ($("error").dataset.from === "poll") showError("");
+  } catch (e) {
+    if (mine !== turn) return;
+    showError(e.message, "poll");
+  }
+  render();
+}
+async function send(path, body) {
+  const mine = ++turn;
+  sending = path !== "/api/shop/stop";
+  showError("");
+  render();
+  try {
+    const got = await call(path, body);
+    if (mine === turn) st = got;
+  } catch (e) { if (mine === turn) showError(e.message, e.offline ? "poll" : "press"); }
+  if (mine === turn) { sending = false; turn++; render(); }
+}
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (sending) return;
+  const want = boxes.filter((b) => b.checked).map((b) => b.value), budget = Number($("budget").value);
+  if (!want.length) return showError("Tick at least one item to buy.");
+  localStorage.setItem("shop", JSON.stringify({ budget, want }));
+  send("/api/shop/start", { want, budget });
+});
+$("resume").addEventListener("click", () => send("/api/shop/resume", {}));
+$("stop").addEventListener("click", () => send("/api/shop/stop", {}));
+
+(async function poll() {
+  if (!document.hidden && !sending) await refresh();
+  setTimeout(poll, 1500);
+})();
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !sending) refresh(); });
+</script>
+</body>
+</html>

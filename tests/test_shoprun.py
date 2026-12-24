@@ -780,3 +780,23 @@ def test_close_stove_presses_the_x_or_closes_only_visible_ads(monkeypatch):
     assert posted == [(40, 0x00F5, 0, 0)]  # only the button in the ✕'s window, never one in the ad
     posted.clear()
     assert screen.close_stove("close", {3, 9}) == [1, 3] and posted == [(3, 0x0010, 0, 0)]
+
+
+def test_a_run_brings_the_game_forward_itself():
+    """Started from the phone nobody is at the PC to click on the game."""
+    from e7ge.inputs import Stopped
+    world = World(None)
+    inp, fronted = FakeInput(world), []
+    inp.stopped = Stopped("not_in_front")
+    inp.forget_front = lambda: None
+
+    def to_front():
+        fronted.append(1)
+        inp.stopped = None
+        return True
+    world.to_front = to_front
+    t = [0.0]
+    r = shoprun.ShopRun(["covenant"], 3, inp, grab=lambda: None, read=lambda img: None, game=world, clock=lambda: t[0],
+                        sleep=lambda s: t.__setitem__(0, t[0] + s))
+    r._wait_for_game()
+    assert fronted == [1] and r.status()["message"].startswith("Hands off")

@@ -228,7 +228,8 @@ def relaunch(popen=subprocess.Popen) -> None:
     """Start the app again (it waits for this one to free its port)."""
     env = {**os.environ, "E7GE_RESTART": "1",
            "PYINSTALLER_RESET_ENVIRONMENT": "1"}  # a new, independent copy, not a child of this exe's unpacked files
-    cmd = [sys.executable, *sys.argv[1:]] if frozen() else [sys.executable, "-m", "e7ge", *sys.argv[1:]]
+    args = [a for a in sys.argv[1:] if a != "--minimized"]  # started with Windows; this time the user asked for it
+    cmd = [sys.executable, *args] if frozen() else [sys.executable, "-m", "e7ge", *args]
     flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     popen(cmd, env=env, creationflags=flags, close_fds=True)
 
