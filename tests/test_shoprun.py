@@ -505,6 +505,16 @@ def test_the_lobby_settles_and_the_shop_gets_time_to_open():
     r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": True, "shopAt": SHOP_AT}}
     clicks = [t for t in range(20) if shoprun.way_step(r, way, float(t)).kind == "click"]
     assert clicks == [5, 10, 15]
+    other = {**r, "way": {"lobby": False}}
+    way = shoprun.Way()
+    kinds = [shoprun.way_step(other if t < 3 else r, way, float(t)).kind for t in range(9)]
+    assert kinds.index("click") == 8  # a popup in between: it settles again
+    # a quit question from before a screen with text never leads to a tap on a textless moment later
+    way, quit_ = shoprun.Way(), {"kind": "unknown", "cancel": [621, 536], "text": "quit the game?"}
+    text, blank = {"lobby": False, "quiet": False}, {"lobby": False, "quiet": True}
+    steps = [shoprun.way_step({**r, "dialog": d, "way": w}, way, float(t)).what
+             for t, (d, w) in enumerate([(None, text), (quit_, {}), (None, text), (None, blank)])]
+    assert "wake" not in steps
 
 
 def test_taps_on_known_screens_are_counted():
@@ -572,6 +582,10 @@ def test_read_way_finds_the_known_screens(monkeypatch):
         assert shoprun.read_way(img, {})["quiet"]
         m.setattr(ocr, "read_level", lambda im, scales=(): None)  # tilted: not the same as no text
         assert not shoprun.read_way(img, {})["quiet"]
+    said[:] = [("Meruin's Check-In Reward", 200, 60), ("Confirm purchase", 1210, 763)]
+    assert shoprun.read_way(img, {})["tap"] is None
+    said[:] = [("Repair Resources", 1250, 40), ("Tap to", 700, 685)]
+    assert shoprun.read_way(img, {})["loading"]
     said[:] = [("Verifying patch version", 600, 700)]
     assert shoprun.read_way(img, {})["loading"]
     said[:] = [("Meruin's Check-In Reward", 200, 60), ("Confirm", 1210, 763)]

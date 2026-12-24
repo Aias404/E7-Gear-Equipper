@@ -315,7 +315,10 @@ def read_way(img, reading: dict) -> dict:
     for key, what, why in TAPS:
         if at := _phrase(lines, key):
             return {**out, "tap": at, "what": what, "why": why}
-    if _phrase(lines, "checkinreward") and (at := _phrase(lines, "confirm", left=w / 2)):
+    if _phrase(lines, "repairresources"):  # the title screen, its "Tap to Start" not read this time: look again
+        return {**out, "loading": True}
+    confirm = [line for line in lines if shop._letters(line.text) == "confirm"]  # never "Confirm purchase"
+    if _phrase(lines, "checkinreward") and (at := _phrase(confirm, "confirm", left=w / 2)):
         return {**out, "tap": at, "what": "check-in", "why": "Confirm the check-in reward."}
     # OCR reads the label as "Sécrgt Shop" too (live 2026-12-24)
     out["lobby"] = (navigate.menu_icon(img, sc) == "menu" and not (reading.get("title") or "").lstrip().startswith("<")
@@ -349,11 +352,14 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
                         round(d["cancel"][1]))
         return Step("stop", "A dialog the app doesn't know is on screen: stopped without touching it.")
     w = r.get("way") or {}
+    if not w.get("lobby"):
+        way.lobby = None  # it settles again when it comes back
+        way.quit_seen = way.quit_seen and bool(w.get("quiet"))
     if w.get("loading"):
         way.since, way.quit_seen = now, False
         return Step("wait", "The game is loading…")
     if w.get("tap"):
-        way.since, way.quit_seen, way.lobby = now, False, None
+        way.since, way.quit_seen = now, False
         way.taps += 1
         if way.taps > MAX_TAPS:
             return Step("stop", f"Tapped through {MAX_TAPS} title, check-in and popup screens without reaching the "
@@ -375,6 +381,7 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         way.unread += 1
         if way.unread > MAX_SAME:
             return Step("stop", "The lobby shows no Secret Shop button the app can read. Stopped.")
+        way.quit_seen = False
         # a popup may cover the button: Esc, never a tap that could land on it
         return Step("key", "Press Esc: something may cover the lobby's Secret Shop button.", "esc")
     # Nothing to read and Esc found nothing over it: a lobby that hides its buttons. A popup always has text,
@@ -612,7 +619,7 @@ class ShopRun:
                     raise
                 self._inp.forget_front()  # latched: look again
                 if self._close_ads():  # a STOVE window (another one) had the front
-                    started = self._clock()
+                    started, asked = self._clock(), False
             if self._clock() - started > START_TIMEOUT:
                 raise Stop(f"The game window wasn't brought to the front within {START_TIMEOUT:.0f} seconds.")
             if not asked and self._clock() - started > ASK_AFTER:
