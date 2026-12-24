@@ -514,7 +514,7 @@ def test_read_way_finds_the_known_screens(monkeypatch):
     from e7ge.reader import ocr
     img = np.zeros((840, 1493, 3), dtype="uint8")
     said = []
-    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [ocr.Line(t, (ocr.Word(t, x, y, 80, 20),)) for t, x, y in said])
+    monkeypatch.setattr(ocr, "read_level", lambda im, scales=(): [ocr.Line(t, (ocr.Word(t, x, y, 80, 20),)) for t, x, y in said])
     said[:] = [("Repair Resources", 1250, 40), ("Tap to Start", 700, 685)]
     assert shoprun.read_way(img, {})["what"] == "title"
     said[:] = [("Burning Passion Pack 2", 500, 590), ("€3,49", 520, 640), ("X Tap to close", 700, 802)]
@@ -525,3 +525,15 @@ def test_read_way_finds_the_known_screens(monkeypatch):
     said[:] = [("Secret Shop", 20, 413), ("Shop", 1380, 600)]
     w = shoprun.read_way(img, {})
     assert w["tap"] is None and not w["lobby"]  # no menu button in a black picture: not the lobby
+
+
+def test_ocr_reading_taken_as_tilted_is_never_used(monkeypatch):
+    from e7ge.reader import ocr
+    angles = {1.0: -15.4, 1.5: 24.4, 2.0: 0.0}
+
+    async def recognize(img, scale):
+        return [ocr.Line(f"at {scale}", (ocr.Word("x", 0, 0, 1, 1),))], angles[scale]
+    monkeypatch.setattr(ocr, "_recognize", recognize)
+    assert [x.text for x in ocr.read_level(None, scales=(1.5, 1.0, 2.0))] == ["at 2.0"]
+    angles[2.0] = 3.0
+    assert ocr.read_level(None, scales=(1.5, 1.0, 2.0)) == []

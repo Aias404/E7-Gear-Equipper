@@ -281,7 +281,7 @@ def read_way(img, reading: dict) -> dict:
     h, w = img.shape[:2]
     sc = gearlist._Scale(w, h)
     lines = [(shop._letters(line.text), [round((line.x + line.right) / 2), round(line.cy)], line.x)
-             for line in ocr.read(img, scale=max(1.0, 1.5 / sc.s))]
+             for line in ocr.read_level(img, scales=(max(1.0, 1.5 / sc.s), 1.0, 2.0))]  # a tap goes where it read
     out = {"lobby": False, "shopAt": None, "tap": None, "what": None, "why": None}
     for key, what, why in TAPS:
         at = next((at for text, at, _ in lines if key in text), None)
