@@ -47,7 +47,7 @@ const state = {
   equip: null, // equipping one hero: { key, running, seq, frameSeq, st }
   fleet: null, // equipping several heroes: { running, seq, st }
   fleetOff: new Set(stored("fleetOff", [])), // heroes unticked on the "Equip several heroes" page
-  opt: null, // the Optimize page: { key, form, result, busy, error, pick, fromFribbels, own }
+  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, own }
   shop: null, // refreshing the Secret Shop: { running, seq, st }
   shopWant: new Set(stored("shopWant", ["covenant", "mystic"])), // items ticked on the shop page
   shopBudget: stored("shopBudget", 90), // skystones to spend per run
@@ -58,6 +58,7 @@ const state = {
   reforgeLimit: 15, // rows shown; "Show more" adds REFORGE_PAGE
 };
 
+const HERO_PAGES = ["hero", "move", "optimize"]; // their address holds a hero's key
 const $ = (id) => document.getElementById(id);
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -127,6 +128,7 @@ async function load(url = "/api/overview", body, headers) {
 }
 
 function setOverview(data) {
+  const before = state.overview && state.overview.heroes.find((h) => h.key === state.selected);
   state.overview = data;
   const scan = data.scan;
   $("scanInfo").innerHTML = scan
@@ -146,9 +148,14 @@ function setOverview(data) {
   $("menuBadge").title = pending ? [data.moveCount ? `${data.moveCount} moved build(s)` : "", data.keepCount ? `${data.keepCount} piece(s) chosen in this app` : ""].filter(Boolean).join(" and ") + " not exported yet" : "";
   renderUpdateButton(data.update);
   if (!data.heroes.some((h) => h.key === state.selected)) {
-    const first = data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
+    // A hero's key changes when the first gear load finds it in the game: stay on that hero.
+    const same = before && before.heroId && data.heroes.find((h) => h.heroId === before.heroId);
+    const first = same || data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
     state.selected = first ? first.key : null;
-    if (state.route.page === "hero" && state.selected) history.replaceState(null, "", "#/hero/" + encodeURIComponent(state.selected));
+    if (HERO_PAGES.includes(state.route.page) && state.selected) {
+      state.route = { page: same ? state.route.page : "hero", key: state.selected };
+      history.replaceState(null, "", `#/${state.route.page}/${encodeURIComponent(state.selected)}`);
+    }
   }
   if (state.route.page === "hero" && !state.route.key && state.selected) {
     history.replaceState(null, "", "#/hero/" + encodeURIComponent(state.selected));
@@ -641,7 +648,7 @@ function render() {
   else if (state.route.page === "reforge") renderReforge();
   else if (state.route.page === "shop") renderShop();
   else if (state.route.page === "move") renderMove();
-  else if (state.route.page === "optimize") renderOptimize();
+  else if (state.route.page === "optimize") { if (!optShown()) renderOptimize(); } // a redraw would lose edits and the place in the results
   else renderDetail();
 }
 
@@ -653,7 +660,7 @@ function parseRoute() {
 }
 function applyRoute() {
   state.route = parseRoute();
-  if (state.route.key && ["hero", "move", "optimize"].includes(state.route.page)) {
+  if (state.route.key && HERO_PAGES.includes(state.route.page)) {
     state.selected = state.route.key;
     store("selectedKey", state.selected);
   }
@@ -928,10 +935,11 @@ const optNum = (v) => Number(v).toLocaleString("en-US");
 
 // The search runs as the page opens (most take under a tenth of a second) and again on Search, Reset or a column.
 async function searchBuilds(hero, form) {
-  const same = state.opt && state.opt.key === hero.key;
-  const o = state.opt = { key: hero.key, form, result: same ? state.opt.result : null, busy: true, error: null, pick: 0,
+  const same = state.opt && state.opt.heroId === hero.heroId;
+  const o = state.opt = { heroId: hero.heroId, form, result: same ? state.opt.result : null, busy: true, error: null, pick: 0,
     fromFribbels: same && state.opt.fromFribbels, own: !!form };
-  if (form) { store("optimize:" + hero.heroId, form); renderBuilds(); }
+  if (form) store("optimize:" + hero.heroId, form); else renderFilterForm();
+  renderBuilds();
   try {
     const r = await call("/api/optimize", { heroId: hero.heroId, form });
     if (state.opt !== o) return; // a newer search
@@ -948,11 +956,13 @@ async function searchBuilds(hero, form) {
   if (form) renderBuilds(); else renderOptimize(); // the form came with the answer
 }
 
+const optShown = () => !!($("optForm") && state.opt && selectedHero() && state.opt.heroId === selectedHero().heroId);
+
 function renderOptimize() {
   const hero = selectedHero();
   const head = (h, body) => { $("detail").innerHTML = `<div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button>${h}</div>${body}`; };
   if (!hero || !hero.heroId) return head("<h1>Optimize</h1>", `<p class="muted">This hero has no Fribbels hero to plan a build for. Add it on Fribbels' Heroes tab first.</p>`);
-  if (!state.opt || state.opt.key !== hero.key) searchBuilds(hero, stored("optimize:" + hero.heroId, null));
+  if (!state.opt || state.opt.heroId !== hero.heroId) searchBuilds(hero, stored("optimize:" + hero.heroId, null));
   head(`${portrait(hero)}<h1>Optimize ${esc(hero.displayName)}</h1>`, `<form id="optForm"></form><section id="optBuilds"></section>`);
   renderFilterForm();
   renderBuilds();
@@ -975,7 +985,7 @@ function renderFilterForm() {
   if (!f) { box.innerHTML = `<p class="muted">${state.opt && state.opt.busy ? "Searching…" : ""}</p>`; return; }
   while (f.sets.length < 3) f.sets.push([]);
   const sets = [["4 pieces", SETS_4.map((s) => s + "Set")], ["2 pieces", SETS_2.map((s) => s + "Set")]];
-  const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${value ?? ""}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
+  const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${esc(value)}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
   const limit = ([key, label, tip]) => { const [lo, hi] = f.limits[key] || [];
     return `<th scope="row" title="${esc(tip)}">${label}</th><td>${num(`limits.${key}.0`, lo, `Lowest ${OPT_LABEL[key]} allowed`)}</td><td>${num(`limits.${key}.1`, hi, `Highest ${OPT_LABEL[key]} allowed`)}</td>`; };
   const check = (key, label, tip) => `<label title="${tip}"><input type="checkbox" data-opt-check="${key}" ${f[key] ? "checked" : ""}> ${label}</label>`;
@@ -1012,7 +1022,7 @@ function renderBuilds() {
       ? "Filled in from this hero's last search in Fribbels. Not copied: his filters on gear score, CP, skill damage and substat modifications."
       : "No saved search in Fribbels for this hero."}</span>`;
   const r = o.result;
-  if (o.busy && !r) { box.innerHTML = o.form ? `<p class="muted">Searching…</p>` : ""; return; }
+  if (o.busy && (!r || !o.form)) { box.innerHTML = o.form ? `<p class="muted">Searching…</p>` : ""; return; }
   if (o.error) { box.innerHTML = `<div class="read-msg bad">${esc(o.error)}</div>`; return; }
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
   const late = r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
@@ -2020,7 +2030,6 @@ call("/api/equip/status").then((st) => {
 }).catch(() => {});
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
-  if (state.route.page === "optimize") return; // a redraw would lose the place in the results
   if (state.fleet && state.fleet.running) return; // the page polls the run; the list changes as heroes finish
   const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
   if (!document.hidden && state.overview && !$("scanDialog").open && !$("fribbelsDialog").open && !typing) load();

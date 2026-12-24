@@ -148,6 +148,21 @@ def test_taking_back_the_own_piece_another_hero_was_given():
     assert moves.make_keep(save, keeps, "kise", {"Ring": ring.raw}) == []
 
 
+def test_text_in_a_saved_search_is_ignored():
+    q = {**REQUEST, "inputSpdMinLimit": '"><img src=x>', "inputAtkMaxLimit": "9", "inputFilterPriority": "x", "inputHpPriority": "3"}
+    assert opt.Request.from_fribbels(q) == opt.Request.from_fribbels({"inputSpdPriority": 2, "inputPredictReforges": True,
+        "inputAllowEquippedItems": True, "inputOrderedHeroPriority": True})
+
+
+def test_undoing_a_move_keeps_a_created_hero_that_has_a_chosen_build(app):
+    new = {"id": "new", "name": "Aki", "unitId": None, "at": 1, "knownIds": ["aki"], "raw": {"id": None, "name": "Aki", "stars": 6, "equipment": {}}}
+    appdata.save_settings({**appdata.load_settings(), "createdHeroes": [new]})
+    build = {s: str(119 + n) for n, s in enumerate(GEAR_SLOTS)}  # the six free pieces
+    assert app("/api/settings", {"keep": {"heroId": "new", "gear": build}})[0] == 200
+    code, ov = app("/api/settings", {"undoMove": {"heroId": "tama"}})
+    assert [s["item"]["ingameId"] for s in hero(ov, "new")["slots"]] == list(build.values())
+
+
 def test_the_page_offers_every_set():
     page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))

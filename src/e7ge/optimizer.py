@@ -110,6 +110,7 @@ class Request:
     def from_fribbels(cls, q: dict, sort: str = "spd") -> "Request":
         """A search saved on a hero in Fribbels (`optimizationRequest`). Not read: his filters on gear score,
         modifications, CP, skill damage (S1 to S3), upgrades, conversions, score, BS and priority."""
+        q = {k: v for k, v in q.items() if not isinstance(v, str)}  # no filter is text: a save from elsewhere can hold anything
         limits = {}
         for name, (low, high) in FRIBBELS_LIMITS.items():
             lo, hi = q.get(low) or None, q.get(high) or None  # 0 = left empty
@@ -155,7 +156,7 @@ class Request:
                 exclude_heroes=[str(h) for h in d["exclude_heroes"]], min_enhance=number(d["min_enhance"]) or 0,
                 **{k: bool(d[k]) for k in ("reforge", "locked", "equipped", "lower_ranked_only", "keep_current")},
                 sort=known([d["sort"]], STATS + RATINGS, "stat")[0])
-        except (KeyError, TypeError, AttributeError) as e:
+        except (KeyError, TypeError, AttributeError, OverflowError) as e:
             raise ValueError("The search form didn't arrive whole. Reload the page.") from e
         if req.top is None or not 0 < req.top <= 100:
             raise ValueError("Top % must be between 1 and 100.")

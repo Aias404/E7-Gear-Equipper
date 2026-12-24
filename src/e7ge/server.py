@@ -987,7 +987,7 @@ def _make_handler(state: AppState):
             if "undoMove" in body:
                 settings["moves"] = moves.undo_move(settings.get("moves") or [], str(body["undoMove"].get("heroId") or ""))
                 # A hero created only to receive a build goes again when that build goes.
-                targets = {m["targetHeroId"] for m in settings["moves"]}
+                targets = {e[k] for n, k in (("moves", "targetHeroId"), ("keeps", "heroId")) for e in settings.get(n) or []}
                 kept = [c for c in settings.get("createdHeroes") or [] if c["id"] in targets]
                 gone = {c["id"] for c in settings.get("createdHeroes") or []} - {c["id"] for c in kept}
                 settings["createdHeroes"] = kept
@@ -1058,7 +1058,7 @@ def _make_handler(state: AppState):
             hero_id, unit_id = str(keep.get("heroId") or ""), str(keep.get("unitId") or "")
             scan = scanner.load_scan() or {}
             full = state.full_save(settings)
-            if keep.get("gear"):
+            if isinstance(keep.get("gear"), dict) and keep["gear"]:
                 known = {str(d["ingameId"]): d for d in scan.get("items") or [i.raw for i in full.items]
                          if isinstance(d, dict) and d.get("ingameId")}
                 worn = {slot: known.get(str(gid)) for slot, gid in keep["gear"].items()}
