@@ -1007,6 +1007,7 @@ async function searchBuilds(hero, form) {
     o.form = form || r.form;
     o.result = r;
     o.error = r.error || null;
+    if (o.filter) o.pick = "0"; // Filter pressed meanwhile picked a row of the old list
   } catch (err) {
     if (state.opt !== o) return;
     o.result = null; o.error = err.message;
@@ -1243,7 +1244,7 @@ function renderBuilds() {
   const late = o.error || waiting || r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
   const sort = o.form.sort;
   const found = waiting ? `<p class="muted">Searching…</p>` : o.error ? problem : builds.length && o.filter
-    ? `<p class="muted"><b>${fits.length || "None"} of the ${builds.length} builds found</b> ${fits.length === 1 ? "fits" : "fit"} Min and Max. <b>Search</b> looks through all your gear for more that do.${o.busy ? " Searching…" : ""}</p>` : builds.length
+    ? `<p class="muted"><b>${fits.length || "None"} of the ${builds.length} builds found</b> ${fits.length === 1 ? "fits" : "fit"} Min and Max.${out} <b>Search</b> looks for more that do.${o.busy ? " Searching…" : ""}</p>` : builds.length
     ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${out} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
     : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
   if (!fits.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
@@ -1446,7 +1447,7 @@ function optClick(t) {
   }
   if (t.id === "optFilter") { // like Fribbels' Filter button: a Search shows every build again
     const o = state.opt;
-    o.filter = structuredClone(o.form.limits);
+    o.filter = Object.values(o.form.limits).flat().some((v) => v !== null) ? structuredClone(o.form.limits) : null;
     o.own = true;
     store("optimize:" + o.heroId, o.form);
     return renderBuilds();
