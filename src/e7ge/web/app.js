@@ -1263,6 +1263,13 @@ function pickedBuild() {
 const buildGear = (b) => Object.fromEntries(b.items.map((id) => { const i = state.opt.result.items[id]; return [i.gear, i.ingameId]; }));
 const savedLike = (b) => state.opt.result.saved.findIndex((s) => b.items.length === 6 && s.items.every((id) => b.items.includes(id)));
 
+// Who has the piece on in the game right now (the plan can say something else).
+function wornBy(item) {
+  const hero = item.ingameId && state.overview.heroes.find((h) => h.slots.some((s) => s.current && s.current.ingameId === item.ingameId));
+  if (hero) return `<div class="note worn-by" title="${esc(hero.displayName)} has this piece on in the game now, by your latest gear load">${portrait(hero)}<span>Worn by <b>${esc(hero.displayName)}</b></span></div>`;
+  return state.overview.scan && !item.storage ? `<div class="note worn-by" title="This piece is in your inventory, by your latest gear load">Nobody wears it</div>` : "";
+}
+
 function renderBuild() {
   const { result: r, pick } = state.opt, hero = selectedHero(), b = pickedBuild();
   document.querySelectorAll("[data-opt-pick]").forEach((row) => row.classList.toggle("on", row.dataset.optPick === pick));
@@ -1272,8 +1279,8 @@ function renderBuild() {
   const stats = OPT_COLUMNS.map(([k, label, tip]) => { const d = now ? b.stats[k] - now.stats[k] : 0;
     return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${label}</span> <b>${optNum(b.stats[k])}</b>${optDiff(d)}</span>`; }).join("");
   const cards = b.items.map((id) => { const i = r.items[id];
-    const note = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>` : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">${esc(heroLabel(i.ownerId))}'s</span>` : "";
-    return `<section class="slot"><div class="slot-head"><span class="slot-name">${icon("gear", i.gear.toLowerCase(), i.gear)}${esc(i.gear)}</span><span>${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span> ` : ""}${note}</span></div>${itemBlock(i, null)}</section>`; }).join("");
+    const note = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>` : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">Planned for ${esc(heroLabel(i.ownerId))}</span>` : "";
+    return `<section class="slot"><div class="slot-head"><span class="slot-name">${icon("gear", i.gear.toLowerCase(), i.gear)}${esc(i.gear)}</span><span>${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span> ` : ""}${note}</span></div>${itemBlock(i, null)}${wornBy(i)}</section>`; }).join("");
   $("optBuild").innerHTML = `<div class="page-tools opt-chosen"><h2 class="box-title">${pick === "now" ? "Planned now" : saved ? esc(saved.name) : `Build ${Number(pick) + 1}`}</h2>
       <button type="button" id="optUse" class="primary" ${planned ? "disabled" : ""} title="${planned ? "This is the build the hero has planned already" : `Make this ${esc(hero.displayName)}'s planned build in the app. Nothing changes in the game until you press Equip, and nothing in Fribbels until you export.`}">${planned ? "Planned already" : "Use this build"}</button>
       ${b.items.length < 6 ? "" : `<form id="optSave"><input type="text" name="name" maxlength="40" placeholder="${esc(hero.name)}" value="${esc(saved && saved.name)}" aria-label="Name of the saved build" title="A name for this build">
