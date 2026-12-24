@@ -8,6 +8,7 @@ prints hero names and numbers, never gear.
 3. Speed: every search saved in Fribbels, run by our own engine.
 """
 
+import math
 import sys
 import time
 from collections import Counter
@@ -53,7 +54,7 @@ def stats(save, status):
 
 
 def speed(save, status, seconds):
-    took, stopped = [], 0
+    took, stopped, combinations = [], 0, 0
     for hero in save.heroes:
         asked = hero.raw.get("optimizationRequest")
         if not asked or hero.name not in status:
@@ -63,6 +64,7 @@ def speed(save, status, seconds):
         found = opt.search(save, hero.id, status[hero.name], req, seconds=seconds)
         took.append(time.perf_counter() - start)
         stopped += not found.complete
+        combinations += math.prod(found.candidates.values())
         if took[-1] > 2 or not found.complete:
             print(f"  {took[-1]:.1f} s, {'done' if found.complete else 'STOPPED'}: {hero.name}, {req.sets}, {req.limits}, "
                   f"top {req.top}%, {len(found.builds)} builds, items {list(found.candidates.values())}")
@@ -70,11 +72,13 @@ def speed(save, status, seconds):
     if took:
         print(f"Searches: {len(took)}, {stopped} stopped after {seconds:g} s, {sum(t < 1 for t in took)} under 1 s, "
               f"median {took[len(took) // 2]:.2f} s, 9 of 10 within {took[int(len(took) * .9)]:.2f} s, longest {took[-1]:.2f} s")
+        print(f"{combinations:.2e} combinations in {sum(took):.1f} s = {combinations / sum(took):.1e} a second")
 
 
 def main():
     save = saves.load_save(sys.argv[1] if len(sys.argv) > 1 else saves.default_save_path())
-    print(f"{len(save.heroes)} heroes, {len(save.items)} items")
+    print(f"{len(save.heroes)} heroes, {len(save.items)} items, "
+          f"{'compiled inner loop' if opt.native() else 'numpy only (python packaging/native.py compiles the fast one)'}")
     status = {n: h["status"] for n, h in gamedata.hero_data().items() if h.get("status")}
     reforge(save)
     stats(save, status)

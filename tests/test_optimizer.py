@@ -58,7 +58,7 @@ def every_build(save, req):
     for s, n in held.items():
         total = total + (n // opt.pieces(s))[:, None] * unit.set_bonus(s)
     factor = (np.where(held["PenetrationSet"] >= 2, 8 / 7, 1)
-              * (1 + .3 * (held["RageSet"] >= 4) + .1 * (held["TorrentSet"] // 2)))
+              * (1 + .3 * (held["RageSet"] >= 4) + .1 * (held["TorrentSet"] // 2) + .2 * (held["FervorSet"] >= 2)))
     asked = [g for g in req.sets if g]
     ok = np.zeros(len(index), bool)
     for choice in itertools.product(*asked):
@@ -89,8 +89,16 @@ def random_request(r):
     return opt.Request(sets=sets, limits=limits, sort=r.choice(opt.STATS + opt.RATINGS))
 
 
+@pytest.fixture(params=["C", "numpy"])
+def engine(request, monkeypatch):
+    if request.param == "numpy":
+        monkeypatch.setattr(opt, "native", lambda: None)
+    elif not opt.native():
+        pytest.skip("optimizer.c isn't compiled (python packaging/native.py)")
+
+
 @pytest.mark.parametrize("seed", range(40))
-def test_the_search_finds_the_same_builds_as_trying_all(seed, monkeypatch):
+def test_the_search_finds_the_same_builds_as_trying_all(seed, engine, monkeypatch):
     monkeypatch.setattr(opt, "LEAF", 2)  # deep trees, also with little gear
     monkeypatch.setattr(opt, "SEEDS", (2,))
     r = random.Random(seed)
@@ -104,7 +112,7 @@ def test_the_search_finds_the_same_builds_as_trying_all(seed, monkeypatch):
     assert len({tuple(i.id for i in b["items"]) for b in found.builds}) == len(found.builds)
 
 
-def test_two_two_piece_sets_with_two_free_slots_count_what_the_free_slots_complete():
+def test_two_two_piece_sets_with_two_free_slots_count_what_the_free_slots_complete(engine):
     """The trial version missed these: the two free pieces can complete a third set, or double one."""
     save = account(7, 3, ["HealthSet", "ImmunitySet", "CriticalSet"])
     req = opt.Request(sets=[["HealthSet"], ["ImmunitySet"]], sort="hp")
@@ -114,7 +122,7 @@ def test_two_two_piece_sets_with_two_free_slots_count_what_the_free_slots_comple
     assert any(h["HealthSet"] == 4 for h in held) and all(h["HealthSet"] >= 2 <= h["ImmunitySet"] for h in held)
 
 
-def test_the_time_limit_stops_the_search():
+def test_the_time_limit_stops_the_search(engine):
     found = opt.search(account(7, 1), "h", STATUS, opt.Request(), seconds=0)
     assert not found.complete
 

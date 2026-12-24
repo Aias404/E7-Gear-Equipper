@@ -5,18 +5,23 @@ screen reader. Nothing in the app uses it yet: the Optimize page comes next.
 
 How the search works (`search`): weapon + helmet + armor are added up into left halves, necklace + ring +
 boots into right halves, both grouped by which sets they hold, so every pair of groups has fixed set
-bonuses. Each group becomes a tree whose nodes know the most each stat can reach inside, and pairs of nodes
-that can't meet the limits or beat the builds already found are dropped together. The result is exact:
-the same best scores as trying every combination.
+bonuses. What each piece can still reach is known, so combinations that can't meet the limits or beat the
+builds already found are dropped together, without looking at them. `optimizer.c` does that when it is
+compiled (packaging/native.py), about 10 times faster than the numpy way below it (`descend`, a tree per
+group). Both are exact: the same best scores as trying every combination.
 """
 
 from __future__ import annotations
 
+import ctypes
 import itertools
 import math
+import os
+import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -45,7 +50,7 @@ SET_BONUS = {
 }
 FOUR_PIECE = {"AttackSet", "SpeedSet", "DestructionSet", "LifestealSet", "CounterSet", "RageSet", "RevengeSet",
               "InjurySet", "ProtectionSet", "ReversalSet", "RiposteSet", "WarfareSet", "WeakeningSet"}
-DAMAGE_SETS = {"RageSet", "PenetrationSet", "TorrentSet"}
+DAMAGE_SETS = {"RageSet", "PenetrationSet", "TorrentSet", "FervorSet"}
 PENETRATION = (1500 / 300 + 1) / (.85 * 1500 / 300 + 1)  # 15% less defense, on a target with 1500
 
 # Reforging level 85 gear to 90: the new main stat, and what each substat gains by its number of rolls.
@@ -70,6 +75,7 @@ _HP, _ATK, _DEF, _CD, _SPD = (HP, 0, 1), (ATK, 0, 1), (DEF, 1, 1 / 300), (CD, 0,
 _PRODUCT = {
     "ehp": ((_HP, _DEF), False), "hpps": ((_HP, _SPD), False), "ehpps": ((_HP, _DEF, _SPD), False),
     "mcdmg": ((_ATK, _CD), True), "mcdmgps": ((_ATK, _CD, _SPD), True),
+    "dmg": ((_ATK,), True), "dmgps": ((_ATK, _SPD), True),  # and a crit term, see `_Search.tangent`
     "dmgh": (((HP, 0, 1 / 10), _CD), True), "dmgd": (((DEF, 0, 1), _CD), True),
 }
 
@@ -186,7 +192,9 @@ def pieces(set_name: str) -> int:
 def damage_factor(sets) -> float:
     """What the damage sets do to the damage ratings (`sets`: set name -> pieces)."""
     pen = PENETRATION if sets.get("PenetrationSet", 0) > 1 else 1
-    return pen * (1 + (.3 if sets.get("RageSet", 0) > 3 else 0) + sets.get("TorrentSet", 0) // 2 * .1)
+    # Fervor's 20% (one set only) matches Fribbels alone; that it adds up with Rage and Torrent is a guess.
+    return pen * (1 + (.3 if sets.get("RageSet", 0) > 3 else 0) + sets.get("TorrentSet", 0) // 2 * .1
+                  + (.2 if sets.get("FervorSet", 0) > 1 else 0))
 
 
 def measure(name: str, stat, factor):
@@ -342,8 +350,9 @@ class _Search:
         return self.best, True
 
     def restart(self) -> bool:
-        """The first builds to beat came in: the same pass again is much faster with a goal to aim for."""
-        return self.goal is None and self.bar > 0 and self.tangent(self.req.sort, 1, self.centre) is not None
+        """The first builds to beat came in, or much better ones: the same pass goes much faster with sums that
+        aim at them."""
+        return self.bar > (0 if self.goal is None else 1.1 * self.aim if self.req.sort in _PRODUCT else np.inf)
 
     def late(self) -> bool:
         return self.deadline is not None and time.monotonic() > self.deadline
@@ -352,27 +361,29 @@ class _Search:
 
     def pairs(self):
         """Groups of halves by the sets they hold, and which left and right groups go together."""
-        n = len(self.sets) + 1
-        self.groups, counts = [], []
-        for side in (0, 3):
-            groups = {}
-            for combo in itertools.product(*(np.unique(self.kinds[side + k]).tolist() for k in range(3))):
-                groups.setdefault(tuple(sorted(combo)), []).append(combo)
-            self.groups.append(list(groups.values()))
-            counts.append(np.array([np.bincount(g, minlength=n) for g in groups]))
+        one = np.eye(len(self.sets) + 1, dtype=int)
+        self.orders, self.first, counts = [], [], []  # per side: the ways to order kinds over the slots, by group
+        for kinds in (self.kinds[:3], self.kinds[3:]):
+            orders = np.array(list(itertools.product(*(np.unique(k).tolist() for k in kinds))))
+            held, group = np.unique(np.sort(orders, axis=1), axis=0, return_inverse=True)
+            group = group.reshape(-1)
+            self.orders.append(orders[np.argsort(group, kind="stable")])
+            self.first.append(np.append(0, np.cumsum(np.bincount(group))))
+            counts.append(one[held].sum(1))
         both = counts[0][:, None] + counts[1][None]
         ok = np.zeros(both.shape[:2], bool)
         for p in self.patterns:
             ok |= np.logical_and.reduce([both[..., self.sets.index(s) + 1] >= k for s, k in p.items()]
                                         or [np.ones_like(ok)])
         self.left, self.right = np.nonzero(ok)
-        held = both[ok][:, 1:]
-        full = held // np.array([pieces(s) for s in self.sets], int).reshape(1, -1)
-        self.bonus = full @ np.array([self.unit.set_bonus(s) for s in self.sets]).reshape(-1, 8)
-        # Few different set mixes exist, so work the damage factor out once for each.
-        mixes, which = np.unique(full, axis=0, return_inverse=True)
-        self.factor = np.array([damage_factor({s: k * pieces(s) for s, k in zip(self.sets, m)})
-                                for m in mixes.tolist()])[which.reshape(-1)]
+        full = both[ok][:, 1:] // np.array([pieces(s) for s in self.sets], int).reshape(1, -1)
+        # Few different mixes of full sets exist: number them (0 to 3 of each), so each is worked out once.
+        _, first, which = np.unique(full @ 4 ** np.arange(len(self.sets)), return_index=True, return_inverse=True)
+        mixes = full[first]
+        bonus = self.start + mixes @ np.array([self.unit.set_bonus(s) for s in self.sets]).reshape(-1, 8)
+        factor = [damage_factor({s: k * pieces(s) for s, k in zip(self.sets, m)}) for m in mixes.tolist()]
+        self.mixes = np.column_stack([bonus, np.log(factor)])  # stats without gear, log of the damage factor
+        self.mix, self.factor = which, np.array(factor)[which]
 
     # -- bounds --
 
@@ -383,14 +394,23 @@ class _Search:
         if name in STATS:
             row[STATS.index(name)] = 1
             return row, value - .002
-        if name not in _PRODUCT:
-            return None
+        terms, damage = _PRODUCT[name]
         need = math.log(max(value - .002, 1e-9))
-        for i, a, b in _PRODUCT[name][0]:
+        for i, a, b in terms:
             at = max(a + b * centre[i], 1e-9)
             row[i] += b / at
             need -= math.log(at) - b * centre[i] / at
-        row[8] = _PRODUCT[name][1]
+        if name in ("dmg", "dmgps"):
+            # Times 1 + chance * extra crit damage. chance * extra <= t * t / 4 with t = chance * k + extra / k, and
+            # log(1 + t * t / 4) lies below its tangent in t from 3.961 on (there it goes through 0).
+            chance, extra = min(max(centre[CR], 1), 100) / 100, max(centre[CD] / 100 - 1, .01)
+            k = math.sqrt(extra / chance)
+            t = max(2 * math.sqrt(extra * chance), 3.961)
+            slope = t / 2 / (1 + t * t / 4)
+            row[CR] += slope * k / 100
+            row[CD] += slope / k / 100
+            need -= math.log(1 + t * t / 4) - slope * t - slope / k
+        row[8] = damage
         return row, need
 
     def columns(self, centre: np.ndarray):
@@ -401,8 +421,9 @@ class _Search:
         for n, lo in self.lows:
             if n in STATS:
                 need[STATS.index(n)] = lo - .002
-            elif t := self.tangent(n, lo, centre):
-                rows.append(t[0]), need.append(t[1])
+            else:
+                row, least = self.tangent(n, lo, centre)
+                rows.append(row), need.append(least)
         for n, hi in self.highs:
             if n in STATS:
                 rows.append(-np.eye(9)[STATS.index(n)]), need.append(-(hi + 1.0))
@@ -410,19 +431,19 @@ class _Search:
         limits = need > -np.inf
         A, b = rows[limits], need[limits]
         gear = [np.pad(g, ((0, 0), (0, 1))) for g in self.gear]
-        bonus = np.unique(np.column_stack([self.bonus + self.start, np.log(self.factor)]), axis=0)
         spread = np.sqrt(sum((g @ A.T).var(0) for g in gear)) + 1e-9
         goal = self.tangent(self.req.sort, self.bar + 1, centre) if self.bar > 0 else None
+        self.aim = self.bar
         self.goal = goal and goal[0]
         weights = 1 / spread
         if goal:
-            weights = self.multipliers(gear, bonus, goal, A / spread[:, None], b / spread) / spread
+            weights = self.multipliers(gear, self.mixes, goal, A / spread[:, None], b / spread) / spread
         self.centre, self.weights_need = centre, float(weights @ b)
         last = weights @ A + (goal[0] if goal else 0)
         self.W = np.vstack([rows, last])
         self.need = np.append(need, self.weights_need + (goal[1] if goal else 0))
         self.items = [g @ self.W.T for g in gear]
-        self.extra = np.column_stack([self.bonus + self.start, np.log(self.factor)]) @ self.W.T
+        self.extra = (self.mixes @ self.W.T)[self.mix]
         size = sum(abs(p).max(0) for p in self.items) + abs(self.extra).max(0)
         self.slack = 2e-6 * size  # the trees add up in float32
 
@@ -474,13 +495,16 @@ class _Search:
             if not min(map(len, use)):
                 return True
         by_kind = [{k: u[kinds[u] == k] for k in np.unique(kinds[u]).tolist()} for u, kinds in zip(use, self.kinds)]
-        tops = [np.array([max_rows([sum(self.items[side + n][by_kind[side + n][k]].max(0) for n, k in enumerate(c))
-                                    for c in combos if all(k in by_kind[side + n] for n, k in enumerate(c))],
-                                   self.W.shape[0]) for combos in groups])
-                for side, groups in zip((0, 3), self.groups)]
+        # The most each order of kinds can reach, and each group.
+        peak = [np.array([p[kinds[k]].max(0) if k in kinds else np.full(p.shape[1], _NONE)
+                          for k in range(len(self.sets) + 1)]) for p, kinds in zip(self.items, by_kind)]
+        most = [sum(peak[side + n][k] for n, k in enumerate(orders.T)) for side, orders in zip((0, 3), self.orders)]
+        tops = [np.maximum.reduceat(m, first[:-1]) for m, first in zip(most, self.first)]
         alive = np.nonzero(self.good(tops[0][self.left] + tops[1][self.right] + self.extra, self.factor))[0]
         if not len(alive):
             return True
+        if library := native():
+            return self.native_pass(library, by_kind, most, tops, alive)
         trees = []
         for side, mine, other, top in ((0, self.left, self.right, tops[1]), (3, self.right, self.left, tops[0])):
             tree = _Forest(self.W.shape[0])
@@ -493,14 +517,90 @@ class _Search:
                 tree.add(g, *found, self.need > -np.inf)
             if not tree.parts:
                 return True
-            tree.close(len(self.groups[side // 3]))
+            tree.close(len(tops[side // 3]))
             trees.append(tree)
         return self.descend(alive, *trees)
+
+    # -- with the compiled inner loop --
+
+    def native_pass(self, library, by_kind, most, tops, alive) -> bool:
+        """Search the pairs of groups in `alive` with optimizer.c, on every core, the most promising first."""
+        width = len(self.need)
+        numbers = [np.concatenate(list(kinds.values())) for kinds in by_kind]
+        items = [np.ascontiguousarray(p[n], np.float32) for p, n in zip(self.items, numbers)]
+        rows = np.array([[len(kinds.get(k, ())) for k in range(len(self.sets) + 1)] for kinds in by_kind])
+        start = np.array([[sum(len(u) for j, u in kinds.items() if j < k) for k in range(rows.shape[1])]
+                          for kinds in by_kind])
+        extra = np.ascontiguousarray(self.extra, np.float32)
+        reach = (tops[0][self.left[alive]] + tops[1][self.right[alive]] + extra[alive])[:, -1]
+        alive = alive[np.argsort(-reach, kind="stable")]
+        need, stop, lock, failed = np.empty(width, np.float32), ctypes.c_int(0), threading.Lock(), []
+
+        def share():
+            need[:] = np.maximum(self.need - self.slack, _NONE)
+
+        def work(part, parts, jobs, pair):
+            picks, picked = np.empty((ROOM, 6), np.int32), np.empty(ROOM, np.int32)
+
+            def found(count, *_):
+                try:
+                    with lock:
+                        self.offer(picked[:count].astype(int),
+                                   np.column_stack([n[i] for n, i in zip(numbers, picks[:count].T)]))
+                        share()
+                        stop.value |= int(self.restart())
+                except Exception as e:  # noqa: BLE001 - ctypes would only print it
+                    failed.append(e)
+                    stop.value = 1
+            library.search((_FLOATS * 6)(*(_pointer(i, _FLOATS) for i in items)), width, len(jobs),
+                           _pointer(jobs, _INTS), _pointer(pair, _INTS), _pointer(extra, _FLOATS),
+                           _pointer(need, _FLOATS), ctypes.byref(stop), part, parts,
+                           _pointer(picks, _INTS), _pointer(picked, _INTS), ROOM, _FOUND(found))
+
+        share()
+        cores = os.cpu_count() or 1
+        for s in range(0, len(alive), 2000):
+            pair, orders, reach = self.jobs(alive[s:s + 2000], most)
+            ok = np.nonzero(self.good(reach, self.factor[pair]))[0]
+            if not len(ok):
+                continue
+            ok = ok[np.argsort(-reach[ok, -1], kind="stable")]
+            pair, orders = pair[ok].astype(np.int32), orders[ok]
+            jobs = np.stack([start[range(6), orders], rows[range(6), orders]], axis=2).astype(np.int32)
+            threads = [threading.Thread(target=work, args=(n, cores, jobs, pair), daemon=True) for n in range(cores)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(None if self.deadline is None else max(0, self.deadline - time.monotonic()))
+            late = self.late()
+            if late:
+                stop.value = 1
+                for t in threads:
+                    t.join()
+            if failed:
+                raise failed[0]
+            if late:
+                return False
+            if stop.value:  # restart
+                return True
+        return True
+
+    def jobs(self, pairs, most):
+        """Every order of kinds over the six slots in these pairs of groups: (pair, kinds, the most it reaches)."""
+        (a, b), size = (self.left[pairs], self.right[pairs]), [np.diff(first) for first in self.first]
+        count = size[0][a] * size[1][b]
+        at = np.repeat(np.arange(len(pairs)), count)
+        n = np.arange(len(at)) - np.repeat(np.cumsum(count) - count, count)
+        x, y = self.first[0][a][at] + n // size[1][b][at], self.first[1][b][at] + n % size[1][b][at]
+        return pairs[at], np.hstack([self.orders[0][x], self.orders[1][y]]), most[0][x] + most[1][y] + self.extra[pairs[at]]
+
+    # -- without it --
 
     def halves(self, side, group, by_kind, cap, factor):
         """All (columns, item numbers) of one group that can still be part of a wanted build."""
         sums, ids = [np.zeros((0, len(self.need)), np.float32)], [np.zeros((0, 3), np.int32)]
-        for combo in self.groups[side // 3][group]:
+        first = self.first[side // 3]
+        for combo in self.orders[side // 3][first[group]:first[group + 1]].tolist():
             a, b, c = (by_kind[side + n].get(k, ()) for n, k in enumerate(combo))
             if not (len(a) and len(b) and len(c)):
                 continue
@@ -564,7 +664,7 @@ class _Search:
 
     def offer(self, pair, ids):
         """Check these builds exactly and keep the best."""
-        total = self.start + self.bonus[pair] + sum(g[k] for g, k in zip(self.gear, ids.T))
+        total = self.mixes[self.mix[pair], :8] + sum(g[k] for g, k in zip(self.gear, ids.T))
         factor, stat = self.factor[pair], total.T.__getitem__
         score = measure(self.req.sort, stat, factor)
         ok = score > self.bar
@@ -581,8 +681,30 @@ class _Search:
         self.update_need()
 
 
-def max_rows(rows: list, width: int) -> np.ndarray:
-    return np.max(rows, axis=0) if rows else np.full(width, _NONE)
+NATIVE = Path(__file__).with_name("_optimizer.dll" if os.name == "nt" else "_optimizer.so")
+ROOM = 1024  # builds optimizer.c collects before it hands them over
+_FLOATS, _INTS = ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_int)
+_FOUND = ctypes.CFUNCTYPE(None, ctypes.c_int, _INTS, _INTS)
+_library = None
+
+
+def native():
+    """optimizer.c, compiled (packaging/native.py), or None: then numpy does the work."""
+    global _library
+    if _library is None:
+        try:
+            _library = ctypes.CDLL(str(NATIVE))
+            _library.search.restype = None
+            _library.search.argtypes = [
+                ctypes.POINTER(_FLOATS), ctypes.c_int, ctypes.c_int, _INTS, _INTS, _FLOATS, _FLOATS, _INTS,
+                ctypes.c_int, ctypes.c_int, _INTS, _INTS, ctypes.c_int, _FOUND]
+        except OSError:
+            _library = False
+    return _library or None
+
+
+def _pointer(array, kind):
+    return array.ctypes.data_as(kind)
 
 
 class _Forest:

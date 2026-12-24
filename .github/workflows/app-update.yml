@@ -7,7 +7,7 @@ name: App update
 on:
   push:
     branches: [main]
-    paths: ["src/e7ge/**", "packaging/code_pack.py", ".github/workflows/app-update.yml"]
+    paths: ["src/e7ge/**", "packaging/code_pack.py", "packaging/native.py", ".github/workflows/app-update.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,9 @@ jobs:
 
       - name: Stamp the build number
         run: python packaging/code_pack.py stamp
+
+      - name: Compile the gear optimizer's inner loop
+        run: python packaging/native.py
 
       - name: Tests
         run: python -m pytest -q
