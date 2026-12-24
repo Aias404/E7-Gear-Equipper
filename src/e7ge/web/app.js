@@ -1197,14 +1197,15 @@ function renderMany() {
     const note = [r.same ? "planned already" : "", stored ? `${stored} in storage` : "", r.complete ? "" : "stopped early, there may be better"].filter(Boolean).join(", ");
     return `<tr>${name}${by}<td class="by" title="${r.now ? `Planned now: ${optNum(r.now[sort])}` : "No gear planned now"}">${optNum(r.stats[sort])}${r.now ? optDiff(r.stats[sort] - r.now[sort]) : ""}</td>
       <td>${setIcons(r.items)}</td>${OPT_STATS.map(([k]) => `<td>${optNum(r.stats[k])}</td>`).join("")}<td class="many-note muted">${note}</td></tr>`; };
-  const losers = m && m.losers && m.losers.length ? `<div class="note-box">Loses planned gear to these builds: ${m.losers.map((l) => `${esc(heroLabel(l.heroId))} (${l.left} piece${l.left === 1 ? "" : "s"} left)`).join(", ")}. Tick them too to find them new builds.</div>` : "";
+  const losers = m && m.losers && m.losers.length ? `<div class="note-box">Loses planned gear to these builds: ${m.losers.map((l) => `${esc(heroLabel(l.heroId))} (${l.left} piece${l.left === 1 ? "" : "s"} left)`).join(", ")}.${m.losers.some((l) => !m.rows.some((r) => r.heroId === l.heroId)) ? " Tick the others too to find them new builds." : ""}</div>` : "";
   const results = !m ? "" : `
     ${m.error ? `<div class="read-msg bad">${esc(m.error)}</div>` : ""}
     ${busy ? `<p class="muted">Searching… ${m.rows.length} of ${m.total} heroes done.</p>` : ""}
     ${m.stale && m.rows.length ? `<p class="muted">Something may have changed since this search. Search again to use the builds.</p>` : ""}
-    ${m.rows.length ? `<div class="table-wrap opt-results"><table class="reforge-table many"><thead><tr><th>Hero</th><th>Best by</th><th title="The stat it was picked by, and the difference with the build planned now">Result</th><th>Sets</th>
+    ${m.rows.length ? `<div id="manyTable" class="table-wrap opt-results"><table class="reforge-table many"><thead><tr><th>Hero</th><th>Best by</th><th title="The stat it was picked by, and the difference with the build planned now">Result</th><th>Sets</th>
       ${OPT_STATS.map(([, label, tip]) => `<th title="${esc(tip)}">${label}</th>`).join("")}<th></th></tr></thead><tbody>${m.rows.map(row).join("")}</tbody></table></div>` : ""}${losers}`;
   const none = state.overview.heroes.filter((h) => h.heroId && !h.searched && !manyForm(h));
+  const at = $("manyTable") && $("manyTable").scrollTop; // the page redraws every few seconds
   $("detail").innerHTML = `
     <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Optimize several heroes</h1></div>
     <p class="muted">Finds the best build for each ticked hero, starting with the highest in Fribbels' Heroes list. Gear that one hero gets is left alone by the next. The filters are the last search on the hero's Optimize page, or else in Fribbels.</p>
@@ -1219,6 +1220,7 @@ function renderMany() {
       ${portrait(h)} <span class="name">${esc(h.displayName)}</span> <span class="muted" title="Place in Fribbels' Heroes list">#${h.rank}</span></label></li>`).join("")}</ul>`
       : `<div class="empty-note">No hero has filters yet. Search once on a hero's page with <b>Optimize…</b>, or in Fribbels.</div>`}
     ${heroes.length && none.length ? `<p class="note" title="Search once on their page with Optimize…, and they show up here">Without filters, left out: ${none.map((h) => esc(h.displayName)).join(", ")}</p>` : ""}`;
+  if (at && $("manyTable")) $("manyTable").scrollTop = at;
 }
 function tickMany(ids) {
   state.manyOn = new Set(ids);
@@ -1256,7 +1258,8 @@ function sortMany(heroId, sort) {
 }
 async function useMany() {
   const found = state.many.rows.filter((r) => r.stats), ids = new Set(found.map((r) => r.heroId));
-  const keeps = found.filter((r) => !r.same).map((r) => ({ heroId: r.heroId, gear: Object.fromEntries(r.items.map((i) => [i.gear, i.ingameId])) }));
+  const fresh = found.filter((r) => !r.same).length;
+  const keeps = found.map((r) => ({ heroId: r.heroId, gear: Object.fromEntries(r.items.map((i) => [i.gear, i.ingameId])) }));
   try {
     const data = await call("/api/settings", { keeps });
     hideMessage();
@@ -1265,7 +1268,9 @@ async function useMany() {
     store("fleetOff", [...state.fleetOff]);
     go("#/several");
     setOverview(data);
-    showNotice(`${keeps.length} new build${keeps.length === 1 ? "" : "s"} planned. The heroes you optimized are ticked here: press <b>Start</b> to equip them. <b>Export to Fribbels</b> saves the builds there.`);
+    const missing = data.heroes.filter((h) => ids.has(h.heroId) && h.toEquip && !data.toChange.includes(h.key)).map((h) => esc(h.displayName));
+    showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here. <b>Export to Fribbels</b> saves the builds there.${missing.length
+      ? ` Not in this list, because the hero or the gear isn't within reach (not in your gear load, not linked, or in storage): ${missing.join(", ")}.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
 

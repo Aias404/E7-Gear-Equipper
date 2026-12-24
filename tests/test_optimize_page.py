@@ -243,6 +243,25 @@ def test_a_piece_that_goes_back_with_a_dropped_keep(app):
         assert {s["slot"]: s["item"]["ingameId"] for s in hero(ov, r["heroId"])["slots"]} == gear_of(r)
 
 
+@pytest.mark.parametrize("aki_has_gear", (True, False))
+def test_a_build_that_was_moved_away_and_is_taken_back(app, aki_has_gear):
+    if not aki_has_gear:
+        data = account()
+        for i in data["items"][12:18]:
+            i["equippedById"] = None
+        app.path.write_text(json.dumps(data), encoding="utf-8")
+    assert app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "aki"}})[0] == 200
+    form = asdict(opt.Request(sort="hp"))
+    rows, _ = several(app, {"tama": form, "kise": form, "aki": form})
+    assert [gear_of(r) for r in rows] == [TAMA, AKI, FREE]
+    keeps = [{"heroId": r["heroId"], "gear": gear_of(r)} for r in rows]
+    for _ in range(2):  # sent twice: planned already is fine
+        code, ov = app("/api/settings", {"keeps": keeps})
+        assert code == 200
+        for r in rows:
+            assert {s["slot"]: s["item"]["ingameId"] for s in hero(ov, r["heroId"])["slots"]} == gear_of(r)
+
+
 def test_a_duplicate_hero_stays_the_same_copy_with_gear_from_others(app):
     data = account()
     for i in data["items"][6:18]:  # Fribbels' last import: which Kise and which Aki wore what
@@ -253,6 +272,12 @@ def test_a_duplicate_hero_stays_the_same_copy_with_gear_from_others(app):
     ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": AKI}]})[1]
     assert hero(ov, "kise")["unitId"] == "71"
     assert "u:71" in ov["toChange"]
+    # Without a plan in Fribbels the copy that wears most of the build it is.
+    for i in data["items"][6:12]:
+        i["equippedById"] = None
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": {**KISE, "Ring": FREE["Ring"]}}]})[1]
+    assert hero(ov, "kise")["unitId"] == "71"
 
 
 def test_several_builds_are_used_all_or_none(app):

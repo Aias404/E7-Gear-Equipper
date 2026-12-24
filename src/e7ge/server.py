@@ -12,6 +12,7 @@ import socket
 import shutil
 import threading
 import time
+import traceback
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from http import HTTPStatus
@@ -325,9 +326,11 @@ class AppState:
                     out["now"] = opt.build_stats(unit, before[hero.id], req.reforge)
                 req.exclude_heroes = [*req.exclude_heroes, *done]
                 found = opt.search(gear, hero.id, status, req, seconds=SEARCH_SECONDS)
-                kept = opt.search(Save(None, gear.heroes, own), hero.id, status, req).builds  # the planned one, if it fits
-                # Of equally good builds the planned one, else the one that takes the fewest pieces from others.
-                pick = max(kept + found.builds, default=None, key=lambda b: (
+                # Of equally good builds the planned one, else one that takes nothing from other heroes, else the one
+                # that takes the fewest pieces (of the 100 found: often many more are equally good).
+                kept = opt.search(Save(None, gear.heroes, own), hero.id, status, req).builds
+                free = opt.search(gear, hero.id, status, replace(req, equipped=False), keep=1, seconds=SEARCH_SECONDS).builds
+                pick = max(kept + free + found.builds, default=None, key=lambda b: (
                     b["stats"][req.sort], -sum(i.equipped_by_id not in (None, hero.id) for i in b["items"])))
                 if pick is None:
                     raise ValueError(f"Nothing found within {SEARCH_SECONDS} seconds." if not found.complete else
@@ -339,7 +342,7 @@ class AppState:
             items = pick["items"]
             same = pick in kept
             if not same:
-                settings = {**settings, "keeps": moves.add_keep(full, settings, hero.id, {i.gear: i.raw for i in items})}
+                moves.add_keep(full, settings, hero.id, {i.gear: i.raw for i in items})
                 owner = {i.id: i.equipped_by_id for i in moves.planned(full, settings).items}
                 gear = Save(None, gear.heroes, [i if owner.get(i.id) == i.equipped_by_id else
                                                 replace(i, equipped_by_id=owner.get(i.id)) for i in gear.items])
@@ -1121,6 +1124,8 @@ def _make_handler(state: AppState):
                     answer = next(answers, None)
             except ConnectionError:
                 pass  # stopped
+            except (RuntimeError, ValueError):
+                traceback.print_exc()  # the page misses the last line and says so
 
         def _update_settings(self, body: dict):
             settings = state.settings()
@@ -1151,7 +1156,10 @@ def _make_handler(state: AppState):
             if "keeps" in body:  # the builds of `optimize_several`, in its order: all of them or none
                 full, scan = state.full_save(settings), scanner.load_scan() or {}
                 for keep in body["keeps"]:
-                    settings["keeps"] = moves.add_keep(full, settings, str(keep["heroId"]), self._chosen(full, scan, keep["gear"]))
+                    hero_id, gear = str(keep["heroId"]), self._chosen(full, scan, keep["gear"])
+                    now = {i.ingame_id for i in moves.planned(full, settings).items if i.equipped_by_id == hero_id}
+                    if now != {str(d["ingameId"]) for d in gear.values()}:
+                        moves.add_keep(full, settings, hero_id, gear)
             if "undoKeep" in body:
                 settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], str(body["undoKeep"].get("heroId") or ""),
                                                     body["undoKeep"].get("slot") or None)
@@ -1227,7 +1235,7 @@ def _make_handler(state: AppState):
                 worn = {d.get("gear"): d for d in scan.get("items") or []
                         if isinstance(d, dict) and str(d.get("ingameEquippedId") or "") == unit_id}
             slots = keep.get("slots")
-            settings["keeps"] = moves.add_keep(full, settings, hero_id, worn, list(slots) if slots else None)
+            moves.add_keep(full, settings, hero_id, worn, list(slots) if slots else None)
 
         @staticmethod
         def _chosen(full, scan: dict, gear: dict) -> dict:

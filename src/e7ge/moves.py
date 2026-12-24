@@ -306,10 +306,11 @@ def planned(full: Save, settings: dict) -> Save:
     return apply_keeps(apply_moves(full, mv), keeps)
 
 
-def add_keep(full: Save, settings: dict, hero_id: str, worn: dict, slots=None) -> list:
-    """`make_keep` on the plan as it is now: the settings' new `keeps`."""
-    mv, keeps = active(full, settings.get("moves") or [], settings.get("keeps") or [])
-    return make_keep(apply_moves(full, mv), keeps, hero_id, worn, slots)
+def add_keep(full: Save, settings: dict, hero_id: str, worn: dict, slots=None) -> None:
+    """`make_keep` on the plan as it is now, written into `settings`. The moves go with it: a keep that is dropped
+    because its move is done only fits without that move."""
+    settings["moves"], keeps = active(full, settings.get("moves") or [], settings.get("keeps") or [])
+    settings["keeps"] = make_keep(apply_moves(full, settings["moves"]), keeps, hero_id, worn, slots)
 
 
 def valid_keeps(save: Save, keeps: list) -> list:
