@@ -683,7 +683,8 @@ function renderShell() {
 let pressed = 0, owed = false; // when the mouse button went down; a list opened by it never tells when it goes up
 document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && !e.target.closest("select") ? Date.now() : 0; }, true);
 for (const [target, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
-  target.addEventListener(type, () => {
+  target.addEventListener(type, (e) => {
+    if (type === "blur" && e.target !== window) return; // only a field that lost the focus
     pressed = 0;
     if (owed) setTimeout(render); // after the click itself
   }, true);
