@@ -49,10 +49,11 @@ def test_the_phone_gets_its_page_and_the_shop_status(server, allowed_phone):
 
 def test_the_phone_reaches_nothing_else(server, allowed_phone):
     base, _ = server
-    for path in ("/api/overview", "/app.js", "/index.html", "/api/shop/frame.jpg", "/screens/x.png"):
+    for path in ("/api/overview", "/api/equip/status", "/api/fleet/frame.jpg", "/app.js", "/index.html",
+                 "/api/shop/frame.jpg", "/screens/x.png"):
         assert ask(base, path, PHONE)[0] == 403, path
     for path in ("/api/fribbels/open", "/api/fribbels/path", "/api/settings", "/api/remote", "/api/startup",
-                 "/api/equip/start", "/api/shop/status"):
+                 "/api/equip/start", "/api/shop/status", "/api/fleet/heroes", "/api/auto/reload"):
         assert ask(base, path, PHONE, {})[0] == 403, path
 
 
@@ -80,6 +81,26 @@ def test_start_and_stop_from_the_phone(server, allowed_phone, monkeypatch):
     assert ask(base, "/api/shop/start", {**PHONE, "Origin": f"https://{HOST}"}, order)[0] == 200
     assert started == [(["covenant"], 9)]
     assert ask(base, "/api/shop/stop", {**PHONE, "Origin": f"https://{HOST}"}, {})[0] == 200
+
+
+def test_equipping_from_the_phone(server, allowed_phone, monkeypatch):
+    base, state = server
+    slots = [{"status": "in_inventory"}, {"status": "on_other_hero"}, {"status": "equipped"}]
+    monkeypatch.setattr(state, "overview", lambda: {
+        "savePath": "C:\\private", "scan": {"itemCount": 1}, "toChange": ["u:1"],
+        "heroes": [{"key": "u:1", "displayName": "Aki #1", "slots": slots}, {"key": "u:2", "displayName": "Ran", "slots": []}]})
+    assert json.loads(ask(base, "/api/fleet/heroes", PHONE)[1]) == {
+        "loaded": True, "heroes": [{"key": "u:1", "name": "Aki #1", "toEquip": 2}]}
+    assert json.loads(ask(base, "/api/fleet/status", PHONE)[1])["running"] is False
+    asked = []
+    monkeypatch.setattr(state, "fleet_start", lambda keys, open_game: asked.append((keys, open_game)) or {"running": True})
+    monkeypatch.setattr(state, "fleet_resume", lambda open_game: asked.append(open_game) or {"running": True})
+    assert ask(base, "/api/fleet/start", PHONE, {"heroKeys": ["u:1"], "openGame": True})[0] == 200
+    assert ask(base, "/api/fleet/start", body={"heroKeys": ["u:1"]})[0] == 200  # the PC's page
+    assert ask(base, "/api/fleet/resume", PHONE, {"openGame": True})[0] == 200
+    assert ask(base, "/api/fleet/resume", body={})[0] == 200
+    assert asked == [(["u:1"], True), (["u:1"], False), True, False]
+    assert ask(base, "/api/fleet/stop", PHONE, {})[0] == 200
 
 
 class Tailscale:

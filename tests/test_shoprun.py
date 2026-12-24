@@ -442,7 +442,7 @@ def run_world(world, budget=3):
     def sleep(s):
         t[0] += s
     r = shoprun.ShopRun(["covenant"], budget, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
-                        clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: None,
+                        clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: {},
                         read_way=world.way, close_popups=world.close_stove)
     r.run()
     return r, inp
@@ -463,6 +463,66 @@ def test_an_open_shop_is_never_left():
     world.screen = "shop"
     r, _ = run_world(world)
     assert world.started == 0 and world.keys == [] and r.status()["state"] == "finished"
+
+
+def open_game(world, loading=None, stop=None):
+    """An equip run from the phone: only up to a screen the several-heroes run knows."""
+    from types import SimpleNamespace
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    inp, t = WorldInput(world), [0.0]
+    kinds = {"hero": "hero", "gear": "gear_list", "lobby": "lobby"}
+    r = shoprun.OpenGame(inp, loading=loading and (lambda: loading(t[0])), stop=stop,
+                         read_nav=lambda img: SimpleNamespace(kind=kinds.get(world.screen, "unknown")),
+                         grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read, clock=lambda: t[0],
+                         sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, start_game=world.start,
+                         fit=lambda: {}, read_way=world.way, close_popups=world.close_stove)
+    r.run()
+    return r.status(), inp, t[0]
+
+
+def test_an_equip_run_opens_the_game_up_to_the_lobby():
+    world = World(Game([junk()]))
+    st, inp, _ = open_game(world)
+    assert st["state"] == "finished" and world.started == 1 and world.screen == "lobby"
+    assert inp.kinds == ["tap", "button", "tap"] and world.closed == ["x"]  # title, check-in, popup: never the shop
+
+
+def test_an_equip_run_waits_for_the_gear_load_but_not_forever():
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: "capturing" if now < 40 else False)
+    assert st["state"] == "finished" and 40 <= t < 50
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: "capturing")
+    assert st["state"] == "finished" and shoprun.GEAR_WAIT <= t < 2 * shoprun.GEAR_WAIT
+    # a load on its way is waited for: it would overwrite the equips recorded meanwhile
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: "decoding" if now < 150 else False)
+    assert st["state"] == "finished" and 150 <= t < 160
+
+    class Hides(World):  # a lobby left alone hides its buttons after 10 s
+        def way(self, img, reading):
+            self.looks = getattr(self, "looks", 0) + 1
+            if self.screen == "lobby" and self.looks % 20 == 0:
+                self.screen = "quiet"
+            return super().way(img, reading)
+    st, inp, t = open_game(Hides(Game([junk()])), loading=lambda now: "decoding" if now < 200 else False)
+    assert st["state"] == "finished", st["message"]
+    assert inp.kinds.count("dialog") > shoprun.MAX_CANCELS
+
+
+def test_an_equip_run_starts_on_a_known_screen_and_leaves_the_shop():
+    for screen in ("hero", "gear"):
+        world = World(Game([junk()]), open_=True)
+        world.screen = screen
+        st, inp, _ = open_game(world)
+        assert st["state"] == "finished" and inp.kinds == [] and world.keys == []
+
+    class Shop(World):
+        def click(self, x, y):
+            assert (x, y) == (43, 40), "only the back arrow"
+            self.screen = "lobby"
+    world = Shop(Game([junk()]), open_=True)
+    world.screen = "shop"
+    st, inp, _ = open_game(world)
+    assert st["state"] == "finished" and inp.kinds == ["back"]
 
 
 def test_a_lobby_without_a_shop_button_and_an_unknown_dialog_stop():
@@ -800,3 +860,21 @@ def test_a_run_brings_the_game_forward_itself():
                         sleep=lambda s: t.__setitem__(0, t[0] + s))
     r._wait_for_game()
     assert fronted == [1] and r.status()["message"].startswith("Hands off")
+
+
+def test_the_window_is_fitted_once_it_shows():
+    """The game's window can exist before it can be seen: the fit is asked again until it takes."""
+    t, asked = [0.0], []
+
+    class Game:
+        def running(self): return bool(t[0])
+        def to_front(self): return True
+
+    def fit():
+        asked.append(t[0])
+        return {} if len(asked) == 3 else None
+    run = shoprun.ShopRun([], 3, None, clock=lambda: t[0],
+                          sleep=lambda s: t.__setitem__(0, t[0] + s), game=Game(),
+                          start_game=lambda: None, fit=fit)
+    run._open_game()
+    assert len(asked) == 3

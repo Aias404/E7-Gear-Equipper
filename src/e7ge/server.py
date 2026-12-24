@@ -505,12 +505,39 @@ class AppState:
                 "chibi": _helper_status(self.equipper)}
 
     # --- equipping several heroes in a row (reader/navigate.py) ---
-    def fleet_start(self, hero_keys: list | None, grab=None, read=None, read_gear=None, inp=None) -> dict:
-        """Go to each hero in turn and equip it, live. `hero_keys` None: every hero with gear to change."""
+    def fleet_start(self, hero_keys: list | None, grab=None, read=None, read_gear=None, inp=None,
+                    open_game: bool = False) -> dict:
+        """Go to each hero in turn and equip it, live. `hero_keys` None: every hero with gear to change.
+        `open_game` (the phone page): nobody is at the PC, so the run opens the game and gets it ready itself."""
         with self._starting():
-            return self._fleet_start(hero_keys, grab, read, read_gear, inp)
+            return self._fleet_start(hero_keys, grab, read, read_gear, inp, open_game)
 
-    def _fleet_start(self, hero_keys, grab, read, read_gear, inp) -> dict:
+    def _game(self):
+        return self.auto.game if self.auto is not None else screen.GameProcess()
+
+    def _opener(self):
+        """Makes the `shoprun.OpenGame` a run from the phone begins with."""
+        from e7ge.reader import shoprun
+        from e7ge.scanner import auto
+
+        def make(inp, helper, stop):
+            return shoprun.OpenGame(
+                inp, helper=helper, stop=stop, game=self._game(), fit=self.fit_game, close_popups=screen.close_stove,
+                start_game=lambda: auto.start_game(appdata.load_settings()), save_dir=self._run_dir("open"),
+                loading=lambda: self.auto is not None and self.auto.state in (auto.WAITING, auto.CAPTURING, auto.DECODING)
+                and self.auto.state)
+        return make
+
+    def fleet_heroes(self) -> dict:
+        """What the phone page lists: the heroes with gear to change (as on the PC's page), and nothing else."""
+        ov = self.overview()
+        by_key = {h["key"]: h for h in ov["heroes"]}
+        return {"loaded": bool(ov["scan"]), "heroes": [
+            {"key": k, "name": by_key[k]["displayName"],
+             "toEquip": sum(s["status"] in ("on_other_hero", "in_inventory") for s in by_key[k]["slots"])}
+            for k in ov["toChange"]]}
+
+    def _fleet_start(self, hero_keys, grab, read, read_gear, inp, open_game) -> dict:
         from e7ge import reader
         if read is None:
             reader.require()
@@ -525,6 +552,8 @@ class AppState:
         for key in hero_keys:
             if not self.hero_context(key).hero.get("unitId"):
                 raise ValueError(f"{key} isn't in the latest scan, so the app can't find it in the game.")
+        if open_game:
+            self._game().to_front()  # first: a minimised game has no size to fit
         if grab is None:
             self.fit_game()
         helper = self._helper()
@@ -543,6 +572,7 @@ class AppState:
         nav_read = read or (lambda img: navigate.read_nav(img, read_gear))
         fleet = navigate.Fleet(hero_keys, self.hero_context, make, inp, grab=grab, read=nav_read,
                                save_dir=self._run_dir("fleet"), helper=helper)
+        fleet.opener = self._opener() if open_game else None
         with self._launch():
             self.fleet = fleet
             fleet.start()
@@ -552,12 +582,13 @@ class AppState:
         self._stop_run("fleet")
         return self.fleet_status()
 
-    def fleet_resume(self) -> dict:
+    def fleet_resume(self, open_game: bool = False) -> dict:
         """Go on with the last several-heroes run, from the hero it stopped on."""
         with self._starting():
             if self.fleet is None:
                 raise ValueError("There's no stopped run to resume.")
             with self._launch(keep=self.fleet):
+                self.fleet.opener = self._opener() if open_game else None
                 self.fleet.resume()
         return self.fleet_status()
 
@@ -583,7 +614,7 @@ class AppState:
                 from e7ge.reader import rec
                 rec.ensure_model()
             if game is None and grab is None:
-                game = self.auto.game if self.auto is not None else screen.GameProcess()
+                game = self._game()
                 game.to_front()  # first: a minimised game has no size to fit
             if grab is None:
                 self.fit_game()
@@ -781,6 +812,9 @@ def _make_handler(state: AppState):
             if path == "/api/fleet/status":
                 self._json(state.fleet_status())
                 return
+            if path == "/api/fleet/heroes":
+                self._json(state.fleet_heroes())
+                return
             if path == "/api/shop/status":
                 self._json(state.shop_status())
                 return
@@ -935,11 +969,11 @@ def _make_handler(state: AppState):
                     keys = body.get("heroKeys")
                     if keys is not None and not (isinstance(keys, list) and all(isinstance(k, str) for k in keys)):
                         raise ValueError("heroKeys must be a list of hero keys.")
-                    self._json(state.fleet_start(keys))
+                    self._json(state.fleet_start(keys, open_game=bool(body.get("openGame"))))
                 elif path == "/api/fleet/stop":
                     self._json(state.fleet_stop())
                 elif path == "/api/fleet/resume":
-                    self._json(state.fleet_resume())
+                    self._json(state.fleet_resume(open_game=bool(self._body_json().get("openGame"))))
                 elif path == "/api/shop/start":
                     body = self._body_json()
                     want, budget = body.get("want"), body.get("budget")

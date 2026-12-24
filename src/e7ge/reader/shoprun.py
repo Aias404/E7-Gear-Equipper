@@ -51,7 +51,7 @@ class Step:
     kind: str  # click / scroll / key / wait / stop (a check failed) / finish (budget, gold or skystones used up)
     why: str
     what: str = ""  # buy / confirm-buy / refresh / confirm-refresh / shop-button / wake / cancel-quit / title /
-    # close-popup / check-in (click),
+    # close-popup / check-in / back (click),
     # up / down (scroll), esc (key)
     x: int | None = None
     y: int | None = None
@@ -267,6 +267,7 @@ MAX_TAPS = 15  # taps on known screens (title, check-in, popups) before giving u
 LOBBY_SETTLE = 3.0  # seconds a lobby is on screen before the first click: STOVE's ad opens ~1 s after it
 SHOP_CLICKS = 24  # clicks (SHOP_WAIT apart, 2 minutes): the lobby can ignore them for a while (live 2026-12-24)
 SHOP_WAIT = 5.0  # seconds the shop gets to open before the button is clicked again (2.5 s live)
+GEAR_WAIT = 60.0  # seconds an equip run waits for the gear load after the login (it comes ~20 s after the lobby)
 TAPS = (("taptostart", "title", "Tap to Start."), ("taptoclose", "close-popup", "Close the popup (Tap to close)."))
 
 
@@ -338,7 +339,7 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
     if way.started is None:
         way.started = way.since = now
     if now - way.started > OPEN_TIMEOUT:
-        return Step("stop", f"Couldn't get to the Secret Shop within {OPEN_TIMEOUT / 60:.0f} minutes. Open it, "
+        return Step("stop", f"Couldn't find the way within {OPEN_TIMEOUT / 60:.0f} minutes. Open the game's lobby, "
                             "then start again.")
     sc = gearlist._Scale(r["width"], r["height"])
     d = r.get("dialog")
@@ -372,7 +373,7 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         if way.lobby is None:
             way.lobby = now + LOBBY_SETTLE
         if now < way.lobby:
-            return Step("wait", "In the lobby. Getting to the Secret Shop…")
+            return Step("wait", "In the lobby…")
         if w.get("shopAt"):
             way.lobby, way.unread = now + SHOP_WAIT, 0
             way.shop_clicks += 1
@@ -393,7 +394,7 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         way.quit_seen, way.since = False, now
         return Step("click", "Tap the lobby so it shows its buttons.", "wake", sc(WAKE_AT[0]), sc(WAKE_AT[1]))
     if now - way.since < ESC_AFTER:
-        return Step("wait", "Getting to the Secret Shop…")
+        return Step("wait", "Finding the way…")
     way.since = now
     return Step("key", "Press Esc to close what's on screen.", "esc")
 
@@ -401,7 +402,7 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
 def click_kind(step: Step) -> str:
     """The chibi's move: a row's Buy is picked, Refresh pressed, a dialog's button slammed (chibi.impact.BODY)."""
     return {"buy": "item", "refresh": "go", "shop-button": "menu", "wake": "tap", "title": "tap",
-            "close-popup": "tap", "check-in": "button"}.get(step.what, "dialog")
+            "close-popup": "tap", "check-in": "button", "back": "back"}.get(step.what, "dialog")
 
 
 class Stop(Exception):
@@ -413,7 +414,7 @@ class ShopRun:
 
     def __init__(self, want, budget: int, inp, grab=None, read=None, save_dir=None, helper=None,
                  clock=time.monotonic, sleep=time.sleep, history=None, game=None, start_game=None, fit=None,
-                 read_way=read_way, close_popups=None):
+                 read_way=read_way, close_popups=None, stop=None):
         from e7ge import screen
         self.st = ShopState(set(want), int(budget))
         # From any screen (phase 4): `game` (screen.GameProcess) is started with `start_game()` when it's
@@ -429,7 +430,7 @@ class ShopRun:
         self._history = history  # path of shop-history.jsonl (None: not kept)
         self._logged = ShopState(set(), 0)  # what the history already holds of this run
         self._lock = threading.Lock()
-        self._stop = threading.Event()
+        self._stop = stop or threading.Event()
         self._thread = None
         self._frame = None
         self._seen_size = (gearlist.REF_W, gearlist.REF_H)
@@ -568,7 +569,10 @@ class ShopRun:
         self._sleep(2)  # the window settles before it's moved
         self._game.to_front()
         if self._fit is not None:
-            self._fit()
+            started = self._clock()
+            while self._fit() is None and self._clock() - started < START_TIMEOUT:  # not visible yet
+                self._check_page()
+                self._sleep(0.5)
 
     def _clear_stove(self, tries: int = 1) -> bool:
         """Close STOVE's ad windows over the game (never clicked), then take the game and the mouse back.
@@ -687,13 +691,7 @@ class ShopRun:
             still()
         self._seen_size = (w, h)
         reading = self._read(img)
-        step = None
-        if self._way is not None and not self._way.arrived:
-            if not reading.get("isShop") and not reading.get("dialog"):
-                reading["way"] = self._read_way(img, reading)
-            step = way_step(reading, self._way, self._clock())
-        if step is None:
-            step = shop_step(reading, self.st)
+        step = self._decide(img, reading)
         self._update(message=step.why)
         with self._lock:
             if step.kind != "wait" or not self._state["log"] or self._state["log"][-1]["why"] != step.why:
@@ -701,6 +699,14 @@ class ShopRun:
         self._show(img, step)
         self._keep(img, reading, step)
         return step
+
+    def _decide(self, img, reading: dict) -> Step:
+        step = None
+        if self._way is not None and not self._way.arrived:
+            if not reading.get("isShop") and not reading.get("dialog"):
+                reading["way"] = self._read_way(img, reading)
+            step = way_step(reading, self._way, self._clock())
+        return step or shop_step(reading, self.st)
 
     def _act(self, step: Step) -> None:
         if step.kind == "click":
@@ -766,6 +772,57 @@ class ShopRun:
                                      bought=dict(st.bought))
         except OSError:
             pass
+
+
+class OpenGame(ShopRun):
+    """The same way in for an equip run started from the phone: starts a closed game and gets past the title,
+    popups and STOVE's ads, up to a screen `navigate.Fleet` finds its way from (the settled lobby, its menu, the
+    hero screen or Manage Equipment). `Fleet` runs it in its own thread (`stop`: the fleet's own event).
+    `loading()`: "capturing" / "decoding" while the app still reads the gear the game sent at login; the run waits
+    for it, because that load would overwrite the equips already recorded in the scan."""
+
+    def __init__(self, inp, loading=None, read_nav=None, **kw):
+        super().__init__((), 0, inp, **kw)
+        from e7ge.reader import navigate
+        self._loading, self._loading_since = loading, None
+        # Manage Equipment itself is read by the fleet
+        self._read_nav = read_nav or (lambda img: navigate.read_nav(img, lambda _: None))
+        self._backs, self._back_at = 0, None
+
+    def _mood(self, name: str) -> None:
+        if name != "cheer":  # nothing is equipped yet
+            super()._mood(name)
+
+    def _decide(self, img, reading: dict) -> Step:
+        from e7ge.reader.navigate import BACK_AT
+        now, kind = self._clock(), self._read_nav(img).kind
+        if kind == "gear_list":  # a dialog on it is the fleet's to judge
+            return self._ready(now)
+        if not reading.get("dialog"):
+            if reading.get("isShop"):  # where a shop run leaves the game
+                if self._back_at is not None and now - self._back_at < SHOP_WAIT:
+                    return Step("wait", "Leaving the Secret Shop…")
+                self._backs, self._back_at = self._backs + 1, now
+                if self._backs > MAX_SAME:
+                    return Step("stop", "The Secret Shop doesn't close. Open the lobby, then start again.")
+                sc = gearlist._Scale(reading["width"], reading["height"])
+                return Step("click", "Leave the Secret Shop.", "back", sc(BACK_AT[0]), sc(BACK_AT[1]))
+            w = reading["way"] = self._read_way(img, reading)
+            if kind in ("hero", "menu") and not w.get("tap") and not w.get("loading"):
+                return self._ready(now)
+        step = way_step(reading, self._way, now)
+        if step.what != "shop-button":
+            return step
+        self._way = Way(now, now, lobby=now)  # settled, nothing over it: far enough, and a gear wait uses up no limits
+        return self._ready(now)
+
+    def _ready(self, now: float) -> Step:
+        if self._loading is not None and (state := self._loading()):
+            if self._loading_since is None or state == "decoding":  # it's on its way (the decoder has its own timeout)
+                self._loading_since = now
+            if now - self._loading_since < GEAR_WAIT:
+                return Step("wait", "Reading your gear from the game…")
+        return Step("finish", "The game is ready.")
 
 
 def history_totals(path) -> dict:

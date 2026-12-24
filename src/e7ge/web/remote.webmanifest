@@ -1,6 +1,6 @@
 {
-  "name": "E7 Shop refresh",
-  "short_name": "E7 Shop",
+  "name": "E7 Gear Equipper",
+  "short_name": "E7 Gear",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0f1320",

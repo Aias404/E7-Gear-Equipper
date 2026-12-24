@@ -8,6 +8,8 @@ import pytest
 from e7ge import screen
 from test_server import _get, _post, server  # noqa: F401  (the server fixture)
 
+FIT_WINDOW = screen.fit_window  # the real one: conftest stubs it for every test
+
 
 def _read_png(data: bytes):
     """(width, height, RGB rows) from a PNG this module wrote."""
@@ -108,3 +110,56 @@ def test_window_place_keeps_the_window_on_its_monitor():
     x, y, w, h = screen.window_place((1493, 840), (16, 39), (0, 0), (0, 0, 1366, 728))
     assert (x, y) == (0, 0) and w + 16 <= 1366 and h + 39 <= 728 and abs(w / h - 1493 / 840) < 0.01
 
+
+class _FakeUser32:
+    """One game window with an 8/31/8/8 border on a 1920 × 1040 work area."""
+
+    def __init__(self, x, y, w, h, caption=True, restored=None):
+        self.at, self.client, self.moves = (x, y), (w, h), []
+
+        def client_rect(hwnd, ref):
+            ref._obj.right, ref._obj.bottom = self.client
+
+        def window_rect(hwnd, ref):
+            r = ref._obj
+            r.left, r.top = self.at
+            r.right, r.bottom = self.at[0] + self.client[0] + 16, self.at[1] + self.client[1] + 39
+
+        def monitor_info(monitor, ref):
+            ref._obj.rcWork.right, ref._obj.rcWork.bottom = 1920, 1040
+            return 1
+
+        def set_pos(hwnd, after, x, y, w, h, flags):
+            self.at, self.client = (x, y), (w - 16, h - 39)
+            self.moves.append((x, y, w - 16, h - 39))
+
+        self.GetClientRect, self.GetWindowRect, self.SetWindowPos = client_rect, window_rect, set_pos
+        self.GetMonitorInfoW, self.MonitorFromWindow = monitor_info, lambda hwnd, flag: 1
+        self.GetWindowLongW = lambda hwnd, index: 0x00C00000 if caption else 0
+        self.IsZoomed = lambda hwnd: restored is not None
+
+        def show(hwnd, how):  # restores a maximised window
+            self.at, self.client = restored[:2], restored[2:]
+        self.ShowWindow = show
+
+
+@pytest.mark.parametrize("window, moves", [
+    (dict(x=700, y=294, w=1492, h=839), [(412, 162, 1492, 839)]),  # right size, off the bottom (live 2026-12-24)
+    (dict(x=346, y=138, w=1492, h=839), []),  # right size, all on the screen: left alone
+    (dict(x=346, y=138, w=988, h=556), [(346, 138, 1493, 840)]),
+    (dict(x=0, y=300, w=1493, h=840, caption=False), []),  # full screen and maximised keep their place
+    (dict(x=0, y=300, w=1493, h=840, restored=(0, 0, 988, 556)), []),
+    (dict(x=-8, y=-8, w=1920, h=1009, restored=(100, 50, 1493, 840)), [(100, 50, 1493, 840)]),  # maximised: put back
+])
+def test_fit_window_puts_the_whole_window_on_the_screen(monkeypatch, window, moves):
+    import ctypes
+    from ctypes import wintypes
+    user32 = _FakeUser32(**window)
+    before = (user32.at, user32.client)
+    monkeypatch.setattr(screen, "_win32", lambda: (ctypes, wintypes, user32, None))
+    monkeypatch.setattr(screen, "_find", lambda u: 1)
+    monkeypatch.setattr(screen.time, "sleep", lambda s: None)
+    got = FIT_WINDOW(1493, 840)
+    assert user32.moves == moves
+    assert (got["width"], got["height"]) == user32.client and not got["fullScreen"]
+    assert got["changed"] == ((user32.at, user32.client) != before)

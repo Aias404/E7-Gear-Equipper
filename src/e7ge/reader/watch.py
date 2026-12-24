@@ -82,7 +82,7 @@ class LiveReader:
                                                lambda: gearlist.read_change_dialog(img, sc), False)
             return screen, False
         waiting = False
-        screen.hero = self._text("hero", img, gearlist.HERO, sc)
+        screen.hero, _, _ = self._region("hero", img, gearlist.HERO, sc, lambda: gearlist.read_hero_name(img, sc), False)
         screen.slot = gearlist._active_tab(img, sc)
         sub = self._text("substat", img, gearlist.SUBSTAT1, sc)
         screen.sorted_by_stat = not re.search(r"\bA[l1I|]{2}\b", sub)
