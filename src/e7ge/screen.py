@@ -301,8 +301,8 @@ def save_capture(settings: dict, grab=None) -> dict:
 
 
 # --- STOVE popups (Henwei 2026-12-24): at login the Steam client also opens ad windows titled "STOVE"
-# over the game, not in its capture; their banners link to the Smilegate shop, so they are closed like
-# their own title-bar ✕ does (WM_CLOSE), never clicked.
+# over the game, not in its capture; their banners link to the Smilegate shop, so only the ✕'s button is
+# pressed, nothing in the ad itself.
 STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24
 STOVE_X = "StovePanelClose"  # the ad's outer ✕, 40×40 px, a window of its own holding one Button
 
