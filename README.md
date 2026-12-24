@@ -6,6 +6,8 @@ A Windows app for **Epic Seven** (Steam client) that puts the gear planned for y
 
 ![A hero's page: the planned gear, where to find each piece, and the Equip button](docs/images/hero-page.png)
 
+In the app itself you also see the game's own pictures: your heroes on cards, and the chosen hero moving next to its gear. They belong to the game, so the pictures here leave them out.
+
 ## What you need
 
 - Windows 11, with Epic Seven from Steam, in English, in a window.
@@ -41,7 +43,7 @@ The **Equip several** tab lists every hero with gear to put on. Untick the ones 
 - **Reload gear** (Sync tab): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
 - **Reforge** tab: every hero's level 85 gear at +15 that isn't reforged yet, highest-ranked hero first.
 - **Optimizer** tab, **Rank and setup**: all your heroes in rank order, like Fribbels' Heroes tab. Type another number to change a hero's rank: a higher hero gets its gear first. Click a hero to set its artifact with its level, imprint, exclusive equipment and extra stats. They start as what you filled in in Fribbels and count in every number, so make them match the game. Changes are saved as you make them, **Back to Fribbels' setup** and **Back to Fribbels' order** drop them, and **Optimize** in the hero's row goes to its search.
-- **Optimizer** tab, **Find a build**: searches all your gear for the best builds for one hero, like Fribbels' Optimizer tab. Pick the hero from the list at the top, or press **Optimize** on its page. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, and priorities. **Priority** has a slider per stat (-1 to 3, in steps of 0.1): it ranks the gear, and **Search the top %** sets how much of it is searched, so priorities only matter below 100. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear and what changes. **Filter** hides the builds in the list that don't fit the minimum and maximum stats you typed, without a new search, like Fribbels' Filter button. Then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. **Export to Fribbels** saves the build there.
+- **Optimizer** tab, **Find a build**: searches all your gear for the best builds for one hero, like Fribbels' Optimizer tab. Pick the hero from the list at the top, or press **Optimize** on its page. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, and priorities. **Priority** has a slider per stat (-1 to 3, in steps of 0.1): it ranks the gear, and **Search the top %** sets how much of it is searched, so priorities only matter below 100. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear, which hero wears each piece in the game now, and what changes. **Filter** hides the builds in the list that don't fit the minimum and maximum stats you typed, without a new search, like Fribbels' Filter button. Then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. **Export to Fribbels** saves the build there.
   - **Add to plan**: a hero that Fribbels doesn't have (or any hero, without Fribbels) first joins the plan, with the gear it wears now and the lowest rank. Gear worn by heroes outside the plan counts as free, so without Fribbels start by adding all that wear six pieces: pick them from **Add a hero…** under **Rank and setup**. **Remove from plan** there takes a hero off again.
   - **Saved builds**: give a build a name and press **Save build** to keep it for later, as many per hero as you like. They show with a ★ at the top of the results, together with the ones you saved in Fribbels, and you can use, rename or remove them there. A saved build doesn't reserve its gear.
   - Ranks, setups and saved builds go into Fribbels with the next **Export to Fribbels**.
@@ -132,7 +134,7 @@ Start it with `run.bat`. `CLAUDE.md` explains how the app is built, released and
 
 ## License
 
-MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it.
+MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it. The same goes for the game's own pictures (hero art, artifacts, places, items), which come from [E7 Codex](https://e7codex.com) and [CeciliaBot](https://ceciliabot.github.io). Epic Seven and its art belong to Smilegate and Super Creative; this app isn't made or approved by them.
 
 ## Thanks to Fribbels
 

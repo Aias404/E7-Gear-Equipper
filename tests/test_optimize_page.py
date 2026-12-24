@@ -146,6 +146,18 @@ def test_new_gear_from_the_scan_can_be_used(app):
     assert next(i for i in out["items"] if i.get("ingameId") == "555")["equippedById"] == "kise"
 
 
+def test_the_page_can_look_up_who_wears_a_piece(app):
+    """"Worn by" on Find a build matches `items` with what each hero wears in the overview, by in-game ID; the plan
+    can say another hero."""
+    items = [{**i, "id": i["ingameId"], "ingameEquippedId": "7" if i["equippedById"] == "aki" else ""} for i in account()["items"]]
+    appdata.write_json(appdata.SCAN_FILE, {"items": items, "heroes": [{"unitId": "7", "name": "Tamarinne", "stars": 6, "awaken": 6}]})
+    got = app("/api/optimize", {"heroId": "kise", "form": None})[1]
+    ov = json.loads(urllib.request.urlopen(app.url + "/api/overview").read())
+    wearer = {s["current"]["ingameId"]: h["displayName"] for h in ov["heroes"] for s in h["slots"] if s["current"]}
+    assert {wearer.get(got["items"][i]["ingameId"]) for i in got["builds"][0]["items"]} == {"Tamarinne"}
+    assert {got["items"][i]["ownerId"] for i in got["builds"][0]["items"]} == {"aki"}
+
+
 def test_taking_back_the_own_piece_another_hero_was_given():
     """Aki was given Kise's planned ring; choosing that ring for Kise again must take it off Aki."""
     save = parse_save(account())
