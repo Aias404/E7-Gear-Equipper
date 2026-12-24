@@ -1,0 +1,85 @@
+"""Development only: checks the optimizer against a real Fribbels save. Reads the save, changes nothing, and
+prints hero names and numbers, never gear.
+
+    py -3.15 tools/optimizer_check.py [autosave.json] [seconds per search]
+
+1. Reforge prediction: our numbers against the `reforgedStats` Fribbels saved on every item.
+2. Stats: every hero with six planned items, against the stats Fribbels saved on the hero.
+3. Speed: every search saved in Fribbels, run by our own engine.
+"""
+
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from e7ge import gamedata, optimizer as opt, save as saves  # noqa: E402
+
+
+def reforge(save):
+    wrong = checked = 0
+    for item in save.items:
+        his = item.raw.get("reforgedStats")
+        if not his:
+            continue
+        want = Counter({k: his.get(k) or 0 for k in opt.STAT_OF})
+        want[his["mainType"]] += his["mainValue"]
+        checked += 1
+        wrong += +want != +Counter(opt.item_stats(item))
+    print(f"Reforge prediction: {checked - wrong} of {checked} items the same")
+
+
+def stats(save, status):
+    items = {i.id: i for i in save.items}
+    same = near = checked = 0
+    for hero in save.heroes:
+        worn = [items.get(i.get("id")) for i in hero.equipment.values()]
+        if len(worn) < 6 or None in worn or hero.name not in status:
+            continue
+        checked += 1
+        unit = opt.Unit(status[hero.name], hero.raw)
+        off = []
+        for after in (True, False):  # the save doesn't say whether the stats count reforges
+            ours = opt.build_stats(unit, worn, after)
+            off.append({n: (ours[n], hero.raw[n]) for n in opt.STATS + opt.RATINGS if hero.raw.get(n, ours[n]) != ours[n]})
+        off = min(off, key=len)
+        same += not off
+        near += bool(off) and all(abs(a - b) <= 1 for a, b in off.values())
+        if any(abs(a - b) > 1 for a, b in off.values()):
+            print(f"  {hero.name}, {dict(Counter(i.set for i in worn))}: (ours, Fribbels) {off}")
+    print(f"Stats: {same} of {checked} heroes the same, {near} more within 1 (rounding)")
+
+
+def speed(save, status, seconds):
+    took, stopped = [], 0
+    for hero in save.heroes:
+        asked = hero.raw.get("optimizationRequest")
+        if not asked or hero.name not in status:
+            continue
+        req = opt.Request.from_fribbels(asked)
+        start = time.perf_counter()
+        found = opt.search(save, hero.id, status[hero.name], req, seconds=seconds)
+        took.append(time.perf_counter() - start)
+        stopped += not found.complete
+        if took[-1] > 2 or not found.complete:
+            print(f"  {took[-1]:.1f} s, {'done' if found.complete else 'STOPPED'}: {hero.name}, {req.sets}, {req.limits}, "
+                  f"top {req.top}%, {len(found.builds)} builds, items {list(found.candidates.values())}")
+    took.sort()
+    if took:
+        print(f"Searches: {len(took)}, {stopped} stopped after {seconds:g} s, {sum(t < 1 for t in took)} under 1 s, "
+              f"median {took[len(took) // 2]:.2f} s, 9 of 10 within {took[int(len(took) * .9)]:.2f} s, longest {took[-1]:.2f} s")
+
+
+def main():
+    save = saves.load_save(sys.argv[1] if len(sys.argv) > 1 else saves.default_save_path())
+    print(f"{len(save.heroes)} heroes, {len(save.items)} items")
+    status = {n: h["status"] for n, h in gamedata.hero_data().items() if h.get("status")}
+    reforge(save)
+    stats(save, status)
+    speed(save, status, float(sys.argv[2]) if len(sys.argv) > 2 else 5)
+
+
+if __name__ == "__main__":
+    main()

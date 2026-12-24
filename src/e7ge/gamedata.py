@@ -44,7 +44,7 @@ def _cache_dir() -> Path:
 
 
 def hero_data(force: bool = False) -> dict:
-    """name -> {code, element, role, rarity, icon}. Empty when offline with no cache.
+    """name -> {code, element, role, rarity, icon, status}. Empty when offline with no cache.
 
     Downloaded again once a week, or right away (`force`) when a hero isn't in it: a newly
     released hero shows up as soon as Fribbels' repository has it."""
@@ -87,6 +87,7 @@ def _summary(v: dict) -> dict:
         "role": v.get("role") if v.get("role") in ROLES else None,
         "rarity": v.get("rarity"),
         "icon": icon if icon.startswith(RAW_BASE) else None,
+        "status": v.get("calculatedStatus"),  # base stats, for the optimizer
     }
 
 
