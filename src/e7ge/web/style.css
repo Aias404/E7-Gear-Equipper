@@ -325,7 +325,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .opt-tabs { margin: -12px 0 18px; border-bottom: 1px solid var(--border); }
 .opt-tabs ~ .hero-head, #optBand > .hero-head { margin: 0 0 18px; padding: 14px 18px; border-radius: 6px; }
 #optHero { font: 600 22px var(--narrow); padding: 3px 10px; max-width: 100%; background: color-mix(in srgb, var(--bg) 45%, transparent); }
-.hero-meta a { color: var(--text); margin-left: 8px; }
+.hero-meta a { color: var(--text); margin-right: 8px; }
 .ranks { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; }
 .rank-table td { padding: 5px 8px; }
 .rank-table input[type=number] { width: 58px; padding: 3px 6px; font: 600 16px var(--narrow); }
