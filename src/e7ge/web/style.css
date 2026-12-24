@@ -322,11 +322,12 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .rf-more { margin-top: 12px; }
 
 /* ---- Optimize ---- */
-.opt-grid { display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: flex-start; margin-bottom: 14px; }
-.opt-col { flex: 1 1 340px; max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
+.opt-grid { display: flex; flex-wrap: wrap; gap: 14px 72px; align-items: flex-start; margin-bottom: 14px; }
+.opt-col { flex: 0 1 auto; max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
 .opt-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .opt-label { width: 70px; color: var(--muted); }
 .opt-pick select, .opt-chip { padding: 3px 8px; }
+.opt-pick select { width: 170px; }
 .opt-chip { border-color: var(--accent); }
 .opt-checks { display: grid; gap: 4px; margin: 8px 0; }
 .opt-checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
@@ -334,6 +335,17 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .opt-limits th { color: var(--muted); font: 500 15px var(--narrow); text-align: left; padding: 2px 8px 2px 0; }
 .opt-limits td { padding: 2px 4px 2px 0; }
 .opt-limits input[type=number] { width: 70px; padding: 3px 6px; }
+.opt-setup { margin-bottom: 18px; padding: 10px 14px; background: var(--panel); border-radius: 6px; }
+.opt-setup summary { cursor: pointer; }
+.opt-setup b { font: 600 16px var(--narrow); margin-right: 6px; }
+.opt-setup .page-tools { margin-top: 10px; }
+.opt-setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 10px 0; }
+.opt-setup-row .opt-label { display: inline-block; width: auto; }
+.opt-setup-row select { max-width: 260px; padding: 3px 8px; }
+.opt-setup-row input[type=number] { width: 74px; padding: 3px 6px; }
+.opt-gone { margin-bottom: 12px; }
+#optSave { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt-saved .link { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .opt-results { max-height: 380px; overflow: auto; margin-bottom: 16px; }
 .opt-results .reforge-table :is(th, td) { padding: 4px 6px; white-space: nowrap; text-align: right; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
 .opt-results thead { position: sticky; top: 0; background: var(--bg); }

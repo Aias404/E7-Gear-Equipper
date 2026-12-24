@@ -50,7 +50,7 @@ def app(tmp_path):
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
-    post.state = srv.state
+    post.state, post.path = srv.state, path
     yield post
     srv.shutdown()
     srv.server_close()

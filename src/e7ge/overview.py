@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from e7ge import gamedata, moves as build_moves
+from e7ge import gamedata, moves as build_moves, setups
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
 from e7ge.stats import GEAR_SLOTS, format_stat, set_label, stat_label
@@ -200,7 +200,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     if save:
         created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
         created_ids = {c["id"] for c in created}
-        save = build_moves.add_created(save, created)
+        save = setups.apply(build_moves.add_created(save, created), settings)
         active_moves, active_keeps = build_moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
         save = build_moves.apply_moves(save, active_moves)
         save = build_moves.apply_keeps(save, active_keeps)  # pieces kept from the game win over the plan
@@ -336,6 +336,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "iconCode": info.get("code") if info.get("icon") else None,
             "stats": (hero.stats or _own_stats(hero, info, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]))
             if hero else {},
+            "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             "hasBuild": hero is not None,
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "linkOptions": link_options,
