@@ -47,7 +47,7 @@
   <section id="run" role="status" hidden><p id="message"></p><p id="counts"></p></section>
   <p id="error" role="alert" hidden></p>
   <form id="form">
-    <fieldset id="options">
+    <fieldset id="options" aria-label="Budget and what to buy">
       <label>Skystones to spend <input id="budget" type="number" inputmode="numeric" min="3" step="1" required></label>
       <label><input type="checkbox" name="want" value="covenant"> Covenant Bookmarks <small>184,000 gold</small></label>
       <label><input type="checkbox" name="want" value="mystic"> Mystic Medals <small>280,000 gold</small></label>
@@ -71,15 +71,19 @@ $("budget").value = saved.budget;
 for (const b of boxes) b.checked = saved.want.includes(b.value);
 
 async function call(path, body) {
-  const opts = body && { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
+  // only the status: a first start may take long (it downloads the reading model)
+  const opts = !body ? { signal: AbortSignal.timeout(10000) } : { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
   let res;
   try { res = await fetch(path, { cache: "no-store", ...opts }); }
-  catch { throw new Error("Can't reach the PC. Is it on, and is Tailscale on here?"); }
+  catch { throw Object.assign(new Error("Can't reach the PC. Is it on, and is Tailscale on here?"), { offline: true }); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || (res.status === 502 ? "The app isn't open on the PC." : `The PC answered with an error (${res.status}).`));
   return data;
 }
-function showError(text) { $("error").textContent = text; $("error").hidden = !text; }
+function showError(text, from = "press") {
+  $("error").textContent = text; $("error").hidden = !text; $("error").dataset.from = from;
+}
+const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; }; // read aloud once
 
 function render() {
   const running = !!(st && st.running), busy = running || sending;
@@ -94,8 +98,8 @@ function render() {
   if (!st || !st.state) return;
   const bought = Object.keys(NAMES).filter((k) => (st.bought || {})[k] || (st.want || []).includes(k))
     .map((k) => `${(st.bought || {})[k] || 0} ${NAMES[k]}`).join(", ");
-  $("message").textContent = st.error || st.message || "";
-  $("counts").textContent = `Spent ${num(st.spent)} of ${num(st.budget)} skystones and ${num(st.goldSpent)} gold. Bought ${bought}.`;
+  setText("message", st.error || st.message || "");
+  setText("counts", `Spent ${num(st.spent)} of ${num(st.budget)} skystones and ${num(st.goldSpent)} gold. Bought ${bought}.`);
   $("run").className = running ? "" : st.state === "finished" ? "ok" : "bad";
 }
 async function refresh() {
@@ -107,21 +111,19 @@ async function refresh() {
     if ($("error").dataset.from === "poll") showError("");
   } catch (e) {
     if (mine !== turn) return;
-    $("error").dataset.from = "poll";
-    showError(e.message);
+    showError(e.message, "poll");
   }
   render();
 }
 async function send(path, body) {
   const mine = ++turn;
   sending = path !== "/api/shop/stop";
-  $("error").dataset.from = "press";
   showError("");
   render();
   try {
     const got = await call(path, body);
     if (mine === turn) st = got;
-  } catch (e) { if (mine === turn) showError(e.message); }
+  } catch (e) { if (mine === turn) showError(e.message, e.offline ? "poll" : "press"); }
   if (mine === turn) { sending = false; turn++; render(); }
 }
 $("form").addEventListener("submit", (e) => {

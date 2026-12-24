@@ -1420,7 +1420,7 @@ $("detail").addEventListener("change", async (e) => {
   }
   if (e.target.id === "startupToggle") {
     try { state.overview = await call("/api/startup", { on: e.target.checked }); } catch (err) { showMessage(err.message); }
-    return renderSettings();
+    return render();
   }
   if (e.target.id === "autoUpdate") {
     try { state.overview.update = await call("/api/update/auto", { on: e.target.checked }); } catch (err) { showMessage(err.message); }
