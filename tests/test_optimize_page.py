@@ -50,7 +50,7 @@ def app(tmp_path):
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
-    post.state, post.path = srv.state, path
+    post.state, post.path, post.url = srv.state, path, f"http://127.0.0.1:{srv.server_address[1]}"
     yield post
     srv.shutdown()
     srv.server_close()
@@ -167,3 +167,121 @@ def test_the_page_offers_every_set():
     page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
     assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE
+
+
+# --- several heroes in rank order ---
+
+def several(app, forms):
+    req = urllib.request.Request(app.url + "/api/optimize/several", json.dumps({"forms": forms}).encode(), method="POST")
+    with urllib.request.urlopen(req) as r:
+        *rows, end = map(json.loads, r.read().splitlines())
+    return rows, end["losers"]
+
+
+def gear_of(row):
+    return {i["gear"]: i["ingameId"] for i in row["items"]}
+
+
+def ids(first):
+    return {s: str(100 + first + n) for n, s in enumerate(GEAR_SLOTS)}
+
+
+TAMA, KISE, AKI, FREE = ids(1), ids(7), ids(13), ids(19)
+
+
+def test_several_heroes_in_rank_order_leave_each_others_gear_alone(app):
+    # Aki's own old gear is its best, and its filters allow taking it back from Kise, who ranks above.
+    greedy = asdict(opt.Request(sort="hp", lower_ranked_only=False, exclude_heroes=["tama"]))
+    rows, losers = several(app, {"aki": greedy, "kise": None})
+    assert [r["heroId"] for r in rows] == ["kise", "aki"]  # rank, not the order asked in
+    assert gear_of(rows[0]) == AKI and rows[0]["form"]["sort"] == "hp" and not rows[0]["same"]
+    assert rows[0]["stats"]["hp"] > rows[0]["now"]["hp"] and len(rows[0]["items"]) == 6
+    assert gear_of(rows[1]) == FREE and not losers  # but Kise has it by now
+    assert not appdata.load_settings().get("keeps")  # only a search
+
+    keeps = [{"heroId": r["heroId"], "gear": gear_of(r)} for r in rows]
+    code, ov = app("/api/settings", {"keeps": keeps})
+    assert code == 200
+    for hero_id, build in (("kise", AKI), ("aki", FREE)):
+        assert {s["slot"]: s["item"]["ingameId"] for s in hero(ov, hero_id)["slots"]} == build
+    # Once more: nothing beats what they have, so nothing changes.
+    rows, losers = several(app, {"aki": greedy, "kise": None})
+    assert [r["same"] for r in rows] == [True, True] and not losers
+
+
+def test_a_hero_without_a_build_keeps_its_gear_and_the_next_goes_on(app):
+    nothing = asdict(opt.Request(sort="hp", limits={"spd": (9999, None)}))
+    rows, losers = several(app, {"tama": nothing, "kise": asdict(opt.Request(sort="hp", lower_ranked_only=False)), "aki": None})
+    assert "No build fits" in rows[0]["error"] and rows[0]["form"]["sort"] == "hp"
+    assert gear_of(rows[1]) == AKI  # Tama's better gear stays Tama's
+    assert "No filters yet" in rows[2]["error"]
+    assert losers == [{"heroId": "aki", "left": 0}]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        several(app, {"nobody": None})
+    assert e.value.code == 422
+
+
+def test_equally_good_builds_take_the_least_from_others(app):
+    speed = asdict(opt.Request(sort="spd"))  # all gear has the same speed
+    assert several(app, {"kise": speed})[0][0]["same"]  # the planned build stays
+    data = account()
+    for i in data["items"][6:12]:
+        i["equippedById"] = None  # Kise has nothing: free gear before Aki's
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    rows, losers = several(app, {"kise": speed})
+    assert not losers and "now" not in rows[0] and not set(gear_of(rows[0]).values()) & set(AKI.values())
+
+
+def test_a_piece_that_goes_back_with_a_dropped_keep(app):
+    """Aki keeps Kise's planned ring. Kise takes it back, so Aki's own ring is planned for Aki again."""
+    assert app("/api/settings", {"keep": {"heroId": "aki", "gear": {"Ring": KISE["Ring"]}}})[0] == 200
+    own = asdict(opt.Request(sort="hp", equipped=False, exclude_sets=[], top=100))
+    rows, _ = several(app, {"kise": {**own, "equipped": True}, "aki": own})
+    code, ov = app("/api/settings", {"keeps": [{"heroId": r["heroId"], "gear": gear_of(r)} for r in rows if not r["same"]]})
+    assert code == 200
+    for r in rows:
+        assert {s["slot"]: s["item"]["ingameId"] for s in hero(ov, r["heroId"])["slots"]} == gear_of(r)
+
+
+@pytest.mark.parametrize("aki_has_gear", (True, False))
+def test_a_build_that_was_moved_away_and_is_taken_back(app, aki_has_gear):
+    if not aki_has_gear:
+        data = account()
+        for i in data["items"][12:18]:
+            i["equippedById"] = None
+        app.path.write_text(json.dumps(data), encoding="utf-8")
+    assert app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "aki"}})[0] == 200
+    form = asdict(opt.Request(sort="hp"))
+    rows, _ = several(app, {"tama": form, "kise": form, "aki": form})
+    assert [gear_of(r) for r in rows] == [TAMA, AKI, FREE]
+    keeps = [{"heroId": r["heroId"], "gear": gear_of(r)} for r in rows]
+    for _ in range(2):  # sent twice: planned already is fine
+        code, ov = app("/api/settings", {"keeps": keeps})
+        assert code == 200
+        for r in rows:
+            assert {s["slot"]: s["item"]["ingameId"] for s in hero(ov, r["heroId"])["slots"]} == gear_of(r)
+
+
+def test_a_duplicate_hero_stays_the_same_copy_with_gear_from_others(app):
+    data = account()
+    for i in data["items"][6:18]:  # Fribbels' last import: which Kise and which Aki wore what
+        i["ingameEquippedId"] = "71" if i["equippedById"] == "kise" else "81"
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    units = [{"unitId": u, "name": n, "stars": 6, "awaken": 6} for u, n in (("70", "Kise"), ("71", "Kise"), ("81", "Aki"))]
+    appdata.write_json(appdata.SCAN_FILE, {"items": [{**i, "id": i["ingameId"]} for i in data["items"]], "heroes": units})
+    ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": AKI}]})[1]
+    assert hero(ov, "kise")["unitId"] == "71"
+    assert "u:71" in ov["toChange"]
+    # Without a plan in Fribbels the copy that wears most of the build it is.
+    for i in data["items"][6:12]:
+        i["equippedById"] = None
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": {**KISE, "Ring": FREE["Ring"]}}]})[1]
+    assert hero(ov, "kise")["unitId"] == "71"
+
+
+def test_several_builds_are_used_all_or_none(app):
+    good = {"heroId": "kise", "gear": AKI}
+    assert app("/api/settings", {"keeps": [good, {"heroId": "aki", "gear": {"Ring": "999999"}}]})[0] == 422
+    assert app("/api/settings", {"keeps": [good, {}]})[0] == 422
+    assert not appdata.load_settings().get("keeps")

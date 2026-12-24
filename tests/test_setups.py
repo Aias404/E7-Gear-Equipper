@@ -26,6 +26,7 @@ def kise(app, monkeypatch):  # noqa: F811
     gamedata.set_hero_data({n: {**INFO, "code": n[:4]} for n in ("Tamarinne", "Kise", "Aki")})
     monkeypatch.setattr(gamedata, "artifact_data", lambda: ARTIFACTS)
     app.optimize = lambda: app("/api/optimize", {"heroId": "kise", "form": None})[1]
+    app.setup = lambda: app("/api/hero-setup", {"heroId": "kise"})[1]
     app.export = lambda: json.loads(open(app("/api/export/fribbels-save", {})[1]["path"], encoding="utf-8").read())
     return app
 
@@ -46,7 +47,7 @@ def test_the_choices_for_a_hero():
 
 def test_a_setup_changes_the_stats_and_goes_into_fribbels(kise):
     before = kise.optimize()
-    assert before["setup"]["artifact"] is None and not before["setup"]["own"]
+    assert kise.setup()["artifact"] is None and not kise.setup()["own"]
     code, ov = kise("/api/settings", {"setup": FORM})
     assert code == 200 and ov["setupCount"] == 1
     after = kise.optimize()
@@ -54,7 +55,8 @@ def test_a_setup_changes_the_stats_and_goes_into_fribbels(kise):
     was, now = before["current"]["stats"], after["current"]["stats"]
     assert abs(now["atk"] - was["atk"] - (21 * 13 + base[opt.ATK] * .21 + 100) * mult[opt.ATK]) <= 1  # artifact at +30 = 13 times level 0
     assert abs(now["hp"] - was["hp"] - 32 * 13 * mult[opt.HP]) <= 1 and now["spd"] == was["spd"] + 9
-    assert after["setup"]["own"] and after["setup"]["extra"] == {"bonusAtk": 100, "bonusCr": 2.5}
+    assert kise.setup()["own"] and kise.setup()["extra"] == {"bonusAtk": 100, "bonusCr": 2.5}
+    assert hero(ov, "kise")["setup"].items() <= kise.setup().items() and hero(ov, "kise")["setup"]["artifact"] == "Sword"
     assert hero(ov, "kise")["ownStats"] and hero(ov, "kise")["stats"]["spd"] == now["spd"]  # the hero page too
 
     out = kise.export()
@@ -69,7 +71,8 @@ def test_a_setup_changes_the_stats_and_goes_into_fribbels(kise):
 def test_fribbels_setup_again(kise):
     kise("/api/settings", {"setup": FORM})
     code, ov = kise("/api/settings", {"setup": {"heroId": "kise", "reset": True}})
-    assert code == 200 and ov["setupCount"] == 0 and kise.optimize()["setup"]["artifact"] is None
+    assert code == 200 and ov["setupCount"] == 0 and kise.setup()["artifact"] is None
+    assert kise("/api/hero-setup", {"heroId": "gone"})[0] == 422
 
 
 @pytest.mark.parametrize("change, message", [
