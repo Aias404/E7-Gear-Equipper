@@ -980,8 +980,7 @@ def _make_handler(state: AppState):
                 parts = path.split("/")
                 if len(parts) == 4 and parts[2] in pictures.KINDS:
                     if found := pictures.get(parts[2], unquote(parts[3].removesuffix(".png"))):
-                        data, mime, final = found
-                        self._send(data, mime, cache=f"max-age={604800 if final else pictures.RETRY}")
+                        self._send(*found, cache="max-age=604800")
                         return
                 elif len(parts) == 4 and parts[3].endswith(".png"):
                     data = gamedata.icon_bytes(parts[2], parts[3][:-4])

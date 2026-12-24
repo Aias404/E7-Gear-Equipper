@@ -1,3 +1,4 @@
+import gzip
 import json
 import socket
 import threading
@@ -11,10 +12,12 @@ import pytest
 from e7ge import appdata, gamedata, pictures
 
 PNG, JPG, WEBP = b"\x89PNG fake", b"\xff\xd8\xff fake", b"RIFF\0\0\0\0WEBP fake"
-UNITS = [{"id": "c1155_1", "name": "Aki", "pose_webp": "assets/c1155_1/pose.webp"},
+UNITS = [{"id": "c1155_1", "name": "Aki", "pose_webp": "assets/c1155_1/pose.webp",
+          "spine": [{"json": "assets/c1155_1/c1155_1.json"}]},
          {"id": "npc1382", "name": "ruele of light", "pose_webp": "assets/npc1382/pose.webp"},
-         {"id": "c1047", "name": "Kise", "pose_webp": "../../evil.webp"}, "not a hero"]
-ARTIFACTS = [{"id": "art0001", "name": "Rosa Hargana's Cup", "art_lobby": "assets/_artifacts/art0001_l.jpg"}]
+         {"id": "c1047", "name": "Kise", "pose_webp": "../../evil.webp", "spine": [{"json": "../evil.json"}]}, "not a hero"]
+ARTIFACTS = [{"id": "art0001", "name": "Rosa Hargana's Cup", "art_lobby": "assets/_artifacts/art0001_l.jpg",
+              "art_full": "assets/_artifacts/art0001_fu.png"}]
 
 
 @pytest.fixture
@@ -43,25 +46,27 @@ def test_addresses_come_only_from_the_lists(site):
     assert pictures.url_of("art", "c1155") == pictures.CODEX + "assets/c1155_1/pose.webp"
     assert pictures.url_of("art", "c2002") == pictures.CODEX + "assets/npc1382/pose.webp"  # another code: by its name
     assert pictures.url_of("artifact", "Rosa Hargana’s cup") == pictures.CODEX + "assets/_artifacts/art0001_l.jpg"
-    for kind, key in (("art", "c1047"), ("art", "c9999"), ("art", "../x"), ("artifact", ""), ("artifact", "'"),
+    assert pictures.url_of("card", "Rosa Hargana's Cup") == pictures.CODEX + "assets/_artifacts/art0001_fu.png"
+    assert pictures.url_of("rig", "c1155") == pictures.CODEX + "assets/c1155_1/c1155_1.json"
+    assert pictures.url_of("skin", "c1155") == pictures.CODEX + "assets/c1155_1/c1155_1.png"
+    assert pictures.url_of("banner", "c1155") == gamedata.RAW_BASE + "data/cachedimages/c1155_l.png"
+    for kind, key in (("art", "c1047"), ("rig", "c1047"), ("rig", "c2002"), ("banner", "c9999"), ("art", "c9999"), ("art", "../x"), ("artifact", ""), ("artifact", "'"),
                       ("scene", "../shop"), ("item", ""), ("set", "speed")):
         assert pictures.url_of(kind, key) is None
 
 
 def test_pictures_are_downloaded_once_and_keep_their_own_type(site):
-    url = pictures.FIXED["scene"]["shop"]
+    url = pictures.FIXED["scene"]["hero"]
     site.answers |= {url: PNG, pictures.CODEX + "assets/_artifacts/art0001_l.jpg": JPG, pictures.CODEX + "assets/c1155_1/pose.webp": WEBP}
-    assert pictures.get("scene", "shop") == (PNG, "image/png", True) == pictures.get("scene", "shop")
+    assert pictures.get("scene", "hero") == (PNG, "image/png") == pictures.get("scene", "hero")
     assert site.asked == [url]
-    assert pictures.get("art", "c1155") == (WEBP, "image/webp", False)  # no portrait to find the face with: the whole picture
-    n = len(site.asked)
-    assert pictures.get("art", "c1155") and len(site.asked) > n  # and not kept
+    assert pictures.get("art", "c1155") == (WEBP, "image/webp") == pictures.get("art", "c1155")
     site.answers[pictures.FIXED["item"]["gold"]] = b"<html>moved</html>"
     assert pictures.get("item", "gold") is None
-    broken = appdata.data_dir() / "cache" / "icons" / "scene" / "scene-backstreet_bg.png"
+    broken = appdata.data_dir() / "cache" / "icons" / "scene" / "scene-chiefsoffice.png"
     assert broken.is_file()
     broken.write_bytes(b"")
-    assert pictures.get("scene", "shop") == (PNG, "image/png", True)  # a broken file is downloaded again
+    assert pictures.get("scene", "hero") == (PNG, "image/png")  # a broken file is downloaded again
 
 
 def test_the_list_is_asked_for_once_and_an_old_copy_beats_none(site, monkeypatch):
@@ -124,40 +129,72 @@ def test_the_page_can_ask_for_an_artifact_by_name(site, save_file):
 
 
 def test_a_site_that_does_not_answer_is_left_alone_for_a_while(site, monkeypatch):
-    shop, gold = pictures.FIXED["scene"]["shop"], pictures.FIXED["item"]["gold"]
-    assert pictures.get("scene", "sync") is None  # not there: the site itself is fine
-    site.answers |= {shop: urllib.error.URLError("no route"), gold: PNG}
-    assert pictures.get("scene", "shop") is None and site.asked[-1] == shop
+    scene, gold = pictures.FIXED["scene"]["hero"], pictures.FIXED["item"]["gold"]
+    assert pictures.get("emote", "done") is None  # not there: the site itself is fine
+    site.answers |= {scene: urllib.error.URLError("no route"), gold: PNG}
+    assert pictures.get("scene", "hero") is None and site.asked[-1] == scene
     n = len(site.asked)
-    assert pictures.get("scene", "shop") is None and pictures.get("art", "c1155") is None and len(site.asked) == n
+    assert pictures.get("scene", "hero") is None and pictures.get("art", "c1155") is None and len(site.asked) == n
     assert pictures.get("item", "gold")  # another site
-    site.answers[shop] = PNG
+    site.answers[scene] = PNG
     monkeypatch.setattr(pictures, "RETRY", 0)
-    assert pictures.get("scene", "shop") == (PNG, "image/png", True)
+    assert pictures.get("scene", "hero") == (PNG, "image/png")
 
 
-def test_hero_art_is_cut_around_the_face():
-    cv2 = pytest.importorskip("cv2")
-    np = pytest.importorskip("numpy")
-    rng = np.random.default_rng(1)
-    art = np.full((1600, 900, 4), 255, np.uint8)
-    art[..., :3] = cv2.resize(rng.integers(0, 255, (100, 56, 3), np.uint8), (900, 1600), interpolation=cv2.INTER_CUBIC)
-    x, y, size = 600, 500, 240  # the face: tilted and mirrored in the portrait, like the game's
-    turn = cv2.getRotationMatrix2D((x, y), 12, 112 / size) + np.float32([[0, 0, 56 - x], [0, 0, 56 - y]])
-    portrait = cv2.warpAffine(art, turn, (112, 112), flags=cv2.INTER_AREA)[:, ::-1]
-    data = [cv2.imencode(".png", i)[1].tobytes() for i in (art, portrait)]
-    cut = cv2.imdecode(np.frombuffer(pictures._framed(*data), np.uint8), cv2.IMREAD_UNCHANGED)
-    w, h = pictures.CUT[0] * size, pictures.CUT[1] * size
-    scale = cut.shape[1] / w
-    assert cut.shape[1] == 920 and abs(cut.shape[0] - h * scale) < 8
-    spot = art[y - 60:y + 60, x - 60:x + 60, :3]
-    want = cv2.resize(spot, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    _, _, _, at = cv2.minMaxLoc(cv2.matchTemplate(cut[..., :3].copy(), want, cv2.TM_CCOEFF_NORMED))
-    assert abs(at[0] + want.shape[1] / 2 - 460) < 8 and abs(at[1] + want.shape[0] / 2 - pictures.CUT[2] * size * scale) < 8
-    assert cut[cut.shape[0] // 2, -5, 3] == 0  # past the picture's edge: see-through
-    noise = np.full((112, 112, 4), 255, np.uint8)
-    noise[..., :3] = rng.integers(0, 255, (112, 112, 3), np.uint8)
-    assert pictures._framed(data[0], cv2.imencode(".png", noise)[1].tobytes()) is None  # another drawing
-    assert pictures._framed(b"broken", data[1]) is None
-    strip = cv2.imencode(".png", np.full((3, 300, 4), 255, np.uint8))[1].tobytes()
-    assert pictures._framed(strip, data[1]) is None and pictures._framed(data[0], strip) is None  # would take gigabytes
+ATLAS = b"""
+c1155_1.png
+size: 64,32
+format: RGBA8888
+filter: Linear,Linear
+body
+  rotate: true
+  xy: 2, 4
+  size: 10, 20
+  orig: 12, 22
+  offset: 1, 1
+  index: -1
+"""
+
+
+def rig(**idle):
+    square = {"type": "mesh", "uvs": [0, 0, 1, 0, 1, 1], "triangles": [0, 1, 2], "vertices": [0, 0, 10, 0, 10, 10]}
+    weighted = {**square, "vertices": [1, 0, 5, 5, 1, 1, 0, 6, 6, 1, 1, 0, 7, 7, 1]}
+    return {"skeleton": {"spine": "3.8"}, "bones": [{"name": "root"}], "slots": [{"name": "s", "bone": "root", "attachment": "body"}],
+            "skins": [{"name": "default", "attachments": {"s": {"body": square, "arm": weighted}}},
+                      {"name": "angry", "attachments": {"s": {"face": square}}},
+                      {"name": "normal", "attachments": {"s": {"face": weighted}}}],
+            "animations": {"attack": {}, "idle": idle}}
+
+
+def test_a_rig_is_cut_down_to_what_the_page_plays(site):
+    url = pictures.CODEX + "assets/c1155_1/c1155_1"
+    site.answers |= {url + ".json": json.dumps(rig(deform={"default": {"s": {"body": [{"vertices": [1, 2]}]}}})).encode(), url + ".atlas": ATLAS}
+    data, kind = pictures.get("rig", "c1155")
+    got = json.loads(data)
+    assert kind == "application/json" and got["size"] == [64, 32]
+    assert got["regions"] == {"body": [2, 4, 10, 20, 12, 22, 1, 1, True]}
+    assert set(got["shapes"]["s"]) == {"body", "arm", "face"} and len(got["shapes"]["s"]["face"]["vertices"]) == 15  # the normal face
+    assert got["idle"]["deform"]["s"]["body"] == [{"vertices": [1, 2]}]
+    n = len(site.asked)
+    assert pictures.get("rig", "c1155") == (data, kind) and len(site.asked) == n
+    kept = appdata.data_dir() / "cache" / "icons" / "rig" / "rig-c1155"
+    assert gzip.decompress(kept.read_bytes()) == data
+    kept.write_bytes(kept.read_bytes()[:40])
+    assert pictures.get("rig", "c1155") == (data, kind)  # a broken file is downloaded again
+
+
+def test_an_old_rigs_whole_places_become_changes():
+    keys = {"body": [{"time": 0}, {"time": 1, "offset": 2, "vertices": [12, 1]}], "arm": [{"vertices": [3]}]}
+    got = json.loads(pictures._rig(json.dumps(rig(ffd={"default": {"s": keys}})).encode(), ATLAS))["idle"]["deform"]["s"]
+    assert [k.get("vertices") for k in got["body"]] == [[], [2, 1]]
+    assert got["arm"] == [{"vertices": [3]}]  # weighted: already a change
+
+
+@pytest.mark.parametrize("data, atlas", [
+    (b"<html>", ATLAS), (b"[]", ATLAS), (b"{}", ATLAS), (b"[" * 100_000, ATLAS), (b'{"animations": {}}', ATLAS),
+    (json.dumps(rig()).encode(), b""), (json.dumps(rig()).encode(), b"size: 1,1"), (json.dumps(rig()).encode(), b"a.png\nsize: x,y"),
+    (json.dumps(rig()).encode(), b"\xff\xfe"), (json.dumps(rig(ffd={"default": {"s": {"gone": [{}]}}})).encode(), ATLAS)])
+def test_a_broken_rig_is_no_rig(site, data, atlas):
+    url = pictures.CODEX + "assets/c1155_1/c1155_1"
+    site.answers |= {url + ".json": data, url + ".atlas": atlas}
+    assert pictures.get("rig", "c1155") is None
