@@ -1,11 +1,14 @@
 import json
+import socket
+import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import quote
 
 import pytest
 
-from e7ge import gamedata, pictures
+from e7ge import appdata, gamedata, pictures
 
 PNG, JPG, WEBP = b"\x89PNG fake", b"\xff\xd8\xff fake", b"RIFF\0\0\0\0WEBP fake"
 UNITS = [{"id": "c1155_1", "name": "Aki", "pose_webp": "assets/c1155_1/pose.webp"},
@@ -24,7 +27,7 @@ def site(monkeypatch):
     it = Site()
     it.answers, it.asked = dict(Site.answers), []
 
-    def download(url, timeout=20):
+    def download(url, timeout=20, limit=120):
         it.asked.append(url)
         answer = it.answers.get(url, urllib.error.HTTPError(url, 404, "no", None, None))
         if isinstance(answer, Exception):
@@ -48,18 +51,62 @@ def test_addresses_come_only_from_the_lists(site):
 def test_pictures_are_downloaded_once_and_keep_their_own_type(site):
     url = pictures.FIXED["scene"]["shop"]
     site.answers |= {url: PNG, pictures.CODEX + "assets/_artifacts/art0001_l.jpg": JPG, pictures.CODEX + "assets/c1155_1/pose.webp": WEBP}
-    assert pictures.get("scene", "shop") == (PNG, "image/png") == pictures.get("scene", "shop")
+    assert pictures.get("scene", "shop") == (PNG, "image/png", True) == pictures.get("scene", "shop")
     assert site.asked == [url]
-    assert pictures.get("art", "c1155") == (WEBP, "image/webp")  # no portrait to find the face with: the whole picture
+    assert pictures.get("art", "c1155") == (WEBP, "image/webp", False)  # no portrait to find the face with: the whole picture
     n = len(site.asked)
     assert pictures.get("art", "c1155") and len(site.asked) > n  # and not kept
     site.answers[pictures.FIXED["item"]["gold"]] = b"<html>moved</html>"
     assert pictures.get("item", "gold") is None
+    broken = appdata.data_dir() / "cache" / "icons" / "scene" / "scene-backstreet_bg.png"
+    assert broken.is_file()
+    broken.write_bytes(b"")
+    assert pictures.get("scene", "shop") == (PNG, "image/png", True)  # a broken file is downloaded again
+
+
+def test_the_list_is_asked_for_once_and_an_old_copy_beats_none(site, monkeypatch):
+    units = pictures.CODEX + "data/units.json"
+    assert all(pictures.url_of("art", "c1155") for _ in range(3)) and site.asked == [units]
+    for bad in (b"[]", b"{}", b"<html>", b"[" * 100_000):  # a week later the site sends rubbish
+        site.answers[units] = bad
+        pictures._lists.clear()
+        monkeypatch.setattr(gamedata, "HERODATA_MAX_AGE", 0)
+        assert pictures.url_of("art", "c1155")
+    with pictures._lock:  # another picture is downloading the list
+        monkeypatch.setattr(pictures, "LIST_WAIT", 0.01)
+        assert pictures.url_of("art", "c1155") is None
+    assert pictures.url_of("art", "c1155")
+
+
+@pytest.mark.parametrize("answer", ["cut", "cut chunk", "no http", "slow", "big"])
+def test_a_download_that_goes_wrong_is_an_ordinary_error(answer, monkeypatch):
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        c, _ = server.accept()
+        with c:
+            c.recv(4096)
+            if answer == "no http":
+                return c.sendall(b"hello\r\n\r\n")
+            head = b"Transfer-Encoding: chunked\r\n\r\nff\r\n" if answer == "cut chunk" else b"Content-Length: 900\r\n\r\n"
+            c.sendall(b"HTTP/1.1 200 OK\r\n" + head + b"x" * 100)
+            for _ in range(20 if answer == "slow" else 0):
+                time.sleep(0.05)
+                try:
+                    c.sendall(b"x")
+                except OSError:
+                    return
+    threading.Thread(target=serve, daemon=True).start()
+    if answer == "big":
+        monkeypatch.setattr(gamedata, "MAX_BYTES", 50)
+    monkeypatch.setattr(urllib.request, "urlopen", urllib.request.build_opener(urllib.request.ProxyHandler({})).open)
+    start = time.monotonic()
+    with server, pytest.raises(urllib.error.URLError):
+        gamedata._download(f"http://127.0.0.1:{server.getsockname()[1]}/", timeout=2, limit=0.2)
+    assert time.monotonic() - start < 0.8
 
 
 def test_the_page_can_ask_for_an_artifact_by_name(site, save_file):
-    import threading
-
     from e7ge.server import make_server
     site.answers[pictures.CODEX + "assets/_artifacts/art0001_l.jpg"] = JPG
     srv = make_server(save_file, port=0)
@@ -86,7 +133,7 @@ def test_a_site_that_does_not_answer_is_left_alone_for_a_while(site, monkeypatch
     assert pictures.get("item", "gold")  # another site
     site.answers[shop] = PNG
     monkeypatch.setattr(pictures, "RETRY", 0)
-    assert pictures.get("scene", "shop") == (PNG, "image/png")
+    assert pictures.get("scene", "shop") == (PNG, "image/png", True)
 
 
 def test_hero_art_is_cut_around_the_face():
@@ -112,3 +159,5 @@ def test_hero_art_is_cut_around_the_face():
     noise[..., :3] = rng.integers(0, 255, (112, 112, 3), np.uint8)
     assert pictures._framed(data[0], cv2.imencode(".png", noise)[1].tobytes()) is None  # another drawing
     assert pictures._framed(b"broken", data[1]) is None
+    strip = cv2.imencode(".png", np.full((3, 300, 4), 255, np.uint8))[1].tobytes()
+    assert pictures._framed(strip, data[1]) is None and pictures._framed(data[0], strip) is None  # would take gigabytes

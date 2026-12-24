@@ -76,14 +76,14 @@ function icon(kind, key, title, cls = "icon") {
 }
 // The game's own pictures (pictures.py). Decoration only: one that can't be had leaves no gap, and isn't asked for
 // again on every redraw.
-const noPicture = new Set();
+const noPicture = new Map(); // address -> when it failed; asked for again after 5 minutes, like the server does
 function picture(kind, key, cls = "") {
   const src = `/icons/${kind}/${encodeURIComponent(key || "")}.png`;
-  return !key || noPicture.has(src) ? "" : `<img class="${kind}-pic ${cls}" src="${src}" alt="" ${kind === "artifact" ? `loading="lazy"` : `decoding="sync"`} data-picture>`; // sync: no blink when the page redraws
+  return !key || Date.now() - noPicture.get(src) < 300000 ? "" : `<img class="${kind}-pic ${cls}" src="${src}" alt="" ${kind === "artifact" ? `loading="lazy"` : `decoding="sync"`} data-picture>`; // sync: no blink when the page redraws
 }
 document.addEventListener("error", (e) => {
   if (!e.target.matches || !e.target.matches("img[data-picture]")) return;
-  noPicture.add(e.target.getAttribute("src"));
+  noPicture.set(e.target.getAttribute("src"), Date.now());
   const art = e.target.matches(".art-pic");
   e.target.remove();
   if (art) render(); // the portrait takes its place

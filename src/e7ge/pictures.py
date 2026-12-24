@@ -31,9 +31,10 @@ FIXED = {
     "stat": {k: f"{gamedata.RAW_BASE}app/assets/stat{k}_dt.png" for k in ("atk", "hp", "def", "spd", "cr", "cd", "eff", "res")},
 }
 KINDS = {*FIXED, "art", "artifact"}
-TIMEOUT = 8  # seconds: a site that doesn't answer mustn't keep the page's few connections busy
+TIMEOUT, LIMIT = 8, 15  # seconds for an answer and for a whole picture: a slow site mustn't keep the page's few connections busy
+LIST_WAIT = 3  # seconds a picture waits while another one is downloading the list
 RETRY = 300  # seconds a site that didn't answer is left alone
-_PATHS = {"art": re.compile(r"assets/\w+/pose\.webp"), "artifact": re.compile(r"assets/_artifacts/\w+\.(jpg|png)")}
+_PATHS = {"art": re.compile(r"assets/\w+/pose\.webp", re.ASCII), "artifact": re.compile(r"assets/_artifacts/\w+\.(jpg|png)", re.ASCII)}
 _TYPES = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
 
 _lock = threading.Lock()  # one codex list at a time
@@ -52,7 +53,7 @@ def _download(url: str) -> bytes | None:
     if time.time() - _down.get(host, 0) < RETRY:
         return None
     try:
-        return gamedata._download(url, timeout=TIMEOUT)
+        return gamedata._download(url, timeout=TIMEOUT, limit=LIMIT)
     except urllib.error.HTTPError:
         return None  # the site is there, this picture isn't
     except (urllib.error.URLError, OSError):
@@ -62,7 +63,9 @@ def _download(url: str) -> bytes | None:
 
 def _codex(name: str) -> list:
     """E7 Codex's list `name` ("units", "artifacts"), downloaded again once a week. [] when there is none."""
-    with _lock:
+    if not _lock.acquire(timeout=LIST_WAIT):
+        return []
+    try:
         at, rows = _lists.get(name, (0, []))
         if time.time() - at < (3600 if rows else RETRY):
             return rows
@@ -71,10 +74,10 @@ def _codex(name: str) -> list:
         if not old or time.time() - path.stat().st_mtime >= gamedata.HERODATA_MAX_AGE:
             raw = _download(f"{CODEX}data/{name}.json")
             try:
-                if raw and isinstance(json.loads(raw), list):
+                if raw and (new := json.loads(raw)) and isinstance(new, list):
                     path.parent.mkdir(exist_ok=True)
                     appdata.write_bytes(f"cache/{path.name}", raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
         try:
             rows = [r for r in json.loads(path.read_text(encoding="utf-8")) if isinstance(r, dict)]
@@ -82,6 +85,8 @@ def _codex(name: str) -> list:
             rows = []
         _lists[name] = (time.time(), rows)
         return rows
+    finally:
+        _lock.release()
 
 
 def _plain(name) -> str:
@@ -94,7 +99,7 @@ def url_of(kind: str, key: str) -> str | None:
         return FIXED[kind].get(key)
     if kind == "art":  # key: the hero's code
         name = next((n for n, v in gamedata.hero_data().items() if v.get("code") == key), None)
-        if name is None:
+        if name is None or not gamedata._SAFE.match(key):
             return None
         rows, field = _codex("units"), "pose_webp"
         fits = (lambda r: r.get("id") == key, lambda r: r.get("id") == f"{key}_1", lambda r: _plain(r.get("name")) == _plain(name))
@@ -103,31 +108,33 @@ def url_of(kind: str, key: str) -> str | None:
         fits = (lambda r: _plain(r.get("name")) == _plain(key),)
     else:
         return None
-    path = next((r.get(field) for fit in fits for r in rows if fit(r)), None)
-    return CODEX + path if isinstance(path, str) and _PATHS[kind].fullmatch(path) else None
+    paths = (r.get(field) for fit in fits for r in rows if fit(r))
+    return next((CODEX + p for p in paths if isinstance(p, str) and _PATHS[kind].fullmatch(p)), None)
 
 
-def get(kind: str, key: str) -> tuple[bytes, str] | None:
-    """The picture and its content type, or None when it can't be had."""
+def get(kind: str, key: str) -> tuple[bytes, str, bool] | None:
+    """The picture, its content type and whether it's final, or None when it can't be had."""
     url = url_of(kind, key)
     if url is None:
         return None
-    file = key + ".webp" if kind == "art" else url.rsplit("/", 1)[1]
+    file = f"{kind}-{key}.webp" if kind == "art" else f"{kind}-{url.rsplit('/', 1)[1]}"
     folder = appdata.data_dir() / "cache" / "icons" / kind
     try:
         data = (folder / file).read_bytes()
     except OSError:
+        data = b""
+    if not _type(data):  # not there yet, or a broken file
         data = _download(url)
         if not data or not _type(data):
             return None
         if kind == "art":
             portrait = gamedata.icon_bytes("hero", key)
             if not portrait:
-                return data, _type(data)  # whole for now: not kept, so it's cut once the portrait can be had
+                return data, _type(data), False  # whole for now: not kept, so it's cut once the portrait can be had
             data = _framed(data, portrait) or data
         folder.mkdir(parents=True, exist_ok=True)
         appdata.write_bytes(f"cache/icons/{kind}/{file}", data)
-    return data, _type(data)
+    return data, _type(data), True
 
 
 # ---- hero art: the same head-and-shoulders cut for every hero ----
@@ -158,6 +165,8 @@ def _framed(art: bytes, portrait: bytes) -> bytes | None:
         whole, face = (cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_UNCHANGED) for b in (art, portrait))
         if any(i is None or i.ndim != 3 or i.shape[2] != 4 for i in (whole, face)):
             return None
+        if any(i.shape[0] < least or i.shape[1] > 3 * i.shape[0] for i, least in ((whole, 200), (face, 40))):
+            return None  # scaled up by height below: a flat strip would take gigabytes
         at, about = details(whole, 800 / whole.shape[0])
         size, best, found = face.shape[0], FACES - 1, None
         for look in (face, face[:, ::-1].copy()):
