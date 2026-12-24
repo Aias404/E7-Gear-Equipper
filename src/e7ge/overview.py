@@ -345,6 +345,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "hasBuild": hero is not None,
             "searched": bool(hero and hero.raw.get("optimizationRequest")),  # Fribbels has filters for the optimizer
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
+            "setup": setups.summary(hero.raw, info) if hero else None,
             "linkOptions": link_options,
             "createdHere": e["heroId"] in created_ids,
             "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),

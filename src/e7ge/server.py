@@ -27,7 +27,7 @@ from e7ge.scanner.capture import CaptureError
 
 _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2",
                   ".webmanifest": "application/manifest+json"}
 _MAX_UPLOAD = 200 * 1024 * 1024
 SEARCH_SECONDS = 10  # the gear optimizer stops here with the best builds so far
@@ -269,6 +269,15 @@ class AppState:
             save = NO_SAVE
         return setups.apply(moves.add_created(save, moves.valid_created(save, settings.get("createdHeroes") or [])), settings)
 
+    def hero_setup(self, hero_id: str) -> dict:
+        """One optimizer hero's setup and what can be chosen, for the Rank and setup page."""
+        settings = self.settings()
+        hero = next((h for h in self.full_save(settings).heroes if h.id == hero_id), None)
+        if hero is None:
+            raise ValueError("That hero isn't in your Fribbels optimizer.")
+        return {**setups.describe(hero.raw, gamedata.lookup(hero.name), gamedata.artifact_data()),
+                "heroId": hero_id, "own": hero_id in (settings.get("setups") or {})}
+
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
     def optimize(self, hero_id: str, form: dict | None) -> dict:
         """Search the best builds for one optimizer hero, in the plan as the app shows it. `form`: the page's
@@ -280,11 +289,10 @@ class AppState:
         hero = next((h for h in gear.heroes if h.id == hero_id), None)
         if hero is None:
             raise ValueError("That hero isn't in your Fribbels optimizer.")
-        info, status = gamedata.lookup(hero.name), _base_stats(hero)
+        status = _base_stats(hero)
         asked = opt.Request.last_in_fribbels(hero.raw)
         unit = opt.Unit(status, hero.raw)
-        out = {"fromFribbels": asked is not None,
-               "setup": {**setups.describe(hero.raw, info, gamedata.artifact_data()), "own": hero_id in (settings.get("setups") or {})}}
+        out = {"fromFribbels": asked is not None}
         if form is None:
             out["form"] = form = asdict(asked or opt.Request())
         reforge = bool(form.get("reforge", True)) if isinstance(form, dict) else True
@@ -494,7 +502,7 @@ class AppState:
                 f"The game is {got['width']} × {got['height']}, too small for the app to read "
                 f"(it needs at least {assist.READ_MIN} wide, {assist.MIN_WIDTH} to be safe), and "
                 + ("it's in full screen, so the app can't resize it. Switch the game to a window"
-                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game screen size "
+                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game → Game window "
                    "(the size runs set), or drag the game window's corner")
                 + ", then start again.")
         return got
@@ -1039,6 +1047,11 @@ def _make_handler(state: AppState):
                     ov = state.overview()
                     ov["moveTargetHeroId"] = target
                     self._json(ov)
+                elif path == "/api/hero-setup":
+                    try:
+                        self._json(state.hero_setup(str(self._body_json().get("heroId") or "")))
+                    except ValueError as e:
+                        self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
                 elif path == "/api/optimize":
                     body = self._body_json()
                     try:
@@ -1049,8 +1062,11 @@ def _make_handler(state: AppState):
                     self._optimize_several(self._body_json())
                 elif path == "/api/fribbels/path":
                     settings = appdata.load_settings()
-                    exe = fribbels.validate_exe(fribbels.clean_path(self._body_json().get("path", "")))
-                    settings["fribbelsExe"] = str(exe)
+                    text = str(self._body_json().get("path") or "").strip()
+                    if text:
+                        settings["fribbelsExe"] = str(fribbels.validate_exe(fribbels.clean_path(text)))
+                    else:  # empty: the default install folder
+                        settings.pop("fribbelsExe", None)
                     appdata.save_settings(settings)
                     self._json(state.overview())
                 elif path == "/api/game/path":

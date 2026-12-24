@@ -49,19 +49,27 @@ def _shown(stat: dict | None) -> tuple[str | None, float]:
     return (stat_label(kind), 100 if kind.endswith("Percent") else 1) if kind else (None, 1)
 
 
+def summary(raw: dict, info: dict) -> dict:
+    """The hero's setup, for the page. `info`: gamedata.lookup of the hero."""
+    return {
+        "artifact": _text(raw.get("artifactName")), "level": _number(raw.get("artifactLevel")),
+        "imprint": _number(raw.get("imprintNumber")), "imprintStat": _shown(info.get("imprint"))[0],
+        "ee": _number(raw.get("eeNumber")), "eeStat": _shown(info.get("ee"))[0],
+        "extra": {k: v for k in EXTRAS if (v := _number(raw.get(k)))},
+    }
+
+
 def describe(raw: dict, info: dict, artifacts: dict) -> dict:
-    """The hero's setup and what can be chosen, for the page. `info`: gamedata.lookup of the hero."""
-    name, imprint, ee = _text(raw.get("artifactName")), info.get("imprint"), info.get("ee")
-    imprint_stat, imprint_unit = _shown(imprint)
-    ee_stat, ee_unit = _shown(ee)
+    """`summary` and what can be chosen."""
+    out, imprint, ee = summary(raw, info), info.get("imprint"), info.get("ee")
+    name, imprint_unit, (ee_stat, ee_unit) = out["artifact"], _shown(imprint)[1], _shown(ee)
     low = round((ee or {}).get("value", 0) * ee_unit)
     grades = sorted(((round(v * imprint_unit, 1), g) for g, v in ((imprint or {}).get("grades") or {}).items()))
     return {
-        "artifact": name, "level": _number(raw.get("artifactLevel")), "imprint": _number(raw.get("imprintNumber")),
-        "ee": _number(raw.get("eeNumber")), "extra": {k: v for k in EXTRAS if (v := _number(raw.get(k)))},
+        **out,
         "artifacts": sorted({n for n, a in artifacts.items() if a.get("role") in (None, "", info.get("role"))} | ({name} - {None})),
-        "imprintStat": imprint_stat, "imprints": [[_number(v), g] for v, g in grades],
-        "eeStat": ee_stat, "ees": list(range(low, 2 * low + 1)) if ee_stat else [],
+        "imprints": [[_number(v), g] for v, g in grades],
+        "ees": list(range(low, 2 * low + 1)) if ee_stat else [],
         "extras": EXTRAS,
     }
 
