@@ -775,8 +775,8 @@ class OpenGame(ShopRun):
     """The same way in for an equip run started from the phone: starts a closed game and gets past the title,
     popups and STOVE's ads, up to a screen `navigate.Fleet` finds its way from (the settled lobby, its menu, the
     hero screen or Manage Equipment). `Fleet` runs it in its own thread (`stop`: the fleet's own event).
-    `loading()`: the app is still reading the gear the game sent at login; the run waits for it, because that
-    load would overwrite the equips already recorded in the scan."""
+    `loading()`: "capturing" / "decoding" while the app still reads the gear the game sent at login; the run waits
+    for it, because that load would overwrite the equips already recorded in the scan."""
 
     def __init__(self, inp, loading=None, read_nav=None, **kw):
         super().__init__((), 0, inp, **kw)
@@ -814,8 +814,8 @@ class OpenGame(ShopRun):
         return self._ready(now)
 
     def _ready(self, now: float) -> Step:
-        if self._loading is not None and self._loading():
-            if self._loading_since is None:
+        if self._loading is not None and (state := self._loading()):
+            if self._loading_since is None or state == "decoding":  # it's on its way (the decoder has its own timeout)
                 self._loading_since = now
             if now - self._loading_since < GEAR_WAIT:
                 return Step("wait", "Reading your gear from the game…")

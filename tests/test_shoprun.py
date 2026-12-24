@@ -489,10 +489,13 @@ def test_an_equip_run_opens_the_game_up_to_the_lobby():
 
 
 def test_an_equip_run_waits_for_the_gear_load_but_not_forever():
-    st, _, t = open_game(World(Game([junk()])), loading=lambda now: now < 40)
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: "capturing" if now < 40 else False)
     assert st["state"] == "finished" and 40 <= t < 50
-    st, _, t = open_game(World(Game([junk()])), loading=lambda now: True)
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: "capturing")
     assert st["state"] == "finished" and shoprun.GEAR_WAIT <= t < 2 * shoprun.GEAR_WAIT
+    # a load on its way is waited for: it would overwrite the equips recorded meanwhile
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: "decoding" if now < 150 else False)
+    assert st["state"] == "finished" and 150 <= t < 160
 
 
 def test_an_equip_run_starts_on_a_known_screen_and_leaves_the_shop():

@@ -479,7 +479,8 @@ class AppState:
             return shoprun.OpenGame(
                 inp, helper=helper, stop=stop, game=self._game(), fit=self.fit_game, close_popups=screen.close_stove,
                 start_game=lambda: auto.start_game(appdata.load_settings()), save_dir=self._run_dir("open"),
-                loading=lambda: self.auto is not None and self.auto.state in (auto.WAITING, auto.CAPTURING, auto.DECODING))
+                loading=lambda: self.auto is not None and self.auto.state in (auto.WAITING, auto.CAPTURING, auto.DECODING)
+                and self.auto.state)
         return make
 
     def fleet_heroes(self) -> dict:

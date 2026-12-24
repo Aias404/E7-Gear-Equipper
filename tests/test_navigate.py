@@ -494,6 +494,38 @@ def test_a_run_from_the_phone_opens_the_game_first():
     assert fleet.status()["state"] == "finished" and game.equipped == [("u:r1", "r1")] and fleet.opener.made == 2
 
 
+def test_a_mouse_move_while_the_game_opens_stops_a_phone_run():
+    """Input.begin() forgets a stop the watcher latched during the opener's last reading."""
+    from e7ge.inputs import Stopped
+    fleet, inp = _fleet(NavGame([("Aki", "a1", SIG)]), ["u:a1"])
+    fleet.opener = Opener({"state": "finished", "stoppedBy": None})
+    moved = []
+
+    def check():
+        if moved:
+            raise moved[0]
+    inp.check, inp.begin = check, moved.clear
+    fleet.opener.during = lambda: moved.append(Stopped("mouse_moved"))
+    fleet.run()
+    st = fleet.status()
+    assert st["stoppedBy"] == "user" and st["canResume"] and inp.log == []
+
+
+def test_a_hero_gone_from_a_new_gear_load_is_skipped():
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)])
+    fleet, _ = _fleet(game, ["u:a1", "u:r1"])
+    context = fleet._context
+
+    def gone(key):
+        if key == "u:a1":
+            raise ValueError("Pick a hero first.")
+        return context(key)
+    fleet._context = gone
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished" and [h["state"] for h in st["heroes"]] == ["failed", "done"]
+
+
 def test_after_a_login_the_middle_of_an_unknown_screen_is_never_tapped():
     """It could be a pack offer with a real-money price."""
     game = NavGame([("Aki", "a1", SIG)])

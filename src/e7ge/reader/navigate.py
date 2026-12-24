@@ -781,7 +781,11 @@ class Fleet:
     def _one(self, n: int, key: str) -> bool:
         """Go to one hero and equip it. False: the hero couldn't be finished (the run goes on)."""
         from e7ge.reader.equip import Stop
-        ctx = self._context(key)
+        try:
+            ctx = self._context(key)
+        except ValueError:  # the gear loaded since the start no longer has it
+            self._hero(n, state="failed", message="This hero isn't in the latest gear load.")
+            return False
         name = ctx.hero["name"]
         if ctx.hero.get("spare") and self.skip_spare:
             self._hero(n, state="failed", message=f"{ctx.hero['displayName']} isn't levelled: another {name} is.")
@@ -1062,6 +1066,7 @@ class Fleet:
             err = Stop(" ".join(filter(None, (st["message"], st["error"]))))
             err.by = st["stoppedBy"]
             raise err
+        self._check()  # a mouse move or F12 during its last reading: `begin` would forget it
         self._woke = True  # the lobby is awake; after a login the middle of an unknown screen can be a pack offer
 
     def _wait_for_game(self) -> None:

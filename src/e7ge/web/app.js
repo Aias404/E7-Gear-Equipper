@@ -653,6 +653,10 @@ function applyRoute() {
     store("selectedKey", state.selected);
   }
   if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
+  if (state.route.page === "several" && !(state.fleet && state.fleet.running)) {
+    state.fleet = state.fleet || { running: false, seq: 0, st: null };
+    pollFleet(); // same here
+  }
   render();
   window.scrollTo(0, 0);
 }

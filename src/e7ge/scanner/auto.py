@@ -355,13 +355,14 @@ class AutoScanner:
         if not items or not heroes or (final and len(items) <= self._items_loaded):
             self._set(previous if final else CAPTURING, "" if final else "Waiting for the lobby…")
             return
-        from e7ge.scanner import load_scan, save_scan
-        now = load_scan() if final else None
-        if now and now.get("equipsSeen"):  # this traffic holds what was worn at login: keep the equips made since
-            worn = {str(d.get("ingameId")): d.get("ingameEquippedId") for d in now["items"] if isinstance(d, dict)}
-            for d in items:
-                d["ingameEquippedId"] = worn.get(str(d.get("ingameId")), d.get("ingameEquippedId"))
-        save_scan(result, "game start")
+        from e7ge.scanner import load_scan, save_scan, scan_lock
+        with scan_lock:
+            now = load_scan() if final else None
+            if now and now.get("equipsSeen"):  # this traffic holds what was worn at login: keep the equips made since
+                worn = {str(d.get("ingameId")): d.get("ingameEquippedId") for d in now["items"] if isinstance(d, dict)}
+                for d in items:
+                    d["ingameEquippedId"] = worn.get(str(d.get("ingameId")), d.get("ingameEquippedId"))
+            save_scan(result, "game start")
         self._items_loaded = len(items)
         if not final:
             self._loaded_at = self.clock()
