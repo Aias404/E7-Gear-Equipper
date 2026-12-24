@@ -132,6 +132,16 @@ class Request:
             keep_current=bool(q.get("inputKeepCurrentItems")), sort=sort)
 
     @classmethod
+    def last_in_fribbels(cls, raw: dict) -> "Request | None":
+        """The last search of a hero in the save, for its highest priority. None = it was never searched there."""
+        if not raw.get("optimizationRequest"):
+            return None
+        req = cls.from_fribbels(raw["optimizationRequest"])
+        if req.priority and max(req.priority.values()) > 0:
+            req.sort = max(req.priority, key=req.priority.get)
+        return req
+
+    @classmethod
     def from_page(cls, d: dict) -> "Request":
         """The Optimize page's form: a Request as JSON (`dataclasses.asdict`). ValueError when it makes no sense."""
         def number(v):

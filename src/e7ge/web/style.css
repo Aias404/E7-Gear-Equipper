@@ -378,6 +378,9 @@ button.link:hover { text-decoration: underline; }
 .opt-results thead { position: sticky; top: 0; background: var(--panel); }
 .opt-results th[aria-sort=descending] button, .opt-results td.by { color: var(--accent); font-weight: 600; }
 .opt-results tbody tr.on { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }
+.opt-results .up { color: var(--ok); } .opt-results .down { color: var(--bad); }
+.many :is(th, td):is(:nth-child(-n+2), .many-note) { text-align: left; }
+.many select { width: 150px; padding: 2px 6px; }
 .opt-current td { background: var(--panel-2); font-weight: 600; }
 .hero-stats .up { color: var(--ok); } .hero-stats .down { color: var(--bad); }
 #optFrom { margin: 0; }

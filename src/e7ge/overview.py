@@ -197,10 +197,11 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     move_info = {}
     kept_info = {}
     created_ids = set()
+    fribbels = save  # without moves and keeps: gear taken from other heroes says nothing about which copy this is
     if save:
         created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
         created_ids = {c["id"] for c in created}
-        save = setups.apply(build_moves.add_created(save, created), settings)
+        save = fribbels = setups.apply(build_moves.add_created(save, created), settings)
         active_moves, active_keeps = build_moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
         save = build_moves.apply_moves(save, active_moves)
         save = build_moves.apply_keeps(save, active_keeps)  # pieces kept from the game win over the plan
@@ -219,10 +220,10 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
 
     opt_heroes: list[Hero] = list(save.heroes) if save else []
     if scan:
-        hero_to_unit = _link_heroes(units, save, links)
+        hero_to_unit = _link_heroes(units, fribbels, links)
     else:
         # No scan: units are only known through the optimizer's own import data.
-        hero_to_unit = _greedy_match(_vote_units(save))
+        hero_to_unit = _greedy_match(_vote_units(fribbels))
     unit_to_hero = {u: h for h, u in hero_to_unit.items()}
     # Fribbels' hero "rank" is the hero's place in his Heroes list (Set rank moves it), which is
     # the order of heroes in the save. 1 = top.
@@ -338,6 +339,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             if hero else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             "hasBuild": hero is not None,
+            "searched": bool(hero and hero.raw.get("optimizationRequest")),  # Fribbels has filters for the optimizer
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "linkOptions": link_options,
             "createdHere": e["heroId"] in created_ids,

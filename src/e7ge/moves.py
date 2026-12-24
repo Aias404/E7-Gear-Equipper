@@ -300,6 +300,18 @@ def active(save: Save, moves: list, keeps: list) -> tuple[list, list]:
     return mv, valid_keeps(apply_moves(save, mv), keeps)
 
 
+def planned(full: Save, settings: dict) -> Save:
+    """The plan as the app shows it: `full` (see `active`) with the settings' moves and keeps applied."""
+    mv, keeps = active(full, settings.get("moves") or [], settings.get("keeps") or [])
+    return apply_keeps(apply_moves(full, mv), keeps)
+
+
+def add_keep(full: Save, settings: dict, hero_id: str, worn: dict, slots=None) -> list:
+    """`make_keep` on the plan as it is now: the settings' new `keeps`."""
+    mv, keeps = active(full, settings.get("moves") or [], settings.get("keeps") or [])
+    return make_keep(apply_moves(full, mv), keeps, hero_id, worn, slots)
+
+
 def valid_keeps(save: Save, keeps: list) -> list:
     """Keeps that still apply: the hero exists and the plan in `save` (moves applied, see `active`)
     doesn't have the piece on it yet."""
