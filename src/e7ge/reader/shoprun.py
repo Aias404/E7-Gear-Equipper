@@ -569,7 +569,10 @@ class ShopRun:
         self._sleep(2)  # the window settles before it's moved
         self._game.to_front()
         if self._fit is not None:
-            self._fit()
+            started = self._clock()
+            while self._fit() is None and self._clock() - started < START_TIMEOUT:  # not visible yet
+                self._check_page()
+                self._sleep(0.5)
 
     def _clear_stove(self, tries: int = 1) -> bool:
         """Close STOVE's ad windows over the game (never clicked), then take the game and the mouse back.

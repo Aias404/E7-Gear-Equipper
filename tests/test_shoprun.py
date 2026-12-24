@@ -442,7 +442,7 @@ def run_world(world, budget=3):
     def sleep(s):
         t[0] += s
     r = shoprun.ShopRun(["covenant"], budget, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
-                        clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: None,
+                        clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: {},
                         read_way=world.way, close_popups=world.close_stove)
     r.run()
     return r, inp
@@ -476,7 +476,7 @@ def open_game(world, loading=None, stop=None):
                          read_nav=lambda img: SimpleNamespace(kind=kinds.get(world.screen, "unknown")),
                          grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read, clock=lambda: t[0],
                          sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, start_game=world.start,
-                         fit=lambda: None, read_way=world.way, close_popups=world.close_stove)
+                         fit=lambda: {}, read_way=world.way, close_popups=world.close_stove)
     r.run()
     return r.status(), inp, t[0]
 
@@ -860,3 +860,21 @@ def test_a_run_brings_the_game_forward_itself():
                         sleep=lambda s: t.__setitem__(0, t[0] + s))
     r._wait_for_game()
     assert fronted == [1] and r.status()["message"].startswith("Hands off")
+
+
+def test_the_window_is_fitted_once_it_shows():
+    """The game's window can exist before it can be seen: the fit is asked again until it takes."""
+    t, asked = [0.0], []
+
+    class Game:
+        def running(self): return bool(t[0])
+        def to_front(self): return True
+
+    def fit():
+        asked.append(t[0])
+        return {} if len(asked) == 3 else None
+    run = shoprun.ShopRun([], 3, None, clock=lambda: t[0],
+                          sleep=lambda s: t.__setitem__(0, t[0] + s), game=Game(),
+                          start_game=lambda: None, fit=fit)
+    run._open_game()
+    assert len(asked) == 3

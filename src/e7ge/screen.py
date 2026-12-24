@@ -200,6 +200,7 @@ def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
             return client.right, client.bottom
 
         before = size()
+        was = (win.left, win.top, *before)
         done = {"width": before[0], "height": before[1], "changed": False, "fullScreen": False}
         fits, zoomed = _near(before, (width, height)), user32.IsZoomed(hwnd)
         if not user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION:
@@ -219,16 +220,17 @@ def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
         work = info.rcWork
         x, y, cw, ch = window_place((width, height), border, (win.left, win.top),
                                     (work.left, work.top, work.right, work.bottom))
-        if (x, y, cw, ch) == (win.left, win.top, client.right, client.bottom):
+        if not zoomed and (x, y, cw, ch) == (win.left, win.top, client.right, client.bottom):
             return done
         user32.SetWindowPos(hwnd, None, x, y, cw + border[0], ch + border[1], SWP_NOZORDER | SWP_NOACTIVATE)
         end = time.monotonic() + wait
         while not _near(size(), (cw, ch)) and time.monotonic() < end:
             time.sleep(0.05)
         after = size()
-        if after != before:
+        changed = (win.left, win.top, *after) != was
+        if changed:
             time.sleep(0.3)  # let the game draw itself at the new size before the first look
-        return {**done, "width": after[0], "height": after[1], "changed": after != before}
+        return {**done, "width": after[0], "height": after[1], "changed": changed}
 
 
 def capture() -> tuple:

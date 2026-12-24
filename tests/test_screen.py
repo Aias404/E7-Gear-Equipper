@@ -114,7 +114,7 @@ def test_window_place_keeps_the_window_on_its_monitor():
 class _FakeUser32:
     """One game window with an 8/31/8/8 border on a 1920 × 1040 work area."""
 
-    def __init__(self, x, y, w, h, caption=True, zoomed=False):
+    def __init__(self, x, y, w, h, caption=True, restored=None):
         self.at, self.client, self.moves = (x, y), (w, h), []
 
         def client_rect(hwnd, ref):
@@ -136,7 +136,11 @@ class _FakeUser32:
         self.GetClientRect, self.GetWindowRect, self.SetWindowPos = client_rect, window_rect, set_pos
         self.GetMonitorInfoW, self.MonitorFromWindow = monitor_info, lambda hwnd, flag: 1
         self.GetWindowLongW = lambda hwnd, index: 0x00C00000 if caption else 0
-        self.IsZoomed, self.ShowWindow = (lambda hwnd: zoomed), (lambda hwnd, how: None)
+        self.IsZoomed = lambda hwnd: restored is not None
+
+        def show(hwnd, how):  # restores a maximised window
+            self.at, self.client = restored[:2], restored[2:]
+        self.ShowWindow = show
 
 
 @pytest.mark.parametrize("window, moves", [
@@ -144,15 +148,18 @@ class _FakeUser32:
     (dict(x=346, y=138, w=1492, h=839), []),  # right size, all on the screen: left alone
     (dict(x=346, y=138, w=988, h=556), [(346, 138, 1493, 840)]),
     (dict(x=0, y=300, w=1493, h=840, caption=False), []),  # full screen and maximised keep their place
-    (dict(x=0, y=300, w=1493, h=840, zoomed=True), []),
+    (dict(x=0, y=300, w=1493, h=840, restored=(0, 0, 988, 556)), []),
+    (dict(x=-8, y=-8, w=1920, h=1009, restored=(100, 50, 1493, 840)), [(100, 50, 1493, 840)]),  # maximised: put back
 ])
 def test_fit_window_puts_the_whole_window_on_the_screen(monkeypatch, window, moves):
     import ctypes
     from ctypes import wintypes
     user32 = _FakeUser32(**window)
+    before = (user32.at, user32.client)
     monkeypatch.setattr(screen, "_win32", lambda: (ctypes, wintypes, user32, None))
     monkeypatch.setattr(screen, "_find", lambda u: 1)
     monkeypatch.setattr(screen.time, "sleep", lambda s: None)
     got = FIT_WINDOW(1493, 840)
     assert user32.moves == moves
     assert (got["width"], got["height"]) == user32.client and not got["fullScreen"]
+    assert got["changed"] == ((user32.at, user32.client) != before)
