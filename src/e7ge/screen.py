@@ -164,7 +164,8 @@ def _near(size: tuple, want: tuple) -> bool:
 
 
 def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
-    """Make the game's picture (the window without its border) width × height. Only called before a
+    """Make the game's picture (the window without its border) width × height, with the whole window on
+    its monitor: a spot below the screen's edge can't be clicked (live 2026-12-24). Only called before a
     run starts, never during one. A maximised window is restored first; a window without a title bar
     (full screen) is left alone. Returns the size the game has afterwards, since it can refuse:
     {width, height, changed, fullScreen}."""
@@ -200,11 +201,14 @@ def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
 
         before = size()
         done = {"width": before[0], "height": before[1], "changed": False, "fullScreen": False}
-        if _near(before, (width, height)):
-            return done
+        fits, zoomed = _near(before, (width, height)), user32.IsZoomed(hwnd)
         if not user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION:
-            return {**done, "fullScreen": True}
-        if user32.IsZoomed(hwnd):
+            return {**done, "fullScreen": not fits}
+        if fits:
+            if zoomed:
+                return done
+            width, height = before  # only its place can be wrong
+        if zoomed:
             user32.ShowWindow(hwnd, SW_RESTORE)
             size()
         # The border is measured, not computed: it is right for this window at any DPI.
@@ -215,6 +219,8 @@ def fit_window(width: int, height: int, wait: float = 1.5) -> dict:
         work = info.rcWork
         x, y, cw, ch = window_place((width, height), border, (win.left, win.top),
                                     (work.left, work.top, work.right, work.bottom))
+        if (x, y, cw, ch) == (win.left, win.top, client.right, client.bottom):
+            return done
         user32.SetWindowPos(hwnd, None, x, y, cw + border[0], ch + border[1], SWP_NOZORDER | SWP_NOACTIVATE)
         end = time.monotonic() + wait
         while not _near(size(), (cw, ch)) and time.monotonic() < end:
