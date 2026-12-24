@@ -303,28 +303,43 @@ def save_capture(settings: dict, grab=None) -> dict:
 # --- STOVE popups (Henwei 2026-12-24): at login the Steam client also opens ad windows titled "STOVE"
 # over the game, not in its capture; their banners link to the Smilegate shop, so they are closed like
 # their own title-bar ✕ does (WM_CLOSE), never clicked.
-STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24; its outer ✕ is its own window, "StovePanelClose"
+STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24
+STOVE_X = "StovePanelClose"  # the ad's outer ✕, ~40×40 px, a window of its own
 
 
-def close_stove(close: bool = True) -> int:
-    """Close every visible STOVE ad window (not the STOVE launcher), or with close=False only look. How many
-    there are (0 off Windows)."""
+def close_stove(how: str = "") -> int:
+    """STOVE's ad windows over the game (not the STOVE launcher): how many are visible (0 off Windows).
+    how="x" presses their ✕ (its own window, never the ad's banner), as the user does. how="close" sends
+    WM_CLOSE: the ad goes, but the game's lobby then ignored every click (live 2026-12-24), so only when
+    the ✕ did nothing."""
     if sys.platform != "win32":
         return 0
     ctypes, wintypes, user32, _ = _win32()
     user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
     user32.FindWindowExW.restype = wintypes.HWND
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    found, hwnd = 0, None
-    for _ in range(20):  # a few popups at most
-        hwnd = user32.FindWindowExW(None, hwnd, STOVE_CLASS, STOVE_TITLE)
-        if not hwnd:
-            break
-        if user32.IsWindowVisible(hwnd):
-            if close:
-                user32.PostMessageW(hwnd, GameProcess.WM_CLOSE, 0, 0)
-            found += 1
-    return found
+
+    def visible(cls, title):
+        found, hwnd = [], None
+        for _ in range(20):  # a few popups at most
+            hwnd = user32.FindWindowExW(None, hwnd, cls, title)
+            if not hwnd:
+                break
+            if user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+        return found
+    ads = visible(STOVE_CLASS, STOVE_TITLE)
+    if how == "close":
+        for hwnd in ads:
+            user32.PostMessageW(hwnd, GameProcess.WM_CLOSE, 0, 0)
+    elif how == "x" and ads:
+        for hwnd in visible(STOVE_X, None):
+            rect = wintypes.RECT()
+            user32.GetClientRect(hwnd, ctypes.byref(rect))
+            at = (rect.bottom // 2) << 16 | (rect.right // 2)
+            for msg, button in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP
+                user32.PostMessageW(hwnd, msg, button, at)
+    return len(ads)
 
 
 # --- the game process (for loading gear when the game starts, scanner/auto.py) ---

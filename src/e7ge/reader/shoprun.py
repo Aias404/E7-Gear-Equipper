@@ -261,11 +261,11 @@ WAY_PAUSE = 0.5
 BLACK = 5  # mean brightness: a black picture is the game loading
 MAX_CANCELS = 6  # quit questions cancelled before giving up
 MAX_SAME = 3  # looks at a lobby without a readable Secret Shop button
-STOVE_OPEN = 5.0  # seconds an ad stays before it is closed: closed as it opened, the game took no clicks any more
+STOVE_OPEN = 2.0  # seconds an ad stays before its ✕ is pressed (by hand 1 s was fine)
 MAX_STOVE = 10  # times STOVE windows are closed in one run before giving up (one that won't close)
 MAX_TAPS = 15  # taps on known screens (title, check-in, popups) before giving up
-LOBBY_SETTLE = 5.0  # seconds a lobby is on screen before the first click: STOVE's ad opens ~1 s after it
-SHOP_CLICKS = 24  # clicks (SHOP_WAIT apart, 2 minutes): after login the lobby can ignore them for 30 s or more
+LOBBY_SETTLE = 3.0  # seconds a lobby is on screen before the first click: STOVE's ad opens ~1 s after it
+SHOP_CLICKS = 24  # clicks (SHOP_WAIT apart, 2 minutes): the lobby can ignore them for a while (live 2026-12-24)
 SHOP_WAIT = 5.0  # seconds the shop gets to open before the button is clicked again (2.5 s live)
 TAPS = (("taptostart", "title", "Tap to Start."), ("taptoclose", "close-popup", "Close the popup (Tap to close)."))
 
@@ -421,7 +421,7 @@ class ShopRun:
         self._game, self._start_game, self._fit, self._read_way = game, start_game, fit, read_way
         self._way = Way() if game is not None else None
         self._stove = 0  # times STOVE windows were closed
-        self._close_popups = close_popups  # (close) -> how many STOVE ads are open, closing them or not (screen.close_stove)
+        self._close_popups = close_popups  # ("" / "x" / "close") -> how many STOVE ads are open (screen.close_stove)
         self._inp, self.helper = inp, helper
         self._grab, self._read = grab or screen.capture, read or shop.read_shop
         self._save_dir, self._saved, self._rolling = save_dir, 0, []
@@ -591,22 +591,32 @@ class ShopRun:
 
     def _close_ads(self) -> bool:
         """Let an open STOVE ad finish opening, close it and bring the game to the front. False: none is open."""
-        if self._close_popups is None or not self._close_popups(False):
+        if self._close_popups is None or not self._close_popups(""):
             return False
         self._stove += 1
         if self._stove > MAX_STOVE:
             raise Stop("A STOVE window over the game doesn't close. Close it yourself, then start again.")
         self._update(message="Closing a STOVE window over the game…")
-        for wait, then in ((STOVE_OPEN, self._close_popups), (1.0, self._game and self._game.to_front)):
-            end = self._clock() + wait
-            while self._clock() < end:
-                self._check_page()
-                self._inp.forget_front()  # the ad has the front; F12 and the mouse still stop (no reset() here)
-                self._sleep(0.1)
-            if then:
-                then()
+        self._wait_for_ad(STOVE_OPEN)
+        self._close_popups("x")
+        self._wait_for_ad(1.0)
+        if self._close_popups(""):
+            self._close_popups("close")
+            with self._lock:  # for the log: the lobby may ignore clicks after this
+                self._state["log"].append({"kind": "stove", "why": "The ad's ✕ did nothing: closed its window.",
+                                           "t": round(self._clock(), 2)})
+            self._wait_for_ad(1.0)
+        if self._game is not None:
+            self._game.to_front()
         self._inp.forget_front()
         return True
+
+    def _wait_for_ad(self, seconds: float) -> None:
+        end = self._clock() + seconds
+        while self._clock() < end:
+            self._check_page()
+            self._inp.forget_front()  # the ad has the front; F12 and the mouse still stop (no reset() here)
+            self._sleep(0.1)
 
     def _wait_for_game(self) -> None:
         started, asked = self._clock(), False

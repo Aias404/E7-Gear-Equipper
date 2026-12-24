@@ -344,7 +344,7 @@ class World:
         self.lobby_button = lobby_button
         self.started = 0
         self.keys = []
-        self.stove = 0  # STOVE windows open over the game
+        self.stove, self.closed = 0, []  # STOVE windows open over the game, how they were closed
 
     # screen.GameProcess
     def running(self):
@@ -357,10 +357,11 @@ class World:
         self.started += 1
         self.screen = "title"
 
-    def close_stove(self, close=True):
+    def close_stove(self, how=""):
         n = self.stove
-        if close:
+        if how:
             self.stove = 0
+            self.closed.append(how)
         return n
 
     def read(self, img=None):
@@ -504,7 +505,7 @@ def test_the_lobby_settles_and_the_shop_gets_time_to_open():
     way = shoprun.Way()
     r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": True, "shopAt": SHOP_AT}}
     clicks = [t for t in range(20) if shoprun.way_step(r, way, float(t)).kind == "click"]
-    assert clicks == [5, 10, 15]
+    assert clicks == [3, 8, 13, 18]
     # it keeps trying for 2 minutes (the lobby ignored clicks for 30 s and more), a label missed now and then included
     way, miss = shoprun.Way(), {**r, "way": {"lobby": True, "shopAt": None}}
     steps = [shoprun.way_step(miss if t % 7 == 0 else r, way, float(t)) for t in range(140)]
@@ -512,7 +513,7 @@ def test_the_lobby_settles_and_the_shop_gets_time_to_open():
     other = {**r, "way": {"lobby": False}}
     way = shoprun.Way()
     kinds = [shoprun.way_step(other if t < 3 else r, way, float(t)).kind for t in range(9)]
-    assert kinds.index("click") == 8  # a popup in between: it settles again
+    assert kinds.index("click") == 6  # a popup in between: it settles again
     # a quit question from before a screen with text never leads to a tap on a textless moment later
     way, quit_ = shoprun.Way(), {"kind": "unknown", "cancel": [621, 536], "text": "quit the game?"}
     text, blank = {"lobby": False, "quiet": False}, {"lobby": False, "quiet": True}
@@ -642,7 +643,7 @@ def test_stove_windows_opening_at_any_moment_never_stop_or_get_clicked():
 
 def test_a_stove_window_that_never_closes_stops():
     world = World(Game([junk()]), open_=True)
-    world.close_stove = lambda close=True: 1
+    world.close_stove = lambda how="": 1
     r, inp = run_world(world)
     assert r.status()["state"] == "stopped" and "STOVE" in r.status()["message"] and inp.clicks == 0
 
@@ -683,13 +684,13 @@ def test_a_user_stop_while_a_stove_window_closes_stands(who, monkeypatch):
     world.screen, closed = "shop", []
     inp = Input(fake, dry_run=False)
 
-    def close(close=True):
+    def close(how=""):
         if not inp._running or closed:
             return 0
         if fake.front:  # it opens and takes the front, seen on the next look
             fake.front = False
             return 0
-        if close:
+        if how:
             closed.append(1)
         return 1
 
@@ -711,39 +712,49 @@ def test_a_user_stop_while_a_stove_window_closes_stands(who, monkeypatch):
     assert not [e for e in fake.events if e[0] in ("down", "key")]
 
 
-def test_an_ad_is_closed_only_once_it_has_opened():
-    """Live 2026-12-24, twice: closed as it opened, the game took no clicks any more until a restart."""
+@pytest.mark.parametrize("x_works", [True, False])
+def test_an_ad_is_closed_with_its_own_x(x_works):
+    """Live 2026-12-24: closed with WM_CLOSE the lobby ignored every click after, with the ✕ it didn't."""
     pytest.importorskip("cv2")
     world, t, seen = World(Game([junk()]), open_=True), [0.0], []
 
-    def ads(close=True):
-        if world.stove:
-            seen.append((close, t[0]))
-        return World.close_stove(world, close)
+    def ads(how=""):
+        if world.stove and how:
+            seen.append((how, t[0]))
+        return World.close_stove(world, "" if how == "x" and not x_works else how)
     world.screen, world.stove = "lobby", 1
     r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=lambda: (32, 18, bytes(32 * 18 * 4)),
                         read=world.read, clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), game=world,
                         read_way=world.way, close_popups=ads)
     r.run()
     assert r.status()["state"] == "finished", r.status()["message"]
-    assert seen[0][0] is False and seen[-1][0] and seen[-1][1] - seen[0][1] >= shoprun.STOVE_OPEN
+    assert [how for how, _ in seen] == ["x"] + ["close"] * (not x_works) and seen[0][1] >= shoprun.STOVE_OPEN
 
 
-def test_close_stove_closes_only_visible_ads(monkeypatch):
+def test_close_stove_presses_the_x_or_closes_only_visible_ads(monkeypatch):
     import ctypes
     import sys
     from ctypes import wintypes
     from types import SimpleNamespace
 
     from e7ge import screen
-    windows, posted = {1: True, 2: False, 3: True}, []
+    windows = {1: ("StovePanelMain", True), 2: ("StovePanelMain", False), 3: ("StovePanelMain", True),
+               4: ("StovePanelClose", True), 5: ("StovePanelClose", False)}
+    posted = []
 
     def find(parent, after, cls, title):
-        assert (cls, title) == ("StovePanelMain", "STOVE")
-        return next((h for h in windows if h > (after or 0)), None)
-    user32 = SimpleNamespace(FindWindowExW=find, IsWindowVisible=lambda h: windows[h],
-                             PostMessageW=lambda h, msg, w, l: posted.append((h, msg)))
+        assert title == {"StovePanelMain": "STOVE", "StovePanelClose": None}[cls]
+        return next((h for h, (c, _) in windows.items() if h > (after or 0) and c == cls), None)
+
+    def client(hwnd, ref):
+        ref._obj.right, ref._obj.bottom = 40, 30
+    user32 = SimpleNamespace(FindWindowExW=find, IsWindowVisible=lambda h: windows[h][1], GetClientRect=client,
+                             PostMessageW=lambda *a: posted.append(a))
     monkeypatch.setattr(screen, "_win32", lambda: (ctypes, wintypes, user32, None))
     monkeypatch.setattr(sys, "platform", "win32")
-    assert screen.close_stove(close=False) == 2 and not posted
-    assert screen.close_stove() == 2 and posted == [(1, 0x0010), (3, 0x0010)]
+    assert screen.close_stove() == 2 and not posted
+    assert screen.close_stove("x") == 2
+    at = 15 << 16 | 20
+    assert posted == [(4, 0x0200, 0, at), (4, 0x0201, 1, at), (4, 0x0202, 0, at)]  # only the ✕, never an ad
+    posted.clear()
+    assert screen.close_stove("close") == 2 and posted == [(1, 0x0010, 0, 0), (3, 0x0010, 0, 0)]
