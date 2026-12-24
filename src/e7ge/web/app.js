@@ -914,8 +914,8 @@ function renderEnhance() {
     </div><div id="enhList" aria-live="polite"></div>`;
   const { result, busy, error } = state.enhance;
   if (!result) return put($("enhList"), error ? `<p class="message">${esc(error)}</p>` : `<p class="muted">Working out what your gear can become…</p>`);
-  const owners = new Map(); // where each piece is worn or planned
-  for (const h of ov.heroes) for (const s of h.slots) for (const [item, how] of [[s.current, "Worn by"], [s.item, "Planned for"]]) if (item) owners.set(item.ingameId || item.id, { key: h.key, displayName: h.displayName, how });
+  const owners = new Map(); // where each piece is worn (only a gear load knows) or planned
+  for (const h of ov.heroes) for (const s of h.slots) for (const [item, how] of [[ov.scan && s.current, "Worn by"], [s.item, "Planned for"]]) if (item) owners.set(item.ingameId || item.id, { key: h.key, displayName: h.displayName, how });
   const rows = result.items.map((i) => enhanceRow(i, result, owners)).sort((a, b) => b.chance - a.chance || b.expected - a.expected);
   const count = (advice) => rows.filter((r) => r.advice === advice).length;
   const shown = rows.slice(0, state.enhanceLimit), more = rows.length - shown.length;
