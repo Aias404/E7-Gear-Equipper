@@ -331,6 +331,7 @@ const MODIFIED_TIP = "Changed in game with a Modification. Only one substat per 
 const SORT_TIP = "Sort the in-game list by this stat to find the item quickest";
 
 function substatLine(s, sortBy) {
+  if (s.swap) return `<li class="modified" title="This build counts on changing ${esc(s.text)} with a modification gem. The new value is what the gem setting of the search counts on."><s>${esc(s.text)}</s> ${esc(s.swap)}${MODIFIED_ICON}</li>`;
   const cls = [s.type === sortBy ? "sort-stat" : "", s.modified ? "modified" : ""].filter(Boolean).join(" ");
   const tip = [s.modified ? MODIFIED_TIP : "", s.type === sortBy ? SORT_TIP : ""].filter(Boolean).join(" ");
   return `<li${cls ? ` class="${cls}"` : ""}${tip ? ` title="${esc(tip)}"` : ""}>${esc(s.text)}${s.modified ? MODIFIED_ICON : ""}</li>`;
@@ -366,9 +367,11 @@ function slotCard(hero, slot) {
       <button type="button" class="keep" data-keep="${esc(slot.slot)}" title="Make the ${esc(slot.slot.toLowerCase())} ${esc(hero.displayName)} wears now its planned piece instead of this one, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn</button></div>` : "";
   const kept = slot.kept ? `<div class="kept-note" title="You kept this piece from the game or chose it on the Optimize page${slot.keptFrom ? `; Fribbels had it planned for ${esc(slot.keptFrom)}, so it's off that hero's plan now` : ""}. Export to Fribbels writes it into Fribbels' build.">Chosen in this app${slot.keptFrom ? ` (was ${esc(slot.keptFrom)}'s)` : ""}
       <button type="button" data-unkeep="${esc(slot.slot)}" title="Forget this and plan Fribbels' piece for this slot again">Undo</button></div>` : "";
+  const swap = slot.swap ? `<div class="kept-note swap-note" title="The build you chose counts on this. Use a Greater or Epic modification gem on it in game, then load your gear again (Sync tab), so Equip knows the item's new stats."><span>Modify: ${esc(slot.swap.from)} → ${esc(slot.swap.to)}${MODIFIED_ICON}</span>
+      <button type="button" data-unmod="${esc(item.ingameId)}" title="Leave this substat as it is, and don't show this again">Forget</button></div>` : "";
   const tick = todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done</label>` : "";
   return `<section class="slot ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
-    <div class="slot-body">${itemBlock(item, sortBy)}${findBox(hero, slot)}</div>${kept}
+    <div class="slot-body">${itemBlock(item, sortBy)}${findBox(hero, slot)}</div>${swap}${kept}
     ${todo ? `<div class="slot-foot">${now || "<span></span>"}${tick}</div>` : ""}</section>`;
 }
 
@@ -1254,12 +1257,12 @@ function searchAgain(hero) {
   if (state.route.page === "optimize" && state.opt && state.opt.heroId === hero.heroId) searchBuilds(hero, state.opt.form);
 }
 // Chosen values as chips, and a list to add one more. `path`: where they are in the form ("sets.0", "mains.Ring").
-function optPicker(path, label, chosen, options, name, tip) {
+function optPicker(path, label, chosen, options, name, tip, any = "any") {
   const option = (v) => `<option value="${esc(v)}">${esc(name(v))}</option>`;
   const left = options.map(([group, values]) => [group, values.filter((v) => !chosen.includes(v))]);
   return `<div class="opt-pick" title="${esc(tip)}"><span class="opt-label">${label}</span>
     ${chosen.map((v) => optChip(path, v, name(v))).join("")}
-    <select data-opt-add="${path}" aria-label="${esc(label)}: add"><option value="">${chosen.length ? "or…" : "any"}</option>
+    <select data-opt-add="${path}" aria-label="${esc(label)}: add"><option value="">${chosen.length ? "or…" : any}</option>
     ${left.map(([group, values]) => group ? `<optgroup label="${group}">${values.map(option).join("")}</optgroup>` : values.map(option).join("")).join("")}</select></div>`;
 }
 const optChip = (path, value, text) => `<button type="button" class="opt-chip" data-opt-del="${path}" data-value="${esc(value)}" title="Remove ${esc(text)}">${esc(text)} ✕</button>`;
@@ -1269,6 +1272,7 @@ function renderFilterForm() {
   if (!box) return;
   if (!f) { box.innerHTML = `<p class="muted">${state.opt && state.opt.busy ? "Searching…" : ""}</p>`; return; }
   while (f.sets.length < 3) f.sets.push([]);
+  Object.assign(f, { mods: 0, gem: "mid", mod_rolls: 2, mod_to: [], mod_keep: [], ...f }); // a search stored before there were modifications
   const sets = [["4 pieces", SETS_4.map((s) => s + "Set")], ["2 pieces", SETS_2.map((s) => s + "Set")]];
   const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${esc(value)}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
   const slide = (path, value, tip, min, max, step) => `<span class="opt-slide" title="${esc(tip)}"><input type="range" data-opt-num="${path}" class="${Number(value) ? "" : "zero"}" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${esc(value)}" aria-label="${esc(tip)}"><output>${esc(value)}</output></span>`;
@@ -1278,6 +1282,14 @@ function renderFilterForm() {
   const without = [...f.exclude_sets.map((s) => optChip("exclude_sets", s, `no ${setName(s)}`)),
     ...f.exclude_heroes.map((h) => optChip("exclude_heroes", h, `not from ${heroLabel(h)}`)),
     ...(f.min_enhance > 0 ? [optChip("min_enhance", "", `only +${f.min_enhance} or higher`)] : [])];
+  const choose = (attr, value, options, tip) => `<select ${attr} aria-label="${esc(tip)}" title="${esc(tip)}">${options.map(([v, text]) => `<option value="${v}" ${String(v) === String(value) ? "selected" : ""}>${text}</option>`).join("")}</select>`;
+  const kinds = [["", Object.keys(MAIN_LABEL)]], kindName = (k) => MAIN_LABEL[k];
+  const modify = `<div class="opt-pick" title="Count on swapping one substat of a piece with a modification gem. Only for +15 gear. A piece that was modified before can only change that same substat again."><span class="opt-label">Modify</span>
+      ${choose(`data-opt-num="mods"`, f.mods, [[0, "no pieces"], [1, "1 piece at most"], ...[2, 3, 4, 5, 6].map((n) => [n, `${n} pieces at most`])], "How many pieces of the build may get a substat modification")}</div>
+    ${!f.mods ? "" : `<div class="opt-pick"><span class="opt-label">Gem gives</span>${choose(`data-opt-text="gem"`, f.gem, [["low", "lowest value"], ["mid", "average value"], ["high", "highest value (Epic gem)"]], "What to count on. A Greater gem gives a random value in a range, an Epic gem always the highest.")}</div>
+    <div class="opt-pick"><span class="opt-label">Substats with</span>${choose(`data-opt-num="mod_rolls"`, f.mod_rolls, [[1, "1 roll"], ...[2, 3, 4, 5].map((n) => [n, `up to ${n} rolls`])], "Only swap substats that were rolled this often, the first roll included. The more rolls a substat has, the more a swap loses.")}</div>
+    ${optPicker("mod_to", "Swap to", f.mod_to, kinds, kindName, "The new substat: one of these. Any: whatever makes the build better.")}
+    ${optPicker("mod_keep", "Never swap", f.mod_keep, kinds, kindName, "Substats to leave alone. Without a choice these are the ones with a priority above 0, but not flat Attack, Health and Defense.", "those with a priority")}`}`;
   box.innerHTML = `<div class="opt-grid">
     <div class="opt-col">
       ${[0, 1, 2].map((n) => optPicker(`sets.${n}`, n ? "and" : "Sets", f.sets[n], sets, setName, "The build must have one of these sets. Pick the same 2-piece set in two rows for 4 pieces of it. Leave a row on any for free pieces.")).join("")}
@@ -1289,6 +1301,7 @@ function renderFilterForm() {
         ${check("locked", "Use gear locked in Fribbels", "Gear you locked in Fribbels' Gear tab")}
         ${check("keep_current", "Keep the planned pieces", "Keep the pieces this hero's build has now and search only the empty slots")}
       </div>
+      ${modify}
       ${without.length ? `<div class="opt-pick"><span class="opt-label">Without</span>${without.join("")}</div>` : ""}
     </div>
     <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th><th title="How much each substat is worth when the gear is ranked for Top %. 0 = nothing, negative = unwanted.">Priority</th></tr></thead>
@@ -1313,7 +1326,7 @@ function renderBuilds() {
   if (!r) { box.innerHTML = problem; return; }
   const builds = r.builds || [];
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
-  const gone = !r.savedGone.length ? "" : `<div class="opt-pick opt-gone" title="They use gear that isn't in your gear load, or substat modifications, which the app doesn't count. Without a ✕: change it in Fribbels."><span class="muted">Saved builds that can't be used here:</span>
+  const gone = !r.savedGone.length ? "" : `<div class="opt-pick opt-gone" title="They use gear that isn't in your gear load, or were saved in Fribbels with substat modifications, which the app can't read. Without a ✕: change it in Fribbels."><span class="muted">Saved builds that can't be used here:</span>
     ${r.savedGone.map((b, n) => b.key ? `<button type="button" class="opt-chip" data-opt-gone="${n}" title="Remove ${esc(b.name)}">${esc(b.name)} ✕</button>` : `<span>${esc(b.name)}</span>`).join("")}</div>`;
   const waiting = o.busy && !r.candidates; // the search before this one gave an error
   const late = o.error || waiting || r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
@@ -1324,10 +1337,11 @@ function renderBuilds() {
   if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
   const cells = (stats) => OPT_COLUMNS.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
   const taken = (b) => b.items.filter((id) => { const w = r.items[id].ownerId; return w && w !== selectedHero().heroId; }).length;
-  const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td></tr>`;
+  const swaps = builds.some(swapCount);
+  const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td>${swaps ? `<td>${swapCount(b) || ""}</td>` : ""}</tr>`;
   if (!pickedBuild()) o.pick = builds.length ? "0" : r.current ? "now" : "s0";
   box.innerHTML = `${late}${found}${gone}
-    <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${OPT_COLUMNS.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th></tr>
+    <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${OPT_COLUMNS.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear below.`, "opt-current") : ""}</thead>
       <tbody>${r.saved.map((b, n) => row("s" + n, b, "★ " + b.name, "A build you saved. Click to show its gear below.", "opt-saved")).join("")}
       ${builds.map((b, n) => row(n, b, n + 1, "Show this build's gear below")).join("")}</tbody></table></div>
@@ -1340,6 +1354,9 @@ function pickedBuild() {
   const { result: r, pick } = state.opt;
   return pick === "now" ? r.current : pick[0] === "s" ? r.saved[pick.slice(1)] : (r.builds || [])[pick];
 }
+const swapCount = (b) => Object.keys(b.mods || {}).length;
+// The chosen build's modifications by in-game item ID, for the plan (server.py: _plan_swaps). `items`: with their ID.
+const buildMods = (b, items) => Object.fromEntries(items.filter((i) => b.mods && b.mods[i.id]).map((i) => [i.ingameId, b.mods[i.id]]));
 const buildGear = (b) => Object.fromEntries(b.items.map((id) => { const i = state.opt.result.items[id]; return [i.gear, i.ingameId]; }));
 const savedLike = (b) => state.opt.result.saved.findIndex((s) => b.items.length === 6 && s.items.every((id) => b.items.includes(id)));
 
@@ -1355,17 +1372,18 @@ function renderBuild() {
   const { result: r, pick } = state.opt, hero = selectedHero(), b = pickedBuild();
   document.querySelectorAll("[data-opt-pick]").forEach((row) => row.classList.toggle("on", row.dataset.optPick === pick));
   const now = r.current;
-  const planned = pick === "now" || (now && now.items.length === 6 && b.items.every((id) => now.items.includes(id)));
+  const planned = pick === "now" || (!swapCount(b) && now && now.items.length === 6 && b.items.every((id) => now.items.includes(id)));
   const saved = r.saved[savedLike(b)];
   const stats = OPT_COLUMNS.map(([k, label, tip]) => { const d = now ? b.stats[k] - now.stats[k] : 0;
     return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${label}</span> <b>${optNum(b.stats[k])}</b>${optDiff(d)}</span>`; }).join("");
-  const cards = b.items.map((id) => { const i = r.items[id];
+  const cards = b.items.map((id) => { const i = { ...r.items[id] }, swap = (b.mods || {})[id];
+    if (swap) i.substats = i.substats.map((s) => s.type === swap.from ? { ...s, swap: swap.text } : s);
     const note = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>` : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">Planned for ${esc(heroLabel(i.ownerId))}</span>` : "";
     return `<section class="slot"><div class="slot-head"><span class="slot-name">${icon("gear", i.gear.toLowerCase(), i.gear)}${esc(i.gear)}</span><span>${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span> ` : ""}${note}</span></div>${itemBlock(i, null)}${wornBy(i)}</section>`; }).join("");
   $("optBuild").innerHTML = `<div class="page-tools opt-chosen"><h2 class="box-title">${pick === "now" ? "Planned now" : saved ? esc(saved.name) : `Build ${Number(pick) + 1}`}</h2>
       <button type="button" id="optUse" class="primary" ${planned ? "disabled" : ""} title="${planned ? "This is the build the hero has planned already" : `Make this ${esc(hero.displayName)}'s planned build in the app. Nothing changes in the game until you press Equip, and nothing in Fribbels until you export.`}">${planned ? "Planned already" : "Use this build"}</button>
       ${b.items.length < 6 ? "" : `<form id="optSave"><input type="text" name="name" maxlength="40" placeholder="${esc(hero.name)}" value="${esc(saved && saved.name)}" aria-label="Name of the saved build" title="A name for this build">
-        <button type="submit" title="${saved ? "Give this saved build the name on the left" : "Keep this build in the list of this hero's saved builds, to use it later. It doesn't reserve the gear. Export to Fribbels saves it there too."}">${saved ? "Rename" : "Save build"}</button>
+        <button type="submit" title="${saved ? "Give this saved build the name on the left" : `Keep this build in the list of this hero's saved builds, to use it later. It doesn't reserve the gear${swapCount(b) ? ", and it's saved without the modifications" : ""}. Export to Fribbels saves it there too.`}">${saved ? "Rename" : "Save build"}</button>
         ${saved ? `<button type="button" id="optUnsave" title="Take this build off the saved builds. The gear and the plan don't change.">Remove</button>` : ""}</form>`}</div>
     <div class="hero-stats">${stats}</div><div class="slots">${cards}</div>`;
 }
@@ -1377,6 +1395,7 @@ async function saveBuild(name) {
     const data = await call("/api/settings", { saveBuild: { heroId: hero.heroId, gear: buildGear(b), name } });
     hideMessage();
     setOverview(data);
+    if (swapCount(b)) return searchAgain(hero); // it's saved without its modifications, so with other stats
     const entry = { ...b, name: (name || "").trim() || hero.name };
     if (name === null) r.saved.splice(at, 1);
     else if (at < 0) r.saved.push(entry); else r.saved[at] = entry;
@@ -1397,11 +1416,11 @@ async function useBuild() {
   const hero = selectedHero(), { result: r } = state.opt, b = pickedBuild();
   const losers = [...new Set(b.items.map((id) => r.items[id].ownerId).filter((id) => id && id !== hero.heroId))].map((id) => esc(heroLabel(id)));
   try {
-    const data = await call("/api/settings", { keep: { heroId: hero.heroId, gear: buildGear(b) } });
+    const data = await call("/api/settings", { keep: { heroId: hero.heroId, gear: buildGear(b), mods: buildMods(b, Object.values(r.items)) } });
     hideMessage();
     go("#/hero/" + encodeURIComponent(hero.key));
     setOverview(data);
-    showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> to put it on${exportTip("; <b>Export to Fribbels</b> saves it there")}.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}`);
+    showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> to put it on${exportTip("; <b>Export to Fribbels</b> saves it there")}.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}${swapCount(b) ? ` It counts on a modification of ${swapCount(b)} substat${swapCount(b) === 1 ? "" : "s"}, marked <b>Modify</b> below. Do that in game and load your gear again before you equip.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
 
@@ -1419,7 +1438,7 @@ function renderMany() {
       ${OPT_COLUMNS.map(([k]) => `<option value="${k}" ${k === sort ? "selected" : ""}>${esc(OPT_LABEL[k])}</option>`).join("")}</select>` : ""}</td>`;
     if (r.error) return `<tr>${name}${by}<td colspan="${OPT_STATS.length + 3}" class="many-note"><span class="down">${esc(r.error)}</span></td></tr>`;
     const stored = r.items.filter((i) => i.storage).length;
-    const note = [r.same ? "planned already" : "", stored ? `${stored} in storage` : "", r.complete ? "" : "stopped early, there may be better"].filter(Boolean).join(", ");
+    const note = [r.same ? "planned already" : "", stored ? `${stored} in storage` : "", swapCount(r) ? `${swapCount(r)} to modify` : "", r.complete ? "" : "stopped early, there may be better"].filter(Boolean).join(", ");
     return `<tr>${name}${by}<td class="by" title="${r.now ? `Planned now: ${optNum(r.now[sort])}` : "No gear planned now"}">${optNum(r.stats[sort])}${r.now ? optDiff(r.stats[sort] - r.now[sort]) : ""}</td>
       <td>${setIcons(r.items)}</td>${OPT_STATS.map(([k]) => `<td>${optNum(r.stats[k])}</td>`).join("")}<td class="many-note muted">${note}</td></tr>`; };
   const losers = m && m.losers && m.losers.length ? `<div class="note-box">Loses planned gear to these builds: ${m.losers.map((l) => `${esc(heroLabel(l.heroId))} (${l.left} piece${l.left === 1 ? "" : "s"} left)`).join(", ")}.${m.losers.some((l) => !m.rows.some((r) => r.heroId === l.heroId)) ? " Tick the others too to find them new builds." : ""}</div>` : "";
@@ -1484,7 +1503,7 @@ function sortMany(heroId, sort) {
 async function useMany() {
   const found = state.many.rows.filter((r) => r.stats), ids = new Set(found.map((r) => r.heroId));
   const fresh = found.filter((r) => !r.same).length;
-  const keeps = found.map((r) => ({ heroId: r.heroId, gear: Object.fromEntries(r.items.map((i) => [i.gear, i.ingameId])) }));
+  const keeps = found.map((r) => ({ heroId: r.heroId, gear: Object.fromEntries(r.items.map((i) => [i.gear, i.ingameId])), mods: buildMods(r, r.items) }));
   try {
     const data = await call("/api/settings", { keeps });
     hideMessage();
@@ -1494,7 +1513,7 @@ async function useMany() {
     go("#/several");
     setOverview(data);
     const missing = data.heroes.filter((h) => ids.has(h.heroId) && h.toEquip && !data.toChange.includes(h.key)).map((h) => esc(h.displayName));
-    showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here.${exportTip(" <b>Export to Fribbels</b> saves the builds there.")}${missing.length
+    showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here.${found.some(swapCount) ? " Some count on substat modifications, marked <b>Modify</b> on the hero's page: do those in game and load your gear again before you equip." : ""}${exportTip(" <b>Export to Fribbels</b> saves the builds there.")}${missing.length
       ? ` Not in this list, because the hero or the gear isn't within reach (not in your gear load, not linked, or in storage): ${missing.join(", ")}.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
@@ -1511,11 +1530,16 @@ function optChange(el) {
     optList(el.dataset.optAdd).push(el.value);
     renderFilterForm();
     document.querySelector(`[data-opt-add="${el.dataset.optAdd}"]`).focus();
-  } else {
+  } else if (el.dataset.optText) f[el.dataset.optText] = el.value;
+  else {
     const [key, sub, at] = el.dataset.optNum.split("."), v = el.value === "" ? null : Number(el.value);
     if (at !== undefined) (f[key][sub] = f[key][sub] || [null, null])[at] = v;
     else if (sub) f[key][sub] = v;
     else f[key] = v;
+    if (key === "mods") { // shows or hides the rows below it
+      renderFilterForm();
+      document.querySelector(`[data-opt-num="mods"]`).focus();
+    }
   }
 }
 function optClick(t) {
@@ -2185,6 +2209,8 @@ $("detail").addEventListener("click", (e) => {
   }
   const keepBtn = e.target.closest("button[data-keep], button[data-keep-all]");
   if (keepBtn) return keepWorn(keepBtn.dataset.keep ? [keepBtn.dataset.keep] : null);
+  const unmod = e.target.closest("button[data-unmod]");
+  if (unmod) return load("/api/settings", { undoMod: { ingameId: unmod.dataset.unmod } });
   const unkeep = e.target.closest("button[data-unkeep]");
   if (unkeep) {
     const hero = selectedHero();

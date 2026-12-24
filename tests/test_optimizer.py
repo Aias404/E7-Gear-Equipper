@@ -3,6 +3,7 @@
 import itertools
 import random
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -47,9 +48,13 @@ def account(per_slot, seed, sets=SET_NAMES):
 
 
 def every_build(save, req):
-    """The scores of every build that fits, best first, worked out without the search's code for sets and sums."""
+    """The scores of every build that fits, best first, worked out without the search's code for sets and sums. With
+    modifications: the best score of every six items."""
     unit = opt.Unit(STATUS, save.heroes[0].raw)
     pool = opt.candidates(save, "h", unit, req)
+    six = {s: [i.id for i in pool[s]] for s in GEAR_SLOTS}
+    if req.mods:
+        pool = {s: [*p, *(opt.swapped(i, w) for i in p for w in opt.swaps(i, req))] for s, p in pool.items()}
     index = np.array(list(itertools.product(*(range(len(pool[s])) for s in GEAR_SLOTS))))
     total = unit.start + sum(np.array([unit.gear(i, req.reforge) for i in pool[s]])[k]
                              for s, k in zip(GEAR_SLOTS, index.T))
@@ -69,7 +74,16 @@ def every_build(save, req):
     for name, (lo, hi) in req.limits.items():
         value = opt.measure(name, total.T.__getitem__, factor)
         ok &= (value >= (lo or 0)) & (value <= (hi or 1e12))
-    return np.sort(opt.measure(req.sort, total.T.__getitem__, factor)[ok])[::-1]
+    score = opt.measure(req.sort, total.T.__getitem__, factor)
+    if req.mods:
+        ok &= sum((k >= len(six[s])).astype(int) for s, k in zip(GEAR_SLOTS, index.T)) <= req.mods
+        same = sum(np.array([six[s].index(i.id) for i in pool[s]])[k] * 10 ** n
+                   for n, (s, k) in enumerate(zip(GEAR_SLOTS, index.T)))
+        best = {}
+        for build, points in zip(same[ok].tolist(), score[ok].tolist()):
+            best[build] = max(points, best.get(build, 0))
+        return np.sort(np.array(list(best.values())))[::-1]
+    return np.sort(score[ok])[::-1]
 
 
 TWO = [s for s in SET_NAMES if s not in opt.FOUR_PIECE]
@@ -110,6 +124,60 @@ def test_the_search_finds_the_same_builds_as_trying_all(seed, engine, monkeypatc
     assert found.complete
     assert [b["stats"][req.sort] for b in found.builds] == everything[:25].tolist()
     assert len({tuple(i.id for i in b["items"]) for b in found.builds}) == len(found.builds)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_with_modifications_too(seed, engine, monkeypatch):
+    monkeypatch.setattr(opt, "SEEDS", (2,))
+    r = random.Random(seed)
+    limits = {n: v for n, v in {"spd": (r.randint(120, 160), r.choice([None, 175])), "cr": (r.randint(15, 45), r.choice([None, 60])),
+                                "ehp": (25000, None), "eff": (None, 30), "mcdmg": (None, 6000)}.items() if r.random() < .3}
+    req = opt.Request(limits=limits, sort=r.choice(opt.STATS + opt.RATINGS), mods=r.randint(1, 6), gem=r.choice(list(opt.GEM_ROLLS)),
+                      mod_rolls=r.randint(1, 2), mod_to=r.sample(list(opt.GEM), 2), mod_keep=r.sample(list(opt.GEM), 3),
+                      priority={"atk": 1, "spd": 2}, reforge=r.random() < .5)
+    save = account(2, seed, ["HealthSet", "SpeedSet", "PenetrationSet"])
+    found = opt.search(save, "h", STATUS, req, keep=25)
+    assert found.complete
+    assert [b["stats"][req.sort] for b in found.builds] == every_build(save, req)[:25].tolist()
+    assert all(len(b["mods"]) <= req.mods for b in found.builds)
+    unit = opt.Unit(STATUS, save.heroes[0].raw)
+    for b in found.builds:  # the stats are those of the build with its swaps, and it needs every one of them
+        def stats(mods):
+            return opt.build_stats(unit, [opt.swapped(i, mods[i.id]) if i.id in mods else i for i in b["items"]], req.reforge)
+        assert stats(b["mods"]) == b["stats"]
+        for n in b["mods"]:
+            less = stats({k: v for k, v in b["mods"].items() if k != n})
+            assert less[req.sort] < b["stats"][req.sort] or any(
+                less[k] < (lo or 0) or less[k] > (hi or 1e12) for k, (lo, hi) in limits.items())
+
+
+def test_which_modifications_an_item_can_get():
+    def item(slot="Weapon", **more):
+        subs = [("Health", 200, 1), ("Speed", 8, 3), ("CriticalHitChancePercent", 4, 1), ("AttackPercent", 12, 2)]
+        return Item.from_json(gear(1, slot, main=("Attack", 100), subs=subs, **more))
+    req = opt.Request(mods=1, gem="high", mod_keep=["AttackPercent"])
+    got = opt.swaps(item(level=85), req)
+    assert {n for n, *_ in got} == {0, 2}  # Speed was rolled too often, Attack % is to be kept
+    # No main stat, nothing it has, and no Defense on a weapon; on a helmet that's fine.
+    assert {k for _, k, _ in got} == {"HealthPercent", "CriticalHitDamagePercent", "EffectivenessPercent", "EffectResistancePercent"}
+    assert "Defense" in {k for _, k, _ in opt.swaps(item("Helmet"), req)}
+    # The gem's best value for one roll; on reforged gear it includes the reforge.
+    assert (0, "HealthPercent", 8) in got and (0, "HealthPercent", 9) in opt.swaps(item(level=90), req)
+    assert (0, "HealthPercent", 4) in opt.swaps(item(level=85), replace(req, gem="low"))
+    assert (3, "HealthPercent", 9) in opt.swaps(item(level=85), replace(req, gem="mid", mod_keep=["Speed"]))
+    # Counted as reforged, the new substat gains by the old one's rolls.
+    after = opt.swapped(item(level=85), (3, "HealthPercent", 11))
+    assert opt.item_stats(after)["HealthPercent"] == 14 and "AttackPercent" not in opt.item_stats(after)
+    assert not opt.swaps(item(level=85, enhance=12), req)
+    # Without a choice, substats with a priority are kept, but not the flat ones.
+    kept = opt.kept_substats(opt.Request(priority={"atk": 2, "hp": -1, "spd": 1}))
+    assert kept == {"AttackPercent", "Speed"}
+
+
+def test_a_modified_item_can_only_change_that_substat_again():
+    weapon = Item.from_json(gear(1, "Weapon", subs=[("Health", 200, 1), ("Speed", 3, 1)]))
+    weapon.substats[1]["modified"] = True
+    assert {n for n, *_ in opt.swaps(weapon, opt.Request(mods=1))} == {1}
 
 
 def test_two_two_piece_sets_with_two_free_slots_count_what_the_free_slots_complete(engine):
