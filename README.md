@@ -30,7 +30,7 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 
 ### Many heroes at once
 
-**☰ Menu → Equip several heroes…** lists every hero with gear to put on. Untick the ones to leave alone, open the game on the lobby, the hero screen or a Manage Equipment screen, and press **Start**. The app finds each hero with the game's Search, equips it and goes on to the next.
+The **Equip several** tab lists every hero with gear to put on. Untick the ones to leave alone, open the game on the lobby, the hero screen or a Manage Equipment screen, and press **Start**. The app finds each hero with the game's Search, equips it and goes on to the next.
 
 ![The Equip several heroes page](docs/images/several-heroes.png)
 
@@ -38,13 +38,13 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 
 - **Guide me** (hero page): shows one step at a time while you click yourself. Never clicks.
 - **Normal mouse / Animated** (hero page, several heroes page, Settings): how the app's clicks look during a run. *Normal mouse* moves your arrow. *Animated* hides the arrow while the app has the mouse and a little figure walks to each spot and clicks instead: a black stickman, or the hero of an animation pack you installed. Takes effect right away, also in a run that is going. With *Animated* on, **Settings → Mouse during runs** also sets the figure's size, its speed and how long a trip must be before it dashes instead of walking.
-- **Reload gear** (menu): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
-- **Gear to reforge** (menu): every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
+- **Reload gear** (Sync tab): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
+- **Reforge** tab: every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
 - **Optimize…** (hero page): searches all your gear for the best builds for that hero, like Fribbels' Optimizer tab. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, priorities with Top %. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear and what changes, then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. The hero must be in Fribbels, and its artifact, imprint and exclusive equipment are the ones filled in there. **Export to Fribbels** saves the build there.
-- **Move build…** (hero page): gives a build to another hero. Then **☰ Menu → Export to Fribbels** and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
+- **Move build** (tab on a hero's page): gives a build to another hero. Then **Export to Fribbels** on the Sync tab and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
 - **Keep worn** (on a gear card) / **Keep worn gear** (hero page): you changed a hero's gear in the game and want to keep it. The piece the hero wears now becomes its planned piece, so **Equip** leaves it on. If Fribbels had planned that piece for another hero, it comes off that hero's plan. **Undo** goes back to Fribbels' piece. **Export to Fribbels** (as above) writes the kept pieces into Fribbels' builds, even gear Fribbels doesn't have yet.
-- **Read the Secret Shop** (menu): open the Secret Shop in the game first. Shows your gold and skystones and each whole row on screen: item, price, sold or not, and whether it's a Covenant Bookmarks (184,000 gold) or Mystic Medals (280,000) deal. It also reads the Buy and Refresh dialogs. It only looks.
-- **Refresh the Secret Shop…** (menu): set a skystone budget (3 per refresh), tick what to buy (Covenant Bookmarks and Mystic Medals; Friendship Points if you want them) and press **Open game and refresh**. It works from any screen: if Epic Seven is closed the app starts it through Steam, gets past the title screen, closes STOVE's ad windows and the login popups, and opens the Secret Shop from the lobby. Then it buys the ticked items on screen, scrolls down for the rest, refreshes and repeats until the budget is spent, fewer than 3 skystones are left or the gold runs out. It only presses the shop's own Buy and Refresh dialogs and stops on anything else. F12 or moving the mouse stops it; **▶ Resume** goes on. The page adds up every run and shows what the drop rates would give.
+- **Read the Secret Shop** (Settings → Game): open the Secret Shop in the game first. Shows your gold and skystones and each whole row on screen: item, price, sold or not, and whether it's a Covenant Bookmarks (184,000 gold) or Mystic Medals (280,000) deal. It also reads the Buy and Refresh dialogs. It only looks.
+- **Secret Shop** tab: set a skystone budget (3 per refresh), tick what to buy (Covenant Bookmarks and Mystic Medals; Friendship Points if you want them) and press **Open game and refresh**. It works from any screen: if Epic Seven is closed the app starts it through Steam, gets past the title screen, closes STOVE's ad windows and the login popups, and opens the Secret Shop from the lobby. Then it buys the ticked items on screen, scrolls down for the rest, refreshes and repeats until the budget is spent, fewer than 3 skystones are left or the gold runs out. It only presses the shop's own Buy and Refresh dialogs and stops on anything else. F12 or moving the mouse stops it; **▶ Resume** goes on. The page adds up every run and shows what the drop rates would give.
 - **From your phone** (Settings → **Phone**): equip heroes and refresh the Secret Shop from anywhere. Install the free [Tailscale](https://tailscale.com/download) on the PC and the phone, sign in to both with the same account, press **Turn on** (the first time Tailscale asks for your OK on its website), then open the address it shows on your phone and add it to the home screen. **Equip heroes** lists every hero with gear to change: tick the ones you want and press **Open game and equip**. The app opens Epic Seven if it's closed, waits until your gear is loaded and equips them one by one; **Stop** and **Resume** work from the phone too. Only your own Tailscale devices can open the page, and it can only do these two things (Undo is on the PC). The PC must be on, awake and unlocked with the app open; tick **Start the app with Windows** so it always is. If you rename the PC in Tailscale, turn **Phone** off and on again.
 - Every gear load also writes a `gear.txt` in `Documents\FribbelsOptimizerSaves`, for Fribbels' **Importer → Merge**.
 
@@ -62,7 +62,7 @@ It has a move for each kind of step:
 
 Every click lands with a bit of impact, different for each kind of button: brackets snap out on a slot tab, ripples spread from Substat 1, a gold glint flashes on a gear item, a card's frame lights up, chevrons sweep off "<", a green burst goes off on Manage Equipment and Search, a shockwave pushed through Change, and on the confirm dialog a slam that cracks the ground and throws up debris. Each one fits the move: a picked item glints in the hand as it is lifted, a push goes the way the figure faces. On the bigger buttons the figure also holds its click for a split second with a little shake. This works with any figure, your own packs too. Turn it off with **Click impacts** in **Settings → Mouse during runs**.
 
-To use your own animation pack, open **☰ Menu → Settings → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away, even mid-run, and so are the figure's size, speed and dash distance. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
+To use your own animation pack, open **Settings → Mouse during runs → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away, even mid-run, and so are the figure's size, speed and dash distance. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
 
 The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
 
@@ -87,9 +87,9 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **A hero doesn't show "N to equip".** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
 
-**My builds don't show.** Check that the app reads the right Fribbels save: **☰ Menu → Settings → Optimizer save**.
+**My builds don't show.** Check that the app reads the right Fribbels save: **Sync → Use another save or install folder**.
 
-**No gear loads.** Was the game already open when the app started? Use **☰ Menu → Reload gear**. Check that **Load gear when Epic Seven starts** is ticked in **☰ Menu → Load gear…**, and that Npcap is installed.
+**No gear loads.** Was the game already open when the app started? Use **Reload gear** on the Sync tab. Check that **Load gear when Epic Seven starts** is ticked on the Sync tab, and that Npcap is installed.
 
 **A piece shows "in storage" or "not in your gear".** Move it from storage to the inventory in the game, then Reload gear. To load storage with everything else, open your storage within three minutes of reaching the lobby.
 
@@ -103,7 +103,7 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **The app reads the screen wrong.** The app resizes the game window to 1493 × 840 when a run starts (**Settings → Game screen size** sets the size, and **Resize the game** does it right away). 1152 wide or more reads safely; below 1024 a run won't start. In full screen it can't resize the game, so play in a window.
 
-**The app won't start, or something else went wrong.** Your data is in `%LOCALAPPDATA%\E7GearEquipper`. The reason the app didn't start is in `app.log` there. Each run keeps the pictures it read in `screens\`. Use **☰ Menu → Screenshot the game** and send it with the run's `screens` folder.
+**The app won't start, or something else went wrong.** Your data is in `%LOCALAPPDATA%\E7GearEquipper`. The reason the app didn't start is in `app.log` there. Each run keeps the pictures it read in `screens\`. Use **Settings → Game → Screenshot the game** and send it with the run's `screens` folder.
 
 **Fribbels' auto importer uses an old Python.** It starts plain `py`. Make it use 3.15 by creating `%LOCALAPPDATA%\py.ini` with:
 

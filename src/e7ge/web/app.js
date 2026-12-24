@@ -40,6 +40,7 @@ const state = {
   scanPoll: null,
   auto: null, // last /api/auto/status
   route: { page: "hero", key: null },
+  open: new Set(), // <details> the user opened (their data-open), kept through the page's redraws
   pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
   gameHeroes: null,
   reading: null, // last gear-list read: { key, busy | result + at | error }
@@ -102,6 +103,10 @@ function slotPips(hero, big) {
   if (!complete(hero) && remaining(hero) > 0) tip += " The build in Fribbels has fewer than 6 pieces, so it's left out of the counts and of Equip several heroes. Equip on the hero's page still works.";
   return `<span class="pips${big ? " big" : ""}" title="${esc(tip)}">${pips}</span>`;
 }
+// An item the way the game draws it: a square in the rank's colour with the set's icon and the enhance level.
+function tile(item) {
+  return `<span class="tile ${rankClass(item.rank)}" title="${esc(`${item.rank || ""} ${item.set || ""} set, +${item.enhance}`)}">${icon("set", item.setKey, "")}<b>+${esc(item.enhance)}</b></span>`;
+}
 
 // ---- server calls ----
 async function call(url, body, headers) {
@@ -112,7 +117,8 @@ async function call(url, body, headers) {
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
-function showNotice(html) { $("noticeText").innerHTML = html; $("notice").hidden = false; }
+let noticeAt = ""; // the page a notice belongs to: it goes away with it
+function showNotice(html) { $("noticeText").innerHTML = html; $("notice").hidden = false; noticeAt = location.hash; }
 $("noticeClose").addEventListener("click", () => { $("notice").hidden = true; });
 function showMessage(text) { $("message").textContent = text; $("message").hidden = false; }
 function hideMessage() { $("message").hidden = true; }
@@ -131,21 +137,25 @@ function setOverview(data) {
   const before = state.overview && state.overview.heroes.find((h) => h.key === state.selected);
   state.overview = data;
   const scan = data.scan;
-  $("scanInfo").innerHTML = scan
-    ? `${scan.heroCount} heroes, ${scan.itemCount} items <span class="when">${esc(whenText(scan.scannedAt))}</span>`
-    : `<span class="warn">none yet: start Epic Seven</span>`;
-  $("scanInfo").closest(".source").title = scan
-    ? `Your gear and heroes as the app last read them from the game: ${new Date(scan.scannedAt * 1000).toLocaleString()}${scan.source && scan.source !== "scanner" ? `, from ${scan.source}` : ""}. Positions in the gear list come from this.`
+  const when = scan ? whenText(scan.scannedAt) : "";
+  $("scanInfo").innerHTML = scan ? `Gear loaded ${esc(when)}` : `<span class="warn">No gear yet: start Epic Seven</span>`;
+  $("gearStatus").title = scan
+    ? `Your gear and heroes as the app last read them from the game: ${scan.heroCount} heroes and ${scan.itemCount} items. Click to load them again.`
     : "The app hasn't read your gear from the game yet. Start Epic Seven while the app is open.";
-  $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath ? data.savePath.split(/[\\/]/).pop() : "none");
-  $("savePath").closest(".source").title = data.savePath
-    ? `The Fribbels optimizer save the builds come from: ${data.savePath}. The app re-reads it by itself when it changes.`
-    : "The Fribbels optimizer save the builds come from. The app re-reads it by itself when it changes.";
-  const pending = (data.moveCount || 0) + (data.keepCount || 0);
-  $("exportItem").textContent = pending ? `Export to Fribbels (${pending})` : "Export to Fribbels";
-  $("menuBadge").hidden = !pending;
-  $("menuBadge").textContent = pending || "";
-  $("menuBadge").title = pending ? [data.moveCount ? `${data.moveCount} moved build(s)` : "", data.keepCount ? `${data.keepCount} piece(s) chosen in this app` : ""].filter(Boolean).join(" and ") + " not exported yet" : "";
+  $("gearFacts").innerHTML = scan
+    ? `<b>${scan.heroCount}</b> heroes and <b>${scan.itemCount}</b> items, loaded ${esc(when)}${scan.source && scan.source !== "scanner" ? ` from ${esc(scan.source)}` : ""}`
+    : "Nothing loaded yet. Start Epic Seven while the app is open.";
+  $("buildFacts").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>`
+    : data.savePath ? `Reading <b title="${esc(data.savePath)}">${esc(data.savePath.split(/[\\/]/).pop())}</b>` : "No Fribbels save loaded.";
+  fillPath("savePathInput", data.savePathSetting || data.savePath || "");
+  fillPath("exePathInput", data.fribbelsExe || "");
+  const pending = (data.moveCount || 0) + (data.keepCount || 0), n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  $("exportFacts").textContent = pending ? [data.moveCount ? n(data.moveCount, "moved build", "moved builds") : "",
+    data.keepCount ? n(data.keepCount, "piece chosen in this app", "pieces chosen in this app") : ""].filter(Boolean).join(" and ")
+    + ` ${pending === 1 ? "isn't" : "aren't"} in Fribbels yet.` : "Nothing waiting to be exported.";
+  $("exportBtn").classList.toggle("primary", pending > 0);
+  setCount("syncBadge", pending, "Changes made here that aren't in Fribbels yet");
+  setCount("severalBadge", (data.toChange || []).length, "Heroes with planned gear to put on");
   renderUpdateButton(data.update);
   if (!data.heroes.some((h) => h.key === state.selected)) {
     // A hero's key changes when the first gear load finds it in the game: stay on that hero.
@@ -162,6 +172,15 @@ function setOverview(data) {
     state.route.key = state.selected;
   }
   render();
+}
+
+function setCount(id, count, title) {
+  $(id).hidden = !count; $(id).textContent = count || ""; $(id).title = title;
+}
+// A path field on the Sync page: filled when the app's value changes, so a refresh never undoes typing.
+function fillPath(id, value) {
+  const el = $(id);
+  if (el.dataset.was !== value) { el.value = value; el.dataset.was = value; }
 }
 
 // "today 20:51", "yesterday 09:12" or a date: when the gear was last loaded
@@ -227,10 +246,8 @@ function renderList() {
     + (todoItems ? `, ${todoItems} item${todoItems === 1 ? "" : "s"} to equip on ${todoHeroes}` : ", nothing left to equip");
   $("heroList").innerHTML = heroes.map((h) => {
     const left = leftToDo(h);
-    const pill = left > 0 ? `<span class="pill todo" title="${left} planned item${left === 1 ? "" : "s"} still to put on this hero in game">${left} to equip</span>`
-      : remaining(h) > 0 ? "" // the squares show it (an empty square = nothing planned)
-      : h.assigned > 0 ? `<span class="pill done" title="This hero already wears everything the optimizer planned">done</span>`
-      : h.hasBuild ? `<span class="pill none" title="The Fribbels build has no gear assigned">no gear</span>` : "";
+    const pill = left > 0 ? `<span class="left" title="${left} planned item${left === 1 ? "" : "s"} still to put on this hero in game">${left}</span>`
+      : h.hasBuild && !h.assigned ? `<span class="none" title="The Fribbels build has no gear assigned">no gear</span>` : ""; // the squares show the rest
     const sub = [icon("element", h.element, ELEMENT_LABEL[h.element]), icon("class", h.role, ROLE_LABEL[h.role]),
       h.stars ? `${h.stars}★` : "", h.nickname ? esc(h.name) : "", h.notScanned ? `<span title="This optimizer hero wasn't found in your latest gear load">not in scan</span>` : ""].filter(Boolean).join(" ");
     let stat = "";
@@ -258,21 +275,20 @@ function miniGrid(index, width) {
   if (row > 11 || width > 12) return "";
   let cells = "";
   for (let i = 0; i < (row + 1) * width; i++) cells += `<span class="${i === index ? "hit" : ""}"></span>`;
-  return `<div class="mini-grid" style="grid-template-columns: repeat(${width}, 10px)" aria-hidden="true">${cells}</div>`;
+  return `<div class="mini-grid" style="grid-template-columns: repeat(${width}, 8px)" aria-hidden="true">${cells}</div>`;
 }
 
 function findBox(hero, slot) {
   const loc = slot.location;
   if (slot.status === "equipped") return "";
-  const box = (body) => `<div class="find"><div class="find-title">Find it in game</div>${body}</div>`;
+  const box = (body) => `<div class="find">${body}</div>`;
   if (slot.status === "in_storage") return box(`In <b>storage</b>: move it to the inventory, then reload gear.`);
   if (slot.status === "missing") return box(`Not in your gear: sold, extracted or in storage?`);
   if (slot.status === "not_scanned" || !loc) return box(`No in-game ID: re-import your gear into Fribbels.`);
   const row = Math.floor(loc.index / state.width) + 1;
   const col = (loc.index % state.width) + 1;
   const owner = slot.status === "on_other_hero" ? `<div class="note">Worn by <b>${esc(slot.currentOwner)}</b></div>` : "";
-  return box(`<div class="big" title="In the game's Manage Equipment, ${esc(slot.slot)} tab: set Substat 1 to ${esc(loc.sortByLabel)}. The item is then at position ${loc.index + 1} of ${loc.total}, as of your last gear load.">Sort <b>${esc(loc.sortByLabel)}</b> → row <b>${row}</b>, col <b>${col}</b></div>
-    ${miniGrid(loc.index, state.width)}${owner}`);
+  return box(`${miniGrid(loc.index, state.width)}<div title="In the game's Manage Equipment, ${esc(slot.slot)} tab: set Substat 1 to ${esc(loc.sortByLabel)}. The item is then at position ${loc.index + 1} of ${loc.total}, as of your last gear load.">Sort by <b>${esc(loc.sortByLabel)}</b><br>row <b>${row}</b>, column <b>${col}</b>${owner}</div>`);
 }
 
 // Two curved arrows, like the game's mark on a substat changed with a Modification (drawn here, not Fribbels' icon).
@@ -288,8 +304,8 @@ function substatLine(s, sortBy) {
 
 function itemBlock(item, sortBy) {
   const subs = item.substats.map((s) => substatLine(s, sortBy)).join("");
-  return `<div class="item-title">${icon("set", item.setKey, item.set + " set")}${esc(item.set)} · <span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> <span class="enh">+${esc(item.enhance)}</span>${item.locked ? " 🔒" : ""}${reforgeTag(item)}</div>
-    <div class="item-main" title="Main stat">${esc(item.main)}</div><ul class="subs">${subs}</ul>`;
+  return `<div class="item">${tile(item)}<div class="item-text"><div class="item-title"><span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span> ${esc(item.set)}${item.locked ? " 🔒" : ""}${reforgeTag(item)}</div>
+    <div class="item-main" title="Main stat">${esc(item.main)}</div></div><ul class="subs">${subs}</ul></div>`;
 }
 
 // gear to reforge (overview.py: item "needs"); the game only reforges gear at +15 (user 2026-12-07)
@@ -305,27 +321,45 @@ function slotCard(hero, slot) {
   const head = (badge, cls) => `<div class="slot-head"><span class="slot-name">${icon("gear", slot.slot.toLowerCase(), slot.slot)}${esc(slot.slot)}</span><span class="badge ${cls}" title="${esc(BADGE_TIP[slot.status] || "")}">${badge}</span></div>`;
   const item = slot.item, current = slot.current;
   if (!item) {
-    if (!current) return `<section class="slot">${head(hero.hasBuild ? BADGE.empty : "Empty", "empty")}</section>`;
-    return `<section class="slot ${rankClass(current.rank)}">${head(hero.hasBuild ? BADGE.empty : "Wearing now", "current")}${itemBlock(current, null)}</section>`;
+    if (!current) return `<section class="slot bare">${head(hero.hasBuild ? BADGE.empty : "Empty", "empty")}</section>`;
+    return `<section class="slot">${head(hero.hasBuild ? BADGE.empty : "Wearing now", "current")}${itemBlock(current, null)}</section>`;
   }
   const todo = TODO.has(slot.status);
   const done = todo && isDone(hero, slot);
   const sortBy = slot.location && todo ? slot.location.sortBy : null;
   const now = keepable(hero, slot)
-    ? `<div class="now">Now: ${icon("set", current.setKey, current.set)} ${esc(current.set)} · <span class="rank ${rankClass(current.rank)}">${esc(current.rank || "")}</span> +${esc(current.enhance)} · ${esc(current.main)}
+    ? `<div class="now"><span>Wears <span class="rank ${rankClass(current.rank)}">${esc(current.rank || "")}</span> ${esc(current.set)} +${esc(current.enhance)}, ${esc(current.main)}</span>
       <button type="button" class="keep" data-keep="${esc(slot.slot)}" title="Make the ${esc(slot.slot.toLowerCase())} ${esc(hero.displayName)} wears now its planned piece instead of this one, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn</button></div>` : "";
   const kept = slot.kept ? `<div class="kept-note" title="You kept this piece from the game or chose it on the Optimize page${slot.keptFrom ? `; Fribbels had it planned for ${esc(slot.keptFrom)}, so it's off that hero's plan now` : ""}. Export to Fribbels writes it into Fribbels' build.">Chosen in this app${slot.keptFrom ? ` (was ${esc(slot.keptFrom)}'s)` : ""}
       <button type="button" data-unkeep="${esc(slot.slot)}" title="Forget this and plan Fribbels' piece for this slot again">Undo</button></div>` : "";
-  return `<section class="slot ${rankClass(item.rank)} ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
-    ${itemBlock(item, sortBy)}${kept}${findBox(hero, slot)}${now}
-    ${todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done</label>` : ""}</section>`;
+  const tick = todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done</label>` : "";
+  return `<section class="slot ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
+    <div class="slot-body">${itemBlock(item, sortBy)}${findBox(hero, slot)}</div>${kept}
+    ${todo ? `<div class="slot-foot">${now || "<span></span>"}${tick}</div>` : ""}</section>`;
 }
 
 // A slot whose worn piece can be kept as the build: something else than the plan is worn there.
 const keepable = (hero, slot) => !!(hero.heroId && hero.unitId && slot.item && slot.current && TODO.has(slot.status)
   && slot.current.ingameId !== slot.item.ingameId);
 
-function heroTools(hero) {
+// The top of a hero's three pages: who it is, the planned build's stats, and tabs to its gear, the optimizer and Move build.
+function heroHead(hero, page) {
+  const meta = [icon("element", hero.element, ELEMENT_LABEL[hero.element]), ELEMENT_LABEL[hero.element] || "",
+    icon("class", hero.role, ROLE_LABEL[hero.role]), ROLE_LABEL[hero.role] || "", hero.stars ? `${hero.stars}★` : "",
+    hero.nickname || hero.duplicate ? `<span>${esc(hero.name)}${hero.unitId ? `, in-game ID ${esc(hero.unitId)}` : ""}</span>` : ""].filter(Boolean).join(" ");
+  const planned = hero.slots.filter((s) => s.item).length, left = remaining(hero);
+  const progress = !hero.hasBuild || !planned ? ""
+    : `<div class="hero-progress">${slotPips(hero, true)}<span>${left ? `<b>${planned - left} of ${planned}</b> planned pieces on` : `<b>All ${planned}</b> planned pieces on`}</span></div>`;
+  const tabs = [["hero", "Gear", "The planned gear, where to find it, and Equip"],
+    hero.heroId && ["optimize", "Optimize", "Search all your gear for the best build for this hero, like Fribbels' Optimizer tab, starting with the last search you did there"],
+    hero.heroId && hero.assigned > 0 && !hero.movedTo && ["move", "Move build", "Give this hero's optimizer build to another hero (or one you don't have in Fribbels yet). Export to Fribbels afterwards to keep it there."]].filter(Boolean);
+  return `<header class="hero-head el-${esc(hero.element || "none")}"><div class="hero-id">${portrait(hero, true)}
+      <div class="hero-title"><h1>${esc(hero.displayName)}</h1><div class="hero-meta">${meta}</div></div>${statLine(hero)}${progress}</div>
+    <nav class="hero-tabs" aria-label="${esc(hero.displayName)}">${tabs.map(([p, label, tip]) => `<a href="#/${p}/${encodeURIComponent(hero.key)}"${p === page ? ` aria-current="page"` : ""} title="${esc(tip)}">${label}</a>`).join("")}</nav></header>`;
+}
+
+// Nickname and which Fribbels hero this is: rarely needed, so folded away under the gear.
+function heroDetails(hero) {
   const parts = [];
   if (hero.unitId && state.overview.scan) {
     parts.push(`<label title="A name of your own for this hero, handy for telling two copies apart (Aki #1 / Aki #2). Press Enter to save.">Nickname <input id="nicknameInput" type="text" maxlength="40" placeholder="${esc(hero.name)}" value="${esc(hero.nickname || "")}"></label>`);
@@ -335,17 +369,11 @@ function heroTools(hero) {
       .concat(hero.linkOptions.map((o) => `<option value="${esc(o.heroId)}" ${o.heroId === hero.heroId ? "selected" : ""}>${esc(o.name)} (optimizer)</option>`));
     parts.push(`<label title="Which Fribbels hero's build belongs to this hero in game. The app picks it by name; change it if it picked the wrong copy.">Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
   }
-  if (hero.heroId) {
-    parts.push(`<a class="button" href="#/optimize/${encodeURIComponent(hero.key)}" title="Search all your gear for the best build for this hero, like Fribbels' Optimizer tab, starting with the last search you did there">Optimize…</a>`);
-  }
-  if (hero.heroId && hero.assigned > 0 && !hero.movedTo) {
-    parts.push(`<a class="button" href="#/move/${encodeURIComponent(hero.key)}" title="Give this hero's optimizer build to another hero (or one you don't have in Fribbels yet). Export to Fribbels afterwards to keep it there.">Move build…</a>`);
-  }
+  return parts.length ? `<details class="more" data-open="heroDetails" ${state.open.has("heroDetails") ? "open" : ""}><summary>Nickname and optimizer build</summary><div class="hero-details">${parts.join("")}</div></details>` : "";
+}
+function keepAllButton(hero) {
   const keep = hero.slots.filter((s) => keepable(hero, s));
-  if (keep.length) {
-    parts.push(`<button type="button" data-keep-all title="You changed gear in game and want to keep it: every slot where ${esc(hero.displayName)} wears something other than the plan (${esc(keep.map((s) => s.slot.toLowerCase()).join(", "))}) gets the worn piece as its planned piece, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn gear</button>`);
-  }
-  return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
+  return keep.length ? `<button type="button" data-keep-all title="You changed gear in game and want to keep it: every slot where ${esc(hero.displayName)} wears something other than the plan (${esc(keep.map((s) => s.slot.toLowerCase()).join(", "))}) gets the worn piece as its planned piece, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn gear</button>` : "";
 }
 
 // ---- reading the game's gear list (only reads the screen; never clicks) ----
@@ -354,19 +382,18 @@ function gameCheck(hero) {
   const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
   const q = state.equip && state.equip.key === hero.key ? state.equip : null;
   const buttons = q && q.running
-    ? `<button type="button" id="equipStop" class="watching" title="Stop now. F12 or moving the mouse does the same.">■ Stop</button>`
+    ? `<button type="button" id="equipStop" class="primary" title="Stop now. F12 or moving the mouse does the same.">■ Stop</button>`
     : w
-    ? `<button type="button" id="watchStop" class="watching" title="Stop reading the game screen">■ Stop</button>`
+    ? `<button type="button" id="watchStop" class="primary" title="Stop reading the game screen">■ Stop</button>`
     : `${q && q.st && q.st.canResume ? `<button type="button" id="equipResume" class="primary" title="Go on from where it stopped; finished slots are left alone">▶ Resume</button>` : ""}
        <button type="button" id="equipLive" class="${q && q.st && q.st.canResume ? "" : "primary"}" title="The app clicks in the game: it finds the hero from any screen (the lobby, the hero list or Manage Equipment), then equips the planned gear, checking each item's stats before pressing Change. F12 or moving the mouse stops it.">Equip</button>
        <button type="button" id="equipGuide" title="Open the hero's Manage Equipment screen first. Shows each step (tab, sort, scroll, item, Change); you click in the game and the app checks it. It never clicks.">Guide me</button>
        ${(state.overview.undoHeroes || []).includes(hero.key) ? `<button type="button" id="equipUndo" title="The app clicks in the game and puts back what ${esc(hero.displayName)} wore before, from any screen like Equip. Pieces from other heroes go to the inventory.">↩ Undo</button>` : ""}
-       <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""} title="Reads the game window once: where the planned item of the open tab is, and whether the selected item is the right one. It never clicks.">Read screen</button>`;
+       <button type="button" id="readGearList" ${state.reading && state.reading.busy ? "disabled" : ""} title="Reads the game window once: where the planned item of the open tab is, and whether the selected item is the right one. It never clicks.">Read screen</button>${keepAllButton(hero)}`;
   const frame = q ? (q.frameSeq ? `/api/equip/frame.jpg?seq=${q.frameSeq}` : null)
     : w ? (w.seq ? `/api/watch/frame.jpg?seq=${w.frameSeq}` : null) : null;
-  return `<section class="game-check"><div class="game-check-head"><h2 class="box-title">Equip in game</h2>
-    <span class="game-check-buttons">${buttons}</span></div>
-    ${q && q.running ? "" : `<div class="mouse-line">${mouseToggle()}</div>`}<div class="read-body">${gameCheckBody(hero)}</div>
+  return `<section class="game-check" aria-label="Equip in game"><div class="run-bar">${buttons}${q && q.running ? "" : mouseToggle()}</div>
+    <div class="read-body">${gameCheckBody(hero)}</div>
     ${frame ? `<img class="capture" id="watchFrame" src="${frame}" alt="The game screen as read, with the next click marked">` : ""}</section>`;
 }
 
@@ -375,7 +402,7 @@ function equipBody(q) {
   const live = st.mode === "live";
   const what = st.undo ? "Undoing" : live ? "Equipping" : "Guide: you click, the app checks";
   const finding = live && st.phase === "finding" && st.running;
-  const head = `<div class="read-when">${finding ? `Finding ${esc(st.hero || "the hero")} in the game` : what} · F12 stops</div>`;
+  const head = `<div class="read-when">${finding ? `Finding ${esc(st.hero || "the hero")} in the game` : what}. F12 stops.</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
   const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
@@ -391,8 +418,7 @@ function equipBody(q) {
   }).join("")}</div>`;
   const log = (st.log || []).slice(-8).reverse().map((l) =>
     `<li>${!l.slot || l.slot === "all" ? "" : esc(l.slot) + ": "}${esc(l.why)} <span class="muted">(${l.by === "you" ? "you" : "app"})</span></li>`).join("");
-  const learned = st.notchesPerRow ? "" : "";
-  return head + now + err + resume + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "") + learned;
+  return head + now + err + resume + slots + (log ? `<ul class="read-msgs equip-log">${log}</ul>` : "");
 }
 
 function gameCheckBody(hero) {
@@ -611,60 +637,63 @@ async function readGearList() {
   if (state.selected === key) renderDetail();
 }
 
+const GET_STARTED = $("detail").innerHTML;
 function renderDetail() {
   const ov = state.overview;
   const hero = ov && ov.heroes.find((h) => h.key === state.selected);
   if (state.watch && state.watch.running && state.watch.key !== state.selected) stopWatch(); // another hero opened
   if (state.equip && state.equip.running && state.equip.key !== state.selected) stopEquip();
-  if (!hero) return;
-  const todo = hero.slots.filter((s) => TODO.has(s.status));
-  const left = remaining(hero);
-  const meta = [icon("element", hero.element, ELEMENT_LABEL[hero.element]), ELEMENT_LABEL[hero.element] || "",
-    icon("class", hero.role, ROLE_LABEL[hero.role]), ROLE_LABEL[hero.role] || "", hero.stars ? `${hero.stars}★` : "",
-    hero.nickname || hero.duplicate ? `<span>${esc(hero.name)}${hero.unitId ? ` · in-game ID ${esc(hero.unitId)}` : ""}</span>` : ""].filter(Boolean).join(" ");
+  if (!hero) { $("detail").innerHTML = GET_STARTED; return; }
   let note = "";
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
   if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there.</span><button type="button" data-unkeep="" title="Plan Fribbels' pieces again for every kept slot">Undo</button></div>`;
   if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, link it in that hero's <b>Optimizer build</b> list.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">No optimizer build${ov.savePath ? "" : " (no save loaded)"}: showing what it wears now.</div>`;
-  const planned = hero.slots.filter((s) => s.item).length;
-  const progress = !hero.hasBuild || !planned ? ""
-    : todo.length === 0 ? `<b>All ${planned}</b> planned pieces are on`
-    : `<b>${planned - left} of ${planned}</b> planned pieces on`;
-  $("detail").innerHTML = `
-    <div class="hero-head">${portrait(hero, true)}<div class="hero-title"><h1>${esc(hero.displayName)}</h1><div class="hero-meta">${meta}</div></div>
-      ${progress ? `<div class="hero-progress">${slotPips(hero, true)}<span>${progress}</span></div>` : ""}</div>
-    ${statLine(hero)}${heroTools(hero)}${note}
-    ${gameCheck(hero)}
-    <div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div>`;
+  $("detail").innerHTML = `${heroHead(hero, "hero")}${note}${gameCheck(hero)}
+    <div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div>${heroDetails(hero)}`;
 }
 
+// Which parts show: the hero list only next to a hero's pages, the Sync page instead of #detail.
+function renderShell() {
+  const page = state.route.page, hero = HERO_PAGES.includes(page);
+  $("sidebar").hidden = !hero;
+  $("sync").hidden = page !== "sync";
+  $("detail").hidden = page === "sync";
+  for (const a of $("tabs").children) {
+    if (a.dataset.tab === (hero ? "hero" : page)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (a.dataset.tab === "hero") a.href = "#/hero" + (state.selected ? "/" + encodeURIComponent(state.selected) : "");
+  }
+}
 function render() {
-  renderFilters(); renderList();
-  if (!state.overview) return;
+  renderShell(); renderFilters(); renderList();
+  if (!state.overview || state.route.page === "sync") return;
   if (state.route.page === "settings") renderSettings();
   else if (state.route.page === "several") renderFleet();
   else if (state.route.page === "reforge") renderReforge();
   else if (state.route.page === "shop") renderShop();
   else if (state.route.page === "move") renderMove();
-  else if (state.route.page === "optimize") { if (!optShown()) renderOptimize(); } // a redraw would lose edits and the place in the results
+  else if (state.route.page === "optimize") { // a redraw would lose edits and the place in the results: only the header
+    if (optShown()) document.querySelector(".hero-head").outerHTML = heroHead(selectedHero(), "optimize"); else renderOptimize();
+  }
   else renderDetail();
 }
 
-// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/optimize/<key>, #/settings, #/several) ----
+// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/optimize/<key>, #/settings/<section>, #/several …) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|optimize|settings|several|reforge|shop)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|optimize|settings|several|reforge|shop|sync)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
 function applyRoute() {
+  if (location.hash !== noticeAt) $("notice").hidden = true;
   state.route = parseRoute();
   if (state.route.key && HERO_PAGES.includes(state.route.page)) {
     state.selected = state.route.key;
     store("selectedKey", state.selected);
   }
   if (state.route.page === "optimize") state.opt = null; // search again: the plan or the gear may have changed
+  if (state.route.page === "sync") pollScan();
   if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
   if (state.route.page === "several" && !(state.fleet && state.fleet.running)) {
     state.fleet = state.fleet || { running: false, seq: 0, st: null };
@@ -681,7 +710,7 @@ function reforgeCell(item) {
   if (!canReforge(item)) return `<td></td>`;
   const tip = `${item.set} ${item.gear} · ${item.rank || ""} +${item.enhance} · ${item.main}${item.locked ? " · locked" : ""}. `
     + "+15 and level 85: reforge it now.";
-  return `<td class="rf-cell" title="${esc(tip)}"><span class="rf-top">${icon("set", item.setKey, item.set + " set")}<span class="rank ${rankClass(item.rank)}">+${esc(item.enhance)}</span></span><span class="rf-main">${esc(item.main)}</span></td>`;
+  return `<td class="rf-cell" title="${esc(tip)}">${tile(item)}<span class="rf-main">${esc(item.main)}</span></td>`;
 }
 const REFORGE_PAGE = 15;
 function renderReforge() {
@@ -711,8 +740,7 @@ function renderReforge() {
   const missing = !worn && !ov.savePath ? "No Fribbels save loaded, so there are no planned builds."
     : worn && !ov.scan ? "No gear load from the game yet, so this is what Fribbels saw at its last import." : "";
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Gear to reforge</h1></div>
-    <p class="muted">Level 85 gear at +15 that isn't reforged yet, most important heroes first. Change the order with <b>Set rank</b> in Fribbels' Heroes tab.</p>
+    <div class="page-head"><h1>Gear to reforge</h1><p>Level 85 gear at +15 that isn't reforged yet. Rank is the order in Fribbels' Heroes tab (<b>Set rank</b>).</p></div>
     <div class="page-tools">
       <span class="seg">${seg("Worn", false, "Planned builds", "Gear the Fribbels builds put on each hero")}${seg("Worn", true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}</span>
       <span class="seg">${seg("Sort", "rank", "By rank", "Fribbels' hero rank: rank 1 on top. Heroes without a build go last.")}${seg("Sort", "most", "Most items", "Heroes with the most gear left to reforge on top")}</span>
@@ -744,13 +772,13 @@ function renderFleet() {
   const list = heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label>
       <input type="checkbox" data-fleet="${esc(h.key)}" ${state.fleetOff.has(h.key) ? "" : "checked"} ${running ? "disabled" : ""}>
       ${portrait(h)} <span class="name">${esc(h.displayName)}</span>
-      <span class="muted">${toPut(h)} to equip</span></label></li>`).join("")}</ul>`
+      <span class="fleet-left">${slotPips(h)}<span class="left">${toPut(h)}</span></span></label></li>`).join("")}</ul>`
     : `<div class="empty-note">${ov.scan
       ? "Every hero with a full build already wears it. In Fribbels, press <b>Equip</b> on new builds and they show up here."
-      : "Load your gear first: start Epic Seven while the app is open, or use <b>Menu → Load gear</b>."}</div>`;
+      : "Load your gear first: start Epic Seven while the app is open, or reload it on the <a href='#/sync'>Sync</a> page."}</div>`;
   const byKey = Object.fromEntries(ov.heroes.map((h) => [h.key, h]));
   const skipped = (ov.incompleteBuilds || []).map((k) => byKey[k]).filter(Boolean);
-  const skippedNote = skipped.length ? `<p class="note" title="Their build in Fribbels has fewer than 6 pieces. Use Equip on the hero's page for those.">Builds under 6 pieces, left out: ${skipped.map((h) => esc(h.displayName)).join(", ")}</p>` : "";
+  const skippedNote = skipped.length ? `<p class="muted" title="Their build in Fribbels has fewer than 6 pieces. Use Equip on the hero's page for those.">Builds under 6 pieces, left out: ${skipped.map((h) => esc(h.displayName)).join(", ")}</p>` : "";
   let run = "";
   if (st) {
     const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
@@ -758,17 +786,16 @@ function renderFleet() {
       <b>${esc(h.name)}</b> ${h.message ? `<span class="muted">${esc(h.message)}</span>` : ""}</li>`).join("");
     const eq = st.equip && running && st.heroes.some((h) => h.key === st.current && h.state === "equipping") ? equipBody({ st: st.equip }) : "";
     const log = !eq ? (st.log || []).slice(-6).reverse().map((l) => `<li>${esc(l.why)}${l.note ? ` <span class="muted">(${esc(l.note)})</span>` : ""}</li>`).join("") : "";
-    run = `<section class="game-check fleet-run">
+    run = `<section class="game-check fleet-run"><div>
       ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}
       ${st.canResume && !running ? `<div class="note">Stopped. <b>▶ Resume</b> goes on with the heroes left.</div>` : ""}
       ${st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : ""}
-      <ol class="fleet-progress">${rows}</ol>${eq}${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}
+      <ol class="fleet-progress">${rows}</ol>${eq}${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}</div>
       ${running ? `<img class="capture" id="fleetFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
   }
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Equip several heroes</h1></div>
-    <p class="muted">Open the game on the lobby, the hero screen or Manage Equipment, then press Start. F12 or moving the mouse stops.</p>
-    <div class="page-tools">
+    <div class="page-head"><h1>Equip several heroes</h1><p>Open the game on the lobby, the hero screen or Manage Equipment, then press Start. F12 or moving the mouse stops.</p></div>
+    <div class="run-bar">
       ${running ? `<button type="button" id="fleetStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="fleetResume" class="primary" title="Go on with the heroes not done yet, starting with the one it stopped on">▶ Resume</button>
           <button type="button" id="fleetStart" ${picked.length ? "" : "disabled"} title="Forget the stopped run and start a new one with the ticked heroes">Start over</button>`
@@ -842,40 +869,32 @@ function renderShop() {
   const running = q && q.running;
   if (!q) pollShop(); // the stopped run and the totals, once
   const num = (v) => (v == null ? "?" : Number(v).toLocaleString("en-US"));
-  const ticks = SHOP_ITEMS.map(([key, name, price]) => `<label title="Buy ${name} whenever a row shows it for exactly ${price}">
-    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${name} <span class="muted">${price}</span></label>`).join("");
-  let run = "";
-  if (st && st.state) {
-    // minimal (Henwei 2026-12-21): what it spent and what it bought; why it stopped only when it stopped
-    const b = st.bought || {};
-    const got = SHOP_ITEMS.filter(([k]) => b[k] || (st.want || []).includes(k)).map(([k, name]) => `${b[k] || 0} ${name}`).join(", ");
-    const why = st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
-    run = `<section class="game-check fleet-run">
-      <p>Spent <b>${num(st.spent)}</b> of ${num(st.budget)} skystones (${num(st.refreshes)} refreshes) and ${num(st.goldSpent)} gold · bought <b>${esc(got)}</b></p>
-      ${why ? `<div class="read-msg ${st.state === "stopped" ? "bad" : ""}">${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}</section>`;
-  }
-  const t = st && st.totals;
-  const totals = t && t.runs ? `<p class="note" title="Every shop run added up. Expected: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher).">
-    All runs: ${num(t.refreshes)} refreshes, ${num(t.skystones)} skystones, ${num(t.gold)} gold ·
-    Covenant ${t.bought.covenant || 0} (expected ${t.expected.covenant}) · Mystic ${t.bought.mystic || 0} (expected ${t.expected.mystic})${t.bought.friendship ? ` · Friendship Points ${t.bought.friendship}` : ""}</p>` : "";
+  // One table (Henwei 2026-12-21: minimal): what to buy, what this run bought and spent, and every run added up.
+  const ran = !!(st && st.state), b = (ran && st.bought) || {};
+  const t = st && st.totals && st.totals.runs ? st.totals : null;
+  const cells = (now, all, expected = "") => `${ran ? `<td>${now}</td>` : ""}${t ? `<td>${all}</td><td class="muted">${expected}</td>` : ""}`;
+  const items = SHOP_ITEMS.map(([key, name, price]) => `<tr><th scope="row"><label title="Buy ${name} whenever a row shows it for exactly ${price}">
+    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${name}</label></th><td class="muted">${price}</td>${cells(num(b[key] || 0), t && num(t.bought[key] || 0), t && t.expected[key] != null ? num(t.expected[key]) : "")}</tr>`).join("");
+  const spent = ran || t ? `<tbody class="shop-spent">${[["Refreshes", ran && num(st.refreshes), t && num(t.refreshes)],
+    ["Skystones spent", ran && `${num(st.spent)} of ${num(st.budget)}`, t && num(t.skystones)], ["Gold spent", ran && num(st.goldSpent), t && num(t.gold)]]
+    .map(([label, now, all]) => `<tr><th scope="row" colspan="2">${label}</th>${cells(now, all)}</tr>`).join("")}</tbody>` : "";
+  const why = !ran ? "" : st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
   const can = state.shopWant.size && state.shopBudget >= 3;
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Refresh the Secret Shop</h1></div>
-    <p class="muted">Works from any screen, even with the game closed: the app opens Epic Seven, goes to the Secret Shop, then refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p>
-    <div class="page-tools shop-tools">
-      <label title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Budget
-        <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> skystones
-        <span class="muted">(${Math.floor(state.shopBudget / 3)} refreshes)</span></label>
-      ${ticks}
-    </div>
-    <div class="page-tools">
+    <div class="page-head"><h1>Refresh the Secret Shop</h1><p>Works from any screen, even with the game closed. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p></div>
+    <div class="shop"><label class="shop-budget" title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Spend up to
+      <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> skystones
+      <span class="muted">(${Math.floor(state.shopBudget / 3)} refreshes)</span></label>
+    <table class="shop-table"><thead><tr><th scope="col">Buy</th><th scope="col">Price</th>${ran ? `<th scope="col">${running ? "This run" : "Last run"}</th>` : ""}${t ? `<th scope="col">All runs</th><th scope="col" title="What the drop rates would give: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher)">Expected</th>` : ""}</tr></thead>
+      <tbody>${items}</tbody>${spent}</table>
+    ${why ? `<div class="equip-now ${st.state === "stopped" ? "bad" : ""}" role="status">${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}
+    <div class="run-bar">
       ${running ? `<button type="button" id="shopStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="shopResume" class="primary" title="Go on with the same budget and counts">▶ Resume</button>
           <button type="button" id="shopStart" ${can ? "" : "disabled"} title="Forget the stopped run and start a new one">Start over</button>`
         : `<button type="button" id="shopStart" class="primary" ${can ? "" : "disabled"} title="${can ? "Starts Epic Seven if it's closed (through Steam), gets past the title screen and popups with Esc and taps, opens the Secret Shop from the lobby, then buys the ticked items, scrolls, refreshes and repeats. It only presses the shop's own Buy and Refresh dialogs and Cancel on the game's quit question; any other dialog stops it." : "Tick at least one item and set a budget of 3 or more"}">Open game and refresh</button>`}
       ${running ? "" : mouseToggle()}
-    </div>
-    ${run}${totals}`;
+    </div></div>`;
 }
 async function startShop() {
   try {
@@ -964,10 +983,10 @@ const optShown = () => !!($("optForm") && state.opt && selectedHero() && state.o
 
 function renderOptimize() {
   const hero = selectedHero();
-  const head = (h, body) => { $("detail").innerHTML = `<div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button>${h}</div>${body}`; };
-  if (!hero || !hero.heroId) return head("<h1>Optimize</h1>", `<p class="muted">This hero has no Fribbels hero to plan a build for. Add it on Fribbels' Heroes tab first.</p>`);
+  if (!hero) { $("detail").innerHTML = GET_STARTED; return; }
+  if (!hero.heroId) { $("detail").innerHTML = `${heroHead(hero, "optimize")}<p class="muted">This hero has no Fribbels hero to plan a build for. Add it on Fribbels' Heroes tab first.</p>`; return; }
   if (!state.opt || state.opt.heroId !== hero.heroId) searchBuilds(hero, stored("optimize:" + hero.heroId, null));
-  head(`${portrait(hero)}<h1>Optimize ${esc(hero.displayName)}</h1>`, `<form id="optForm"></form><section id="optBuilds"></section>`);
+  $("detail").innerHTML = `${heroHead(hero, "optimize")}<form id="optForm"></form><section id="optBuilds"></section>`;
   renderFilterForm();
   renderBuilds();
 }
@@ -1057,7 +1076,7 @@ function renderBuild() {
     return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${label}</span> <b>${optNum(b.stats[k])}</b>${d ? ` <span class="${d > 0 ? "up" : "down"}">${d > 0 ? "+" : "−"}${optNum(Math.abs(d))}</span>` : ""}</span>`; }).join("");
   const cards = b.items.map((id, n) => { const i = r.items[id];
     const note = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>` : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">${esc(heroLabel(i.ownerId))}'s</span>` : "";
-    return `<section class="slot ${rankClass(i.rank)}"><div class="slot-head"><span class="slot-name">${icon("gear", SLOT_NAMES[n].toLowerCase(), SLOT_NAMES[n])}${SLOT_NAMES[n]}</span><span>${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span> ` : ""}${note}</span></div>${itemBlock(i, null)}</section>`; }).join("");
+    return `<section class="slot"><div class="slot-head"><span class="slot-name">${icon("gear", SLOT_NAMES[n].toLowerCase(), SLOT_NAMES[n])}${SLOT_NAMES[n]}</span><span>${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span> ` : ""}${note}</span></div>${itemBlock(i, null)}</section>`; }).join("");
   $("optBuild").innerHTML = `<div class="page-tools opt-chosen"><h2 class="box-title">Build ${pick + 1}</h2>
       <button type="button" id="optUse" class="primary" ${planned ? "disabled" : ""} title="${planned ? "This is the build the hero has planned already" : `Make this ${esc(hero.displayName)}'s planned build in the app. Nothing changes in the game until you press Equip, and nothing in Fribbels until you export.`}">${planned ? "Planned already" : "Use this build"}</button></div>
     <div class="hero-stats">${stats}</div><div class="slots">${cards}</div>`;
@@ -1126,8 +1145,7 @@ function renderMove() {
   const ov = state.overview;
   const source = ov.heroes.find((h) => h.key === state.route.key);
   if (!source || !source.heroId || source.assigned === 0) {
-    $("detail").innerHTML = `<div class="page-head"><button type="button" data-back>← Back</button><h1>Nothing to move</h1></div>
-      <p class="muted">This hero has no optimizer build to move.</p>`;
+    $("detail").innerHTML = `${source ? heroHead(source, "move") : ""}<p class="muted">This hero has no optimizer build to move.</p>`;
     return;
   }
   const q = state.pick.search.toLowerCase();
@@ -1154,12 +1172,11 @@ function renderMove() {
       : `<p class="muted">No hero called that.</p>`;
   }
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back title="Back to ${esc(source.displayName)} without moving anything">← Back</button>${portrait(source)}<h1>Move ${esc(source.displayName)}'s build to…</h1></div>
-    <div class="page-tools"><input id="pickSearch" type="search" placeholder="Search your heroes" value="${esc(state.pick.search)}" autocomplete="off"></div>
-    <div class="page-tools">${pickFilters()}</div>
-    <div class="section-title">Your heroes (${candidates.length})</div>
+    ${heroHead(source, "move")}
+    <h2>Give this build to one of your heroes (${candidates.length})</h2>
+    <div class="page-tools"><input id="pickSearch" type="search" placeholder="Search your heroes" value="${esc(state.pick.search)}" autocomplete="off">${pickFilters()}</div>
     <div class="pick-grid">${candidates.map(card).join("") || `<p class="muted">No heroes match.</p>`}</div>
-    <div class="section-title">Create a new hero</div>
+    <h2>Or to a hero Fribbels doesn't have yet</h2>
     <div class="page-tools"><input id="newHeroSearch" type="search" placeholder="Search all game heroes" value="${esc(state.pick.newSearch)}" autocomplete="off"></div>
     <div id="newHeroList">${newList}</div>`;
   if (state.gameHeroes === null) {
@@ -1206,12 +1223,12 @@ async function setMouseMode(animated) {
 }
 function mouseSetting() {
   const f = state.overview.chibiFigure || {};
-  return `<div class="setting"><h3>Mouse during runs</h3>
-    <p>${state.overview.chibi && state.overview.chibi.on
+  return `<div class="setting"><h3>Mouse</h3>
+    <div><p>${state.overview.chibi && state.overview.chibi.on
       ? `Animated: ${figureName() === "the stickman" ? figureName() : `<b>${esc(figureName())}</b>`} walks to each spot and clicks; the arrow is hidden while the app has the mouse.`
       : "Normal: the app moves your arrow and clicks with it."} Changes here also reach a run that is going.</p>
     ${f.problem ? `<p class="warn">${esc(f.problem)} The stickman is used instead.</p>` : ""}
-    ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div>`;
+    ${mouseToggle()}${state.overview.chibi && state.overview.chibi.on ? chibiSliders() : ""}</div></div>`;
 }
 // The animated figure's size, speed and walk/dash cut-off (settings chibi.size, .speed, .dashAt; null dashAt =
 // the figure's own). Shown only while Animated is on. Saved when a slider is let go.
@@ -1248,34 +1265,35 @@ async function saveChibi(body) {
 }
 
 // ---- settings page ----
+const SETTINGS = [["game", "Game"], ["mouse", "Mouse during runs"], ["phone", "Phone"], ["app", "App and updates"]];
 function renderSettings() {
   const ov = state.overview;
+  const section = SETTINGS.some(([k]) => k === state.route.key) ? state.route.key : "game";
+  const body = { game: gameSettings, mouse: () => mouseSetting() + chibiSetting(ov), phone: () => remoteSetting(ov.remote),
+    app: () => `${updateSetting(ov.update)}<div class="setting"><h3>App data</h3><div><p>Settings, your last gear load and the pictures runs keep are in <code>${esc(ov.dataDir || "")}</code>.</p></div></div>` }[section](ov);
   $("detail").innerHTML = `
-    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Settings</h1></div>
-    <div class="settings">
-      <div class="setting"><h3>Items per row</h3>
-        <p>In the game's gear list.</p>
-        <input id="widthInput" type="number" min="1" max="20" value="${esc(state.width)}" title="Saved as you type"></div>
-      <div class="setting"><h3>Fribbels' optimizer</h3>
-        <p title="Shift + right-click FribbelsE7Optimizer.exe → Copy as path, and paste it here">Path to <code>FribbelsE7Optimizer.exe</code>${ov.fribbelsExe ? "" : " (empty: the default install folder)"}.</p>
-        <form id="settingsExeForm" class="path-form"><input name="path" type="text" placeholder="C:\\Program Files\\FribbelsE7Optimizer\\FribbelsE7Optimizer.exe" value="${esc(ov.fribbelsExe || "")}"><button type="submit" title="Remember this path for Menu → Open Fribbels' optimizer">Save</button></form></div>
-      <div class="setting"><h3>Epic Seven</h3>
-        <p title="Reload gear closes the game and starts it again this way. The app finds the game in your Steam libraries by itself; set the path only if that fails.">${gameHow(ov.game)}</p>
-        <form id="gameExeForm" class="path-form"><input name="path" type="text" placeholder="Empty: find it in Steam" value="${esc((ov.game && ov.game.exe) || "")}" title="Shift + right-click the game's exe → Copy as path, and paste it here. Empty: find the game in Steam."><button type="submit" title="Remember this path for Reload gear (empty: find the game in Steam)">Save</button></form></div>
-      <div class="setting"><h3>Optimizer save</h3>
-        <p>The Fribbels save the builds come from${ov.saveError ? ` <span class="warn">(${esc(ov.saveError)})</span>` : ""}.</p>
-        <form id="settingsSaveForm" class="path-form"><input name="path" type="text" value="${esc(ov.savePathSetting || ov.savePath || "")}"><button type="submit" title="Read builds from this file from now on">Use this file</button></form></div>
-      <div class="setting"><h3>Game screen size</h3>
-        <p title="Without the window border. Full screen on a 1920 × 1080 monitor is 1920 × 1080.">The game's picture in pixels.</p>
+    <div class="page-head"><h1>Settings</h1></div>
+    <div class="settings-page"><nav class="subnav" aria-label="Settings">${SETTINGS.map(([k, label]) => `<a href="#/settings/${k}"${k === section ? ` aria-current="page"` : ""}>${label}</a>`).join("")}
+      <span class="muted">${esc(updateInfo(ov.update).text)}</span></nav>
+    <div class="settings">${body}</div></div>`;
+}
+function gameSettings(ov) {
+  return `
+      <div class="setting"><h3>Game window</h3>
+        <div><p title="Without the window border. Full screen on a 1920 × 1080 monitor is 1920 × 1080.">Size of the game's picture in pixels. Runs resize the window to this when they start.</p>
         <form id="gameScreenForm" class="size-form"><input name="width" type="number" min="320" max="7680" value="${esc(ov.gameScreen.width)}" aria-label="Width"> ×
           <input name="height" type="number" min="160" max="7680" value="${esc(ov.gameScreen.height)}" aria-label="Height">
-          <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button><button type="button" id="fitGameSize" title="Resize the Epic Seven window to the saved size now. Runs do this by themselves when they start, so the app can read the game.">Resize the game</button></form></div>
-      ${mouseSetting()}
-      ${chibiSetting(ov)}
-      ${remoteSetting(ov.remote)}
-      ${updateSetting(ov.update)}
-      <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
-    </div>`;
+          <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button><button type="button" id="fitGameSize" title="Resize the Epic Seven window to the saved size now. Runs do this by themselves when they start, so the app can read the game.">Resize the game</button></form></div></div>
+      <div class="setting"><h3>Items per row</h3>
+        <div><p>In the game's gear list.</p>
+        <input id="widthInput" type="number" min="1" max="20" value="${esc(state.width)}" aria-label="Items per row" title="Saved as you type"></div></div>
+      <div class="setting"><h3>Where Epic Seven is</h3>
+        <div><p title="Reload gear closes the game and starts it again this way. The app finds the game in your Steam libraries by itself; set the path only if that fails.">${gameHow(ov.game)}</p>
+        <form id="gameExeForm" class="path-form"><input name="path" type="text" placeholder="Empty: find it in Steam" aria-label="Path to Epic Seven" value="${esc((ov.game && ov.game.exe) || "")}" title="Shift + right-click the game's exe → Copy as path, and paste it here. Empty: find the game in Steam."><button type="submit" title="Remember this path for Reload gear (empty: find the game in Steam)">Save</button></form></div></div>
+      <div class="setting"><h3>Troubleshooting</h3>
+        <div><p>Both only look at the game; they never click.</p>
+        <div class="buttons"><button type="button" id="captureBtn" title="Saves a picture of the Epic Seven window as a PNG in the app's screens folder. Useful to report a problem.">Screenshot the game</button>
+          <button type="button" id="readShopBtn" title="Reads the Secret Shop on screen once: gold, skystones, each whole row's item, price and whether it's sold, or the Buy / Refresh dialog when one is open.">Read the Secret Shop</button></div></div></div>`;
 }
 // ---- chibi packs: the figure that walks to each click during runs ----
 function chibiSetting(ov) {
@@ -1292,7 +1310,7 @@ function chibiSetting(ov) {
       ${p.builtin ? "" : `<button type="button" data-pack-remove="${esc(p.id)}" title="Delete this pack from the packs folder (click twice). Your own copy elsewhere stays.">Remove</button>`}
     </li>`).join("");
   return `<div class="setting"><h3>Chibi packs</h3>
-    <p title="A pack is a folder with pack.json and one picture strip per animation. It may sit deeper inside the folder you pick: the app takes the folder with pack.json nearest the top (folders starting with _ are skipped) and copies only the pack.">The figure that walks to each click when the mouse is set to Animated.</p>
+    <div><p title="A pack is a folder with pack.json and one picture strip per animation. It may sit deeper inside the folder you pick: the app takes the folder with pack.json nearest the top (folders starting with _ are skipped) and copies only the pack.">The figure that walks to each click when the mouse is set to Animated.</p>
     ${problem}<ul class="pack-list">${rows}</ul>
     <div id="packDrop" class="pack-drop${state.packDrag ? " over" : ""}${state.packBusy ? " busy" : ""}" role="button" tabindex="0"
       title="Drag a pack folder (or a folder that holds one) or a .zip from Explorer onto this box, or click to pick a folder. The new pack is used in runs right away.">
@@ -1302,7 +1320,7 @@ function chibiSetting(ov) {
       <button type="button" id="packOpenFolder" title="Open ${esc(ov.chibiPacksDir || "the packs folder")} in Explorer. A folder copied in there shows up here by itself within a few seconds.">Open packs folder</button>
     </div>
     <form id="packPathForm" class="path-form"><input name="path" type="text" placeholder="Or paste the path to a pack folder or .zip" title="Shift + right-click the folder or .zip → Copy as path, and paste it here"><button type="submit" title="Install the pack from this folder or .zip">Install</button></form>
-  </div>`;
+  </div></div>`;
 }
 const PACK_DEPTH = 4; // folders deep pack.json is looked for (pack.MAX_DEPTH)
 const packSkipped = (name) => name.startsWith(".") || name.startsWith("_");
@@ -1445,13 +1463,13 @@ async function packClick(t) {
 function remoteSetting(r) {
   const error = state.remoteError
     ? `<p class="warn" role="alert">${esc(state.remoteError).replace(/https:\/\/[^\s,]+/, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}</p>` : "";
-  return `<div class="setting"><h3>Phone</h3>
-    <p title="The page only equips heroes and refreshes the shop; the rest of the app stays on this PC. The PC must be on, awake and unlocked, with this app open.">Equip your heroes and refresh the Secret Shop from your phone, wherever you are. Needs the free <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> app on this PC and your phone, signed in with the same account.</p>
+  return `<div class="setting"><h3>Phone page</h3>
+    <div><p title="The page only equips heroes and refreshes the shop; the rest of the app stays on this PC. The PC must be on, awake and unlocked, with this app open.">Equip your heroes and refresh the Secret Shop from your phone, wherever you are. Needs the free <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> app on this PC and your phone, signed in with the same account.</p>
     ${error}${r.url ? `<p>On your phone, with Tailscale on, open <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> and add it to your home screen.</p>` : ""}
     <div class="update-actions">
       <button type="button" id="remoteToggle" data-on="${r.url ? "" : "1"}"${state.remoteBusy ? " disabled" : ""} title="${r.url ? "The page can't be opened from your phone anymore" : "Lets only devices signed in to your own Tailscale account open the page"}">${state.remoteBusy ? "Asking Tailscale…" : r.url ? "Turn off" : "Turn on"}</button>
       ${r.startup == null ? "" : `<label class="toggle" title="Opens the app minimised when you sign in to Windows, so your phone always finds it"><input id="startupToggle" type="checkbox"${r.startup ? " checked" : ""}> Start the app with Windows</label>`}
-    </div></div>`;
+    </div></div></div>`;
 }
 async function toggleRemote(on) {
   state.remoteBusy = true; state.remoteError = null;
@@ -1462,18 +1480,18 @@ async function toggleRemote(on) {
 }
 
 function updateSetting(u) {
-  if (!u || !u.enabled) return `<div class="setting"><h3>Updates</h3><p>Running from source: update with <code>git pull</code>. The app from the GitHub release updates itself.</p></div>`;
+  if (!u || !u.enabled) return `<div class="setting"><h3>Updates</h3><div><p>Running from source: update with <code>git pull</code>. The app from the GitHub release updates itself.</p></div></div>`;
   const version = `Version ${esc(u.version)}${u.build ? `, build ${esc(u.build)}` : ""}${u.commit ? ` (${esc(u.commit)})` : ""}`;
   const checked = u.checkedAt ? ` Last checked ${esc(new Date(u.checkedAt * 1000).toLocaleString())}.` : "";
   const notes = u.offer && u.offer.notes ? `<p class="update-notes" title="What changed">${esc(u.offer.notes)}</p>` : "";
   return `<div class="setting"><h3>Updates</h3>
-    <p>${version}.${checked}</p>
+    <div><p>${version}.${checked}</p>
     <p id="updateMessage">${esc(u.message || "")}${u.progress != null ? ` ${Math.round(u.progress * 100)} %` : ""}</p>${notes}
     <div class="update-actions">
       <label class="toggle" title="Check GitHub when the app starts and every 6 hours. Small updates download by themselves and are used from the next start; a new app version waits for you to press Update."><input id="autoUpdate" type="checkbox"${u.auto ? " checked" : ""}> Update by itself</label>
       <button type="button" id="updateCheck" title="Ask GitHub for a newer version now"${["checking", "downloading", "restarting"].includes(u.state) ? " disabled" : ""}>Check now</button>
       ${updateAction(u) ? `<button type="button" class="primary" id="updateApply" title="${esc(updateAction(u).tip)}">${esc(updateAction(u).label)}</button>` : ""}
-    </div></div>`;
+    </div></div></div>`;
 }
 function updateAction(u) {
   if (!u || !u.enabled) return null;
@@ -1483,14 +1501,14 @@ function updateAction(u) {
   if (u.state === "restarting") return { label: "Restarting…", tip: "The app opens again in a moment", busy: true };
   return null;
 }
-// The "App" item in the top bar: which build runs and what the updater is doing, so "still checking" and
+// The version line in Settings, also in the top bar while something goes on: which build runs and what the updater is doing, so "still checking" and
 // "nothing new" look different.
 function updateInfo(u) {
   if (!u) return { text: "–", tip: "" };
   if (!u.enabled) return { text: "from source", tip: "Running from source: update with git pull. The app from the GitHub release updates itself." };
   const build = `v${u.version}${u.build ? ` build ${u.build}` : ""}`;
   const checked = u.checkedAt ? ` Last checked ${new Date(u.checkedAt * 1000).toLocaleString()}.` : "";
-  const more = " Details and Check now in Menu → Settings → Updates.";
+  const more = " Details and Check now in Settings → App and updates.";
   const pct = u.progress != null ? ` ${Math.round(u.progress * 100)} %` : "";
   switch (u.state) {
     case "checking": return { text: `${build} · checking for updates…`, tip: `Asking GitHub for a newer version.${more}` };
@@ -1507,8 +1525,9 @@ function updateInfo(u) {
 }
 function renderUpdateButton(u) {
   const info = updateInfo(u);
+  $("updateInfo").hidden = !(u && u.enabled && ["checking", "downloading", "restarting", "error"].includes(u.state));
   $("updateInfo").innerHTML = info.warn ? `<span class="warn">${esc(info.text)}</span>` : esc(info.text);
-  $("updateSource").title = info.tip || "The app's version and whether an update is on its way.";
+  $("updateInfo").title = info.tip;
   if (u && ["checking", "downloading"].includes(u.state) && !state.updatePoll) pollUpdateInfo();
   const a = updateAction(u), b = $("updateBtn");
   b.hidden = !a;
@@ -1559,7 +1578,7 @@ function gameHow(game) {
   if (game.how === "steam") return `Reload gear starts it through Steam (app ${esc(game.appId)}).`;
   return `Reload gear starts <code>${esc(game.exe)}</code>.`;
 }
-const selectedHero = () => state.overview.heroes.find((h) => h.key === state.selected);
+const selectedHero = () => state.overview && state.overview.heroes.find((h) => h.key === state.selected);
 
 // ---- events ----
 $("heroList").addEventListener("click", (e) => {
@@ -1602,14 +1621,12 @@ $("detail").addEventListener("submit", async (e) => {
     try { setOverview(await call("/api/game/path", { path })); showNotice(path ? "Game location saved." : "The game will be found in Steam."); } catch (err) { showMessage(err.message); }
     return;
   }
-  if (!path) return;
-  if (e.target.id === "packPathForm") return installPack(() => call("/api/chibi/install", { path }));
-  if (e.target.id === "settingsExeForm") {
-    try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }
-  } else if (e.target.id === "settingsSaveForm") {
-    await load("/api/save-path", { path });
-  }
+  if (path && e.target.id === "packPathForm") return installPack(() => call("/api/chibi/install", { path }));
 });
+$("detail").addEventListener("toggle", (e) => { // kept open through redraws; toggle doesn't bubble
+  const key = e.target.dataset.open;
+  if (key && e.target.isConnected) { if (e.target.open) state.open.add(key); else state.open.delete(key); }
+}, true);
 $("detail").addEventListener("input", (e) => {
   const key = e.target.dataset && e.target.dataset.chibi;
   if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
@@ -1671,6 +1688,8 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
   const mouse = e.target.closest("button[data-mouse]");
   if (mouse) return setMouseMode(mouse.dataset.mouse === "animated");
+  if (e.target.id === "captureBtn") return captureScreen();
+  if (e.target.id === "readShopBtn") return readShop();
   if (e.target.id === "detectGameSize") return detectGameSize();
   if (e.target.id === "fitGameSize") return fitGameSize();
   if (e.target.id === "updateCheck") return checkUpdate();
@@ -1714,10 +1733,6 @@ $("detail").addEventListener("click", (e) => {
   }
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
-  if (e.target.closest("button[data-back]")) {
-    if (history.length > 1) history.back(); else go("#/hero/" + encodeURIComponent(state.selected || ""));
-    return;
-  }
   const f = e.target.closest("button[data-pick]");
   if (f) {
     const set = f.dataset.pick === "element" ? state.pick.elements : state.pick.roles;
@@ -1808,7 +1823,7 @@ const AUTO_TEXT = {
   decoding: "Reading your gear…",
   loaded: "Gear loaded from the game.",
   missed: "Epic Seven was already open when the app started. Use Reload to load your gear.",
-  off: "Off: turn it on below, or scan by hand.",
+  off: "Not listening for the game: tick the box below, or scan by hand.",
   unavailable: "Only in the app started with run.bat.",
 };
 function autoText(st) {
@@ -1818,10 +1833,10 @@ function autoText(st) {
 }
 function renderAuto(st) {
   state.auto = st;
-  const short = !st.enabled ? "not loading by itself" : st.state === "error" ? "⚠ can't listen (see Load gear)"
+  // The top bar says only what isn't obvious: listening and loaded are the normal cases.
+  const short = !st.enabled ? "" : st.state === "error" ? "can't listen for the game"
     : st.reload === "closing" || st.reload === "starting" ? "reloading…"
-    : { waiting: "listening for Epic Seven", capturing: "game open, loading…", decoding: "reading gear…",
-        loaded: "gear loaded", missed: "opened before the app · Reload to load" }[st.state] || "–";
+    : { capturing: "game open, loading…", decoding: "reading gear…", missed: "game opened before the app: reload" }[st.state] || "";
   $("autoInfo").innerHTML = st.state === "error" || st.state === "missed" ? `<span class="warn">${esc(short)}</span>` : esc(short);
   $("autoToggle").checked = !!st.enabled;
   $("autoToggle").disabled = st.state === "unavailable";
@@ -1915,34 +1930,17 @@ $("notice").addEventListener("click", (e) => {
   if (b) { const [w, h] = b.dataset.useSize.split("x"); saveGameSize(w, h); }
 });
 
-// ---- menu ----
-function setMenu(open) {
-  $("menu").hidden = !open;
-  $("menuBtn").setAttribute("aria-expanded", String(open));
-  if (open) $("menu").querySelector("button").focus();
-}
-$("menuBtn").addEventListener("click", (e) => { e.stopPropagation(); setMenu($("menu").hidden); });
-document.addEventListener("click", (e) => { if (!e.target.closest(".menu-wrap")) setMenu(false); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("menu").hidden) { setMenu(false); $("menuBtn").focus(); } });
-$("menu").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-action]");
-  if (!b) return;
-  setMenu(false);
-  ({
-    scan: () => { $("scanDialog").showModal(); pollScan(); pollAuto(); },
-    gameReload,
-    capture: captureScreen,
-    readShop,
-    export: exportToFribbels,
-    openFribbels: () => openFribbels(),
-    loadSave: () => $("fileInput").click(),
-    reload: () => load(),
-    settings: () => go("#/settings"),
-    checkUpdate,
-    several: () => go("#/several"),
-    shop: () => go("#/shop"),
-    reforge: () => go("#/reforge"),
-  })[b.dataset.action]();
+// ---- the Sync page's buttons ----
+$("exportBtn").addEventListener("click", exportToFribbels);
+$("openFribbelsBtn").addEventListener("click", () => openFribbels());
+$("loadSave").addEventListener("click", () => $("fileInput").click());
+$("gearTxtPick").addEventListener("click", () => $("gearTxtInput").click());
+$("sync").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const path = e.target.path.value.trim();
+  if (!path) return;
+  if (e.target.id === "settingsSaveForm") return load("/api/save-path", { path });
+  try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }
 });
 $("updateBtn").addEventListener("click", applyUpdate);
 $("scanStart").addEventListener("click", () => scanAction("/api/scan/start"));
@@ -1971,13 +1969,6 @@ function tipText(target) {
 function tipAnchor(node) { return node && node.closest ? node.closest("[title], [data-tip]") : null; }
 function placeTip() {
   const r = tip.anchor.getBoundingClientRect(), t = tip.el.getBoundingClientRect();
-  const menu = tip.anchor.closest(".menu");
-  if (menu) { // beside the menu, so it doesn't cover the next items
-    const m = menu.getBoundingClientRect();
-    tip.el.style.left = `${Math.max(4, m.left - t.width - 8)}px`;
-    tip.el.style.top = `${Math.max(4, Math.min(r.top, innerHeight - t.height - 4))}px`;
-    return;
-  }
   let top = r.bottom + 6;
   if (top + t.height > innerHeight - 4) top = r.top - t.height - 6;
   const left = Math.max(4, Math.min(r.left + r.width / 2 - t.width / 2, innerWidth - t.width - 4));
@@ -2020,21 +2011,24 @@ setInterval(() => {
 }, 200);
 
 state.route = parseRoute();
-if (state.route.key) state.selected = state.route.key;
-load();
-// Still watching from before the page was reloaded? Pick it up again.
-call("/api/watch/status").then((st) => {
-  if (st.running && st.heroKey) { state.watch = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, result: null }; pollWatch(); }
-}).catch(() => {});
-call("/api/fleet/status").then((st) => {
-  if (st.running || st.canResume) { state.fleet = { running: st.running, seq: 0, st: null }; pollFleet(); }
-}).catch(() => {});
-call("/api/equip/status").then((st) => {
-  if ((st.running || st.canResume) && st.heroKey) { state.equip = { key: st.heroKey, running: st.running, seq: 0, frameSeq: 0, st: null }; pollEquip(); }
-}).catch(() => {});
+if (state.route.key && HERO_PAGES.includes(state.route.page)) state.selected = state.route.key;
+renderShell();
+if (state.route.page === "sync") pollScan();
+// Still running from before the page was reloaded? Pick it up again, once there are heroes to show it on.
+load().then(() => {
+  call("/api/watch/status").then((st) => {
+    if (st.running && st.heroKey) { state.watch = { key: st.heroKey, running: true, seq: 0, frameSeq: 0, result: null }; render(); pollWatch(); }
+  }).catch(() => {});
+  call("/api/fleet/status").then((st) => {
+    if (st.running || st.canResume) { state.fleet = { running: st.running, seq: 0, st: null }; pollFleet(); }
+  }).catch(() => {});
+  call("/api/equip/status").then((st) => {
+    if ((st.running || st.canResume) && st.heroKey) { state.equip = { key: st.heroKey, running: st.running, seq: 0, frameSeq: 0, st: null }; render(); pollEquip(); }
+  }).catch(() => {});
+});
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
   if (state.fleet && state.fleet.running) return; // the page polls the run; the list changes as heroes finish
   const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
-  if (!document.hidden && state.overview && !$("scanDialog").open && !$("fribbelsDialog").open && !typing) load();
+  if (!document.hidden && state.overview && !$("fribbelsDialog").open && !typing) load();
 }, 5000);
