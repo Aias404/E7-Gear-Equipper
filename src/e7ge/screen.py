@@ -306,23 +306,25 @@ def save_capture(settings: dict, grab=None) -> dict:
 STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24; its outer ✕ is its own window, "StovePanelClose"
 
 
-def close_stove() -> int:
-    """Close every visible STOVE ad window (not the STOVE launcher). How many were asked to close (0 off Windows)."""
+def close_stove(close: bool = True) -> int:
+    """Close every visible STOVE ad window (not the STOVE launcher), or with close=False only look. How many
+    there are (0 off Windows)."""
     if sys.platform != "win32":
         return 0
     ctypes, wintypes, user32, _ = _win32()
     user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
     user32.FindWindowExW.restype = wintypes.HWND
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    closed, hwnd = 0, None
+    found, hwnd = 0, None
     for _ in range(20):  # a few popups at most
         hwnd = user32.FindWindowExW(None, hwnd, STOVE_CLASS, STOVE_TITLE)
         if not hwnd:
             break
         if user32.IsWindowVisible(hwnd):
-            user32.PostMessageW(hwnd, GameProcess.WM_CLOSE, 0, 0)
-            closed += 1
-    return closed
+            if close:
+                user32.PostMessageW(hwnd, GameProcess.WM_CLOSE, 0, 0)
+            found += 1
+    return found
 
 
 # --- the game process (for loading gear when the game starts, scanner/auto.py) ---

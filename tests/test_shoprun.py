@@ -357,8 +357,10 @@ class World:
         self.started += 1
         self.screen = "title"
 
-    def close_stove(self):
-        n, self.stove = self.stove, 0
+    def close_stove(self, close=True):
+        n = self.stove
+        if close:
+            self.stove = 0
         return n
 
     def read(self, img=None):
@@ -501,8 +503,8 @@ def test_the_lobby_settles_and_the_shop_gets_time_to_open():
     """Live 2026-12-24: three clicks within 6 s of the lobby appearing did nothing, and the run gave up."""
     way = shoprun.Way()
     r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": True, "shopAt": SHOP_AT}}
-    clicks = [t for t in range(30) if shoprun.way_step(r, way, float(t)).kind == "click"]
-    assert clicks == [3, 8, 13]
+    clicks = [t for t in range(20) if shoprun.way_step(r, way, float(t)).kind == "click"]
+    assert clicks == [5, 10, 15]
 
 
 def test_taps_on_known_screens_are_counted():
@@ -622,7 +624,7 @@ def test_stove_windows_opening_at_any_moment_never_stop_or_get_clicked():
 
 def test_a_stove_window_that_never_closes_stops():
     world = World(Game([junk()]), open_=True)
-    world.close_stove = lambda: 1
+    world.close_stove = lambda close=True: 1
     r, inp = run_world(world)
     assert r.status()["state"] == "stopped" and "STOVE" in r.status()["message"] and inp.clicks == 0
 
@@ -661,13 +663,14 @@ def test_a_user_stop_while_a_stove_window_closes_stands(who):
     world.screen, closed = "shop", []
     inp = Input(fake, dry_run=False)
 
-    def close():
+    def close(close=True):
         if not inp._running or closed:
             return 0
         if fake.front:  # it opens and takes the front, seen on the next look
             fake.front = False
             return 0
-        closed.append(1)
+        if close:
+            closed.append(1)
         return 1
 
     def sleep(s):
@@ -688,6 +691,24 @@ def test_a_user_stop_while_a_stove_window_closes_stands(who):
     assert not [e for e in fake.events if e[0] in ("down", "key")]
 
 
+def test_an_ad_is_closed_only_once_it_has_opened():
+    """Live 2026-12-24, twice: closed as it opened, the game took no clicks any more until a restart."""
+    pytest.importorskip("cv2")
+    world, t, seen = World(Game([junk()]), open_=True), [0.0], []
+
+    def ads(close=True):
+        if world.stove:
+            seen.append((close, t[0]))
+        return World.close_stove(world, close)
+    world.screen, world.stove = "lobby", 1
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=lambda: (32, 18, bytes(32 * 18 * 4)),
+                        read=world.read, clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), game=world,
+                        read_way=world.way, close_popups=ads)
+    r.run()
+    assert r.status()["state"] == "finished", r.status()["message"]
+    assert seen[0][0] is False and seen[-1][0] and seen[-1][1] - seen[0][1] >= shoprun.STOVE_OPEN
+
+
 def test_close_stove_closes_only_visible_ads(monkeypatch):
     import ctypes
     import sys
@@ -704,4 +725,5 @@ def test_close_stove_closes_only_visible_ads(monkeypatch):
                              PostMessageW=lambda h, msg, w, l: posted.append((h, msg)))
     monkeypatch.setattr(screen, "_win32", lambda: (ctypes, wintypes, user32, None))
     monkeypatch.setattr(sys, "platform", "win32")
+    assert screen.close_stove(close=False) == 2 and not posted
     assert screen.close_stove() == 2 and posted == [(1, 0x0010), (3, 0x0010)]
