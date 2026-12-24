@@ -461,6 +461,81 @@ def test_a_stopped_run_resumes_with_the_heroes_left():
         fleet.resume()
 
 
+class Opener:
+    """Stands in for shoprun.OpenGame; `ends`: the status of each one made."""
+
+    def __init__(self, *ends):
+        self.ends, self.made = list(ends), 0
+
+    def __call__(self, inp, helper, stop):
+        self.made += 1
+        self.st = {"seq": 3, "error": None, "message": "Starting Epic Seven…", **self.ends.pop(0)}
+        self.run = getattr(self, "during", lambda: None)
+        return self
+
+    def status(self):
+        return self.st
+
+
+def test_a_run_from_the_phone_opens_the_game_first():
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)])
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.opener = Opener({"state": "stopped", "stoppedBy": "game", "message": "The game went away."},
+                          {"state": "finished", "stoppedBy": None})
+    seen = []
+    fleet.opener.during = lambda: seen.append(fleet.status()["message"])
+    fleet.run()
+    st = fleet.status()
+    assert seen == ["The game went away."]  # while it opens, its message is the run's
+    assert st["state"] == "stopped" and st["stoppedBy"] == "game" and st["canResume"] and game.equipped == []
+    assert st["message"].startswith("The game went away.") and inp.log == []
+    fleet.resume()  # opens it again (it may have closed), then goes on
+    fleet._thread.join(20)
+    assert fleet.status()["state"] == "finished" and game.equipped == [("u:r1", "r1")] and fleet.opener.made == 2
+
+
+def test_a_mouse_move_while_the_game_opens_stops_a_phone_run():
+    """Input.begin() forgets a stop the watcher latched during the opener's last reading."""
+    from e7ge.inputs import Stopped
+    fleet, inp = _fleet(NavGame([("Aki", "a1", SIG)]), ["u:a1"])
+    fleet.opener = Opener({"state": "finished", "stoppedBy": None})
+    moved = []
+
+    def check():
+        if moved:
+            raise moved[0]
+    inp.check, inp.begin = check, moved.clear
+    fleet.opener.during = lambda: moved.append(Stopped("mouse_moved"))
+    fleet.run()
+    st = fleet.status()
+    assert st["stoppedBy"] == "user" and st["canResume"] and inp.log == []
+
+
+def test_a_hero_gone_from_a_new_gear_load_is_skipped():
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)])
+    fleet, _ = _fleet(game, ["u:a1", "u:r1"])
+    context = fleet._context
+
+    def gone(key):
+        if key == "u:a1":
+            raise ValueError("Pick a hero first.")
+        return context(key)
+    fleet._context = gone
+    fleet.run()
+    st = fleet.status()
+    assert st["state"] == "finished" and [h["state"] for h in st["heroes"]] == ["failed", "done"]
+
+
+def test_after_a_login_the_middle_of_an_unknown_screen_is_never_tapped():
+    """It could be a pack offer with a real-money price."""
+    game = NavGame([("Aki", "a1", SIG)])
+    game.lost = True
+    fleet, inp = _fleet(game, ["u:a1"])
+    fleet.opener = Opener({"state": "finished", "stoppedBy": None})
+    fleet.run()
+    assert fleet.status()["stoppedBy"] == "game" and inp.log == []
+
+
 def test_a_page_stop_while_going_to_a_hero_ends_the_run():
     heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
     game = NavGame(heroes)
@@ -510,6 +585,36 @@ def test_server_runs_a_fleet_and_keeps_the_undo(save_file, monkeypatch):
     st = state.fleet_status()
     assert st["state"] == "finished", st
     assert game.equipped == ["ran"] and "u:r1" in appdata.read_json(UNDO_FILE)
+
+
+def test_server_starts_and_resumes_a_phone_run_with_the_game_opened(save_file, monkeypatch):
+    pytest.importorskip("cv2")
+    import threading
+
+    from e7ge.reader import shoprun
+    from e7ge.scanner import auto
+    from e7ge.server import AppState
+    game = SimpleNamespace(running=lambda: True, fronts=0)
+    game.to_front = lambda: setattr(game, "fronts", game.fronts + 1)
+    state = AppState(save_file, auto=SimpleNamespace(game=game, state=auto.CAPTURING))
+    state.make_helper = lambda: None
+    fleet, inp = _fleet(NavGame([("Ran", "r1", SIG)]), ["u:r1"])
+    monkeypatch.setattr(state, "hero_context", fleet._context)
+    monkeypatch.setattr(navigate.Fleet, "start", lambda self: None)
+    monkeypatch.setattr(navigate.Fleet, "resume", lambda self: None)
+    args = {"grab": lambda: None, "read": lambda img: None, "inp": inp}
+    state.fleet_start(["u:r1"], **args)
+    assert state.fleet.opener is None and game.fronts == 0  # the PC's page: as before
+    state.fleet_start(["u:r1"], open_game=True, **args)
+    stop = threading.Event()
+    run = state.fleet.opener(inp, None, stop)
+    assert isinstance(run, shoprun.OpenGame) and run._stop is stop and run._loading() and game.fronts == 1
+    state.auto.state = auto.LOADED
+    assert not run._loading()
+    state.fleet_resume()
+    assert state.fleet.opener is None
+    state.fleet_resume(open_game=True)
+    assert state.fleet.opener is not None
 
 
 def test_long_names_cut_on_cards_and_the_title_after_a_search():
@@ -1120,3 +1225,39 @@ def test_server_equip_live_without_a_unit_id_stays_where_the_user_is(save_file, 
     monkeypatch.setattr(equip.Equipper, "start", lambda self: None)
     state.equip_start("u:r1", "live", grab=lambda: (1493, 840, b""), read=lambda img: None, inp=inp)
     assert isinstance(state.equipper, equip.Equipper) and not inp.log
+
+
+def test_a_short_name_on_manage_equipment_is_read_again_dark_on_light(monkeypatch):
+    """Live 2026-12-24: "Rem" read as nothing on every look, so the run gave the hero up."""
+    np = pytest.importorskip("numpy")
+    from e7ge.reader import ocr, watch
+    img, seen = np.zeros((840, 1493, 3), np.uint8), []
+    img[105:131, 111:164] = 255  # the name's white letters
+
+    def read(im, scale=1.0):  # nothing in the plain box; the name once it's dark on light with a margin
+        seen.append(im.shape[:2])
+        dark_on_light = im[0, 0].min() == 255 and im.min() == 0
+        return [ocr.Line("Rem O", (ocr.Word("Rem O", 5, 5, 60, 20),))] if dark_on_light else []
+    monkeypatch.setattr(ocr, "read", read)
+    sc = gearlist._Scale(1493, 840)
+    assert name_is(gearlist.read_hero_name(img, sc), "Rem", more_after=True)
+    assert seen == [(50, 500), (90, 540)]
+    # both readers of the screen use it
+    monkeypatch.setattr(gearlist, "TITLE", (0, 0, 10, 10))
+    monkeypatch.setattr(gearlist, "is_covered", lambda im, sc: False)
+    plain = read
+
+    def with_title(im, scale=1.0):
+        if im.shape[:2] == (10, 10):
+            return [ocr.Line("Manage Equipment", (ocr.Word("Manage Equipment", 0, 0, 9, 9),))]
+        return plain(im, scale)
+    monkeypatch.setattr(ocr, "read", with_title)
+    for part in ("read_sort_popup", "read_details", "read_hero_panel", "read_picks"):
+        monkeypatch.setattr(gearlist, part, lambda *a, **k: None)
+    monkeypatch.setattr(gearlist, "read_cells", lambda *a, **k: [])
+    assert gearlist.read_screen(img).hero == "Rem O"
+    assert watch.LiveReader().read(img)[0].hero == "Rem O"
+    # a name read the first time isn't read again
+    seen.clear()
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: seen.append(1) or [ocr.Line("Aki", (ocr.Word("Aki", 5, 5, 9, 9),))])
+    assert gearlist.read_hero_name(img, sc) == "Aki" and seen == [1]

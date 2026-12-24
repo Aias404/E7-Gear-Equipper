@@ -128,6 +128,27 @@ def test_late_decode_adds_storage_once(save_dict):
     assert len(Capture.made) == 2 and Capture.made[0].stopped and not Capture.made[1].released
 
 
+def test_late_decode_keeps_the_equips_made_since_the_login(save_dict):
+    """A run started from the phone equips right after the login; the late decode reads that login's traffic."""
+    clock, game = Clock(), Game()
+    first = sample_scan.response_for(save_dict)
+    more = json.loads(json.dumps(first))
+    more["data"].append(dict(more["data"][0], id=999999))
+    a = _scanner(Decoder([first, more]), game, clock)
+    a.tick()
+    game.is_running = True
+    _run(a, clock, 5, packets_per_tick=100)
+    _run(a, clock, 21)
+    scan = scanner.load_scan()
+    item = next(d for d in scan["items"] if d.get("ingameEquippedId"))
+    unit = next(u["unitId"] for u in scan["heroes"] if u["unitId"] != str(item["ingameEquippedId"]))
+    assert scanner.record_equip(item["ingameId"], unit)
+    _run(a, clock, 200, packets_per_tick=1)
+    late = scanner.load_scan()
+    assert len(late["items"]) == len(scan["items"]) + 1
+    assert next(d for d in late["items"] if d["ingameId"] == item["ingameId"])["ingameEquippedId"] == unit
+
+
 def test_capture_stops_once_the_decodes_are_used_up():
     clock, game = Clock(), Game()
     a = _scanner(Decoder([]), game, clock)  # every decode finds no gear

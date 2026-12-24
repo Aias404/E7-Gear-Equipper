@@ -19,6 +19,7 @@ IDLE, CAPTURING, DECODING, DONE, ERROR = "idle", "capturing", "decoding", "done"
 
 
 GEAR_TXT = "gear.txt"
+scan_lock = threading.Lock()  # held to change the saved scan: an equip and the late gear load can come together
 
 
 def gear_txt_path() -> Path:
@@ -78,21 +79,22 @@ def load_scan():
 def record_equip(ingame_id: str, unit_id: str) -> bool:
     """Write into the scan that a unit now wears an item (seen in the game after pressing Change).
     The unit's previous item of that slot goes back to the inventory. False if the scan lacks either."""
-    scan = load_scan()
-    if not scan:
-        return False
-    target = next((d for d in scan["items"] if isinstance(d, dict) and str(d.get("ingameId")) == str(ingame_id)), None)
-    if target is None or not any(isinstance(u, dict) and str(u.get("unitId")) == str(unit_id)
-                                 for u in scan.get("heroes") or []):
-        return False
-    for d in scan["items"]:
-        if isinstance(d, dict) and d is not target and d.get("gear") == target.get("gear") \
-                and str(d.get("ingameEquippedId")) == str(unit_id):
-            d["ingameEquippedId"] = ""
-    target["ingameEquippedId"] = str(unit_id)
-    scan["equipsSeen"] = int(scan.get("equipsSeen") or 0) + 1
-    _store(scan)
-    return True
+    with scan_lock:
+        scan = load_scan()
+        if not scan:
+            return False
+        target = next((d for d in scan["items"] if isinstance(d, dict) and str(d.get("ingameId")) == str(ingame_id)), None)
+        if target is None or not any(isinstance(u, dict) and str(u.get("unitId")) == str(unit_id)
+                                     for u in scan.get("heroes") or []):
+            return False
+        for d in scan["items"]:
+            if isinstance(d, dict) and d is not target and d.get("gear") == target.get("gear") \
+                    and str(d.get("ingameEquippedId")) == str(unit_id):
+                d["ingameEquippedId"] = ""
+        target["ingameEquippedId"] = str(unit_id)
+        scan["equipsSeen"] = int(scan.get("equipsSeen") or 0) + 1
+        _store(scan)
+        return True
 
 
 def import_fribbels_export(data: dict) -> dict:

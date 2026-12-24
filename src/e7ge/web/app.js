@@ -653,6 +653,10 @@ function applyRoute() {
     store("selectedKey", state.selected);
   }
   if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
+  if (state.route.page === "several" && !(state.fleet && state.fleet.running)) {
+    state.fleet = state.fleet || { running: false, seq: 0, st: null };
+    pollFleet(); // same here
+  }
   render();
   window.scrollTo(0, 0);
 }
@@ -1232,7 +1236,7 @@ function remoteSetting(r) {
   const error = state.remoteError
     ? `<p class="warn" role="alert">${esc(state.remoteError).replace(/https:\/\/[^\s,]+/, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}</p>` : "";
   return `<div class="setting"><h3>Phone</h3>
-    <p title="The page only shows and starts the shop refresh; the rest of the app stays on this PC. The PC must be on, awake and unlocked, with this app open.">Start the Secret Shop refresh from your phone, wherever you are. Needs the free <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> app on this PC and your phone, signed in with the same account.</p>
+    <p title="The page only equips heroes and refreshes the shop; the rest of the app stays on this PC. The PC must be on, awake and unlocked, with this app open.">Equip your heroes and refresh the Secret Shop from your phone, wherever you are. Needs the free <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> app on this PC and your phone, signed in with the same account.</p>
     ${error}${r.url ? `<p>On your phone, with Tailscale on, open <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> and add it to your home screen.</p>` : ""}
     <div class="update-actions">
       <button type="button" id="remoteToggle" data-on="${r.url ? "" : "1"}"${state.remoteBusy ? " disabled" : ""} title="${r.url ? "The page can't be opened from your phone anymore" : "Lets only devices signed in to your own Tailscale account open the page"}">${state.remoteBusy ? "Asking Tailscale…" : r.url ? "Turn off" : "Turn on"}</button>

@@ -607,6 +607,8 @@ class Fleet:
         from e7ge import screen
         self._keys, self._context, self._make, self._inp = list(keys), context, make_equipper, inp
         self.helper = helper
+        self.opener = None  # (inp, helper, stop) -> a shoprun.OpenGame: opens the game first (a run from the phone)
+        self._opening = None  # that OpenGame while it runs
         self.skip_spare = True  # an unlevelled copy isn't gone to (a one-hero run asked for by name is)
         self._grab, self._read = grab or screen.capture, read or read_nav
         self._save_dir, self._saved = save_dir, 0
@@ -635,6 +637,7 @@ class Fleet:
     # --- thread and status ---
     def start(self) -> None:
         self._stop.clear()
+        self._update(running=True)  # before the thread opens the chibi: the page would show it as not running
         self._thread = threading.Thread(target=self.run, name="e7ge-fleet", daemon=True)
         self._thread.start()
 
@@ -691,6 +694,10 @@ class Fleet:
             out["heroes"] = [dict(h) for h in out["heroes"]]
             out["log"] = list(out["log"][-40:])
             out["canResume"] = self._can_resume()
+        opening = self._opening
+        if opening is not None:
+            st = opening.status()
+            out["message"], out["seq"] = st["message"], out["seq"] + st["seq"]
         eq = self._equipper
         out["equip"] = eq.status() if eq is not None else None
         return out
@@ -733,7 +740,10 @@ class Fleet:
         self._update(running=True, state="running")
         failed_in_row = 0
         try:
-            self._wait_for_game()
+            if self.opener is not None:
+                self._open_game()
+            else:
+                self._wait_for_game()
             self._inp.begin()
             for n, key in enumerate(self._keys):
                 if self._state["heroes"][n]["state"] not in LEFT:  # a resumed run: dealt with before
@@ -771,7 +781,11 @@ class Fleet:
     def _one(self, n: int, key: str) -> bool:
         """Go to one hero and equip it. False: the hero couldn't be finished (the run goes on)."""
         from e7ge.reader.equip import Stop
-        ctx = self._context(key)
+        try:
+            ctx = self._context(key)
+        except ValueError:  # the gear loaded since the start no longer has it
+            self._hero(n, state="failed", message="This hero isn't in the latest gear load.")
+            return False
         name = ctx.hero["name"]
         if ctx.hero.get("spare") and self.skip_spare:
             self._hero(n, state="failed", message=f"{ctx.hero['displayName']} isn't levelled: another {name} is.")
@@ -1037,6 +1051,23 @@ class Fleet:
             if left <= 0:
                 return
             self._sleep(min(0.05, left))
+
+    def _open_game(self) -> None:
+        """Nobody is at the PC: open the game and get it to a screen this run knows. In this thread; like an
+        `Equipper` it catches its own stops and says why in its status."""
+        from e7ge.reader.equip import Stop
+        run = self._opening = self.opener(self._inp, self.helper, self._stop)
+        try:
+            run.run()
+        finally:
+            self._opening = None
+        st = run.status()
+        if st["state"] != "finished":
+            err = Stop(" ".join(filter(None, (st["message"], st["error"]))))
+            err.by = st["stoppedBy"]
+            raise err
+        self._check()  # a mouse move or F12 during its last reading: `begin` would forget it
+        self._woke = True  # the lobby is awake; after a login the middle of an unknown screen can be a pack offer
 
     def _wait_for_game(self) -> None:
         from e7ge.reader import equip

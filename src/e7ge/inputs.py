@@ -409,7 +409,8 @@ class Input:
             got = self.backend.cursor()
             if abs(got[0] - sx) > 1 or abs(got[1] - sy) > 1:
                 self.stop("cursor_misplaced")
-                raise InputError(f"The cursor went to {got}, not {(sx, sy)}: display scaling may be off.")
+                raise InputError(f"The cursor went to {got}, not {(sx, sy)}: that spot is off "
+                                 "the screen (move the whole game window onto it), or display scaling is off.")
 
     def _present(self, x, y, kind: str, lead: float = 0.0) -> None:
         """Show the presenter the spot (game pixels) and wait as long as it asks, less `lead`: the time
