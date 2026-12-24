@@ -95,6 +95,11 @@ class FakeInput:
     def reset(self):
         self.stopped = None
 
+    def forget_front(self):
+        if self.stopped and self.stopped.reason != "not_in_front":
+            raise self.stopped
+        self.stopped = None
+
     def stop(self, reason):
         from e7ge.inputs import Stopped
         self.stopped = Stopped(reason)
@@ -233,7 +238,7 @@ def test_resume_after_a_user_stop(tmp_path):
     r, _ = run(game, budget=6, tmp_path=tmp_path)
     assert r.status()["canResume"] and r.status()["stoppedBy"] == "user"
     r.resume()
-    r._thread.join(5)
+    r._thread.join(20)
     s = r.status()
     assert s["state"] == "finished" and s["refreshes"] == 2 and s["bought"] == {"covenant": 3}
     lines = (tmp_path / "h.jsonl").read_text().splitlines()
@@ -256,7 +261,7 @@ def test_server_start_checks_and_one_run_at_a_time(save_file):
     st = state.shop_start(["covenant"], 3, grab=grab, read=game.read, inp=FakeInput(game))
     assert st["budget"] == 3 and "totals" in st
     assert st["running"]  # already in the start's answer, or the page never polls (live 2026-12-21)
-    state.shop._thread.join(5)
+    state.shop._thread.join(20)
     st = state.shop_status()
     assert st["state"] == "finished" and st["totals"]["refreshes"] == 1 and game.bought == [COV[0], COV[0]]
 
@@ -319,3 +324,459 @@ def test_buy_frames_are_kept(tmp_path, monkeypatch):
     buys = [x["frame"] for x in lines if x["step"]["what"].endswith("buy")]
     kept = sorted(p.name for p in (tmp_path / "frames").glob("frame-*.png"))
     assert len(buys) == 6 and set(buys) <= set(kept) and len(kept) == len(buys) + 2
+
+
+# --- from any screen to the shop (phase 4) ---
+
+TITLE_AT, CHECKIN_AT, CLOSE_AT, SHOP_AT = [746, 695], [1251, 773], [760, 812], [63, 423]
+
+
+class World:
+    """The game from closed to the shop, as on Henwei's PC (2026-12-24): title ("Tap to Start") → a STOVE
+    ad window on top → the check-in reward (Confirm) → a popup with "Tap to close" → a popup the app
+    doesn't know (Esc closes it) → lobby → (Secret Shop) → shop. Esc on the title, the lobby or a stuck
+    screen brings up the quit question, whose Cancel goes back."""
+
+    def __init__(self, shop_game, open_=False, lobby_button=True):
+        self.shop = shop_game
+        self.screen = "title" if open_ else None
+        self.quit = False
+        self.lobby_button = lobby_button
+        self.started = 0
+        self.keys = []
+        self.stove, self.closed = 0, []  # STOVE windows open over the game, how they were closed
+
+    # screen.GameProcess
+    def running(self):
+        return self.screen is not None
+
+    def to_front(self):
+        return True
+
+    def start(self):
+        self.started += 1
+        self.screen = "title"
+
+    def close_stove(self, how="", only=None):
+        n = [self.stove] if self.stove else []
+        if how:
+            self.stove = 0
+            self.closed.append(how)
+        return n
+
+    def read(self, img=None):
+        if self.screen == "shop":
+            return self.shop.read()
+        r = {"width": 1493, "height": 840, "isShop": False, "title": "", "dialog": None, "rows": []}
+        if self.quit:
+            r["dialog"] = {"kind": "unknown", "cancel": [621, 536], "confirm": [896, 536],
+                           "text": "are you sure you want to quit the game?"}
+        return r
+
+    def way(self, img, reading):
+        out = {"lobby": False, "shopAt": None, "tap": None, "what": None, "why": "x"}
+        taps = {"title": (TITLE_AT, "title"), "checkin": (CHECKIN_AT, "check-in"), "buff": (CLOSE_AT, "close-popup")}
+        if self.screen in taps:
+            out["tap"], out["what"] = taps[self.screen]
+        out["lobby"] = self.screen == "lobby"
+        out["shopAt"] = SHOP_AT if out["lobby"] and self.lobby_button else None
+        out["quiet"] = self.screen == "quiet"
+        return out
+
+    def click(self, x, y):
+        assert not self.stove, "never click with a STOVE window over the game"
+        if self.screen == "shop":
+            return self.shop.click(x, y)
+        if self.quit:
+            assert [x, y] == [621, 536], "only Cancel on the quit question"
+            self.quit = False
+        elif self.screen == "title" and [x, y] == TITLE_AT:
+            self.screen, self.stove = "checkin", 1
+        elif self.screen == "checkin" and [x, y] == CHECKIN_AT:
+            self.screen = "buff"
+        elif self.screen == "buff" and [x, y] == CLOSE_AT:
+            self.screen = "popup"
+        elif self.screen == "lobby" and [x, y] == SHOP_AT:
+            self.screen = "shop"
+        elif self.screen == "quiet" and [x, y] == [746, 420]:
+            self.screen = "lobby"
+        else:
+            raise AssertionError(f"click {x, y} on the {self.screen}")
+
+    def scroll(self, notches):
+        self.shop.scroll(notches)
+
+    def key(self, name):
+        assert not self.stove
+        self.keys.append(name)
+        if self.screen == "popup":
+            self.screen = "lobby"
+        elif self.screen in ("title", "lobby", "stuck", "quiet"):
+            self.quit = True
+
+
+class WorldInput(FakeInput):
+    """A STOVE window takes the front from the game as it opens; the stop stays until begin() or reset()."""
+
+    def check(self):
+        from e7ge.inputs import Stopped
+        if self.stopped is None and self.game.stove:
+            self.stopped = Stopped("not_in_front")
+        super().check()
+
+    def key(self, name):
+        self.check()
+        self.game.key(name)
+
+    def click(self, x, y, kind="click"):
+        self.check()
+        super().click(x, y, kind)
+
+
+def run_world(world, budget=3):
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    inp = WorldInput(world)
+    t = [0.0]
+
+    def sleep(s):
+        t[0] += s
+    r = shoprun.ShopRun(["covenant"], budget, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
+                        clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: None,
+                        read_way=world.way, close_popups=world.close_stove)
+    r.run()
+    return r, inp
+
+
+def test_from_a_closed_game_to_the_shop():
+    world = World(Game([junk((0, COV))]))
+    r, inp = run_world(world)
+    s = r.status()
+    assert world.started == 1 and s["state"] == "finished", s["message"]
+    assert s["bought"] == {"covenant": 2} and s["refreshes"] == 1
+    assert world.keys == ["esc"]  # only the popup the app doesn't know
+    assert inp.kinds[:5] == ["tap", "button", "tap", "menu", "item"]  # title, check-in, Tap to close, Secret Shop
+
+
+def test_an_open_shop_is_never_left():
+    world = World(Game([junk((0, COV))]))
+    world.screen = "shop"
+    r, _ = run_world(world)
+    assert world.started == 0 and world.keys == [] and r.status()["state"] == "finished"
+
+
+def test_a_lobby_without_a_shop_button_and_an_unknown_dialog_stop():
+    world = World(Game([junk()]), open_=True, lobby_button=False)
+    world.screen = "lobby"
+    r, inp = run_world(world)
+    assert r.status()["state"] == "stopped" and "no Secret Shop button" in r.status()["message"]
+    assert world.keys[0] == "esc" and set(inp.kinds) == {"dialog"}  # Esc and Cancel, never a tap
+    way = shoprun.Way()
+    d = {"width": 1493, "height": 840, "dialog": {"kind": "unknown", "cancel": [621, 536], "text": "download 2 gb?"}}
+    assert shoprun.way_step(d, way, 0.0).kind == "stop"
+
+
+def test_a_screen_that_never_gets_anywhere_times_out():
+    way = shoprun.Way()
+    r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": False}}
+    kinds = [shoprun.way_step(r, way, t).kind for t in range(0, 400, 1)]
+    assert kinds[0] == "wait" and "key" in kinds and kinds[-1] == "stop"
+
+
+def test_a_lobby_that_hides_its_buttons_is_tapped():
+    world = World(Game([junk()]), open_=True)
+    world.screen = "quiet"
+    r, inp = run_world(world)
+    assert r.status()["state"] == "finished" and inp.kinds[:3] == ["dialog", "tap", "menu"]
+
+
+def test_a_screen_the_app_cannot_read_is_never_tapped():
+    """It could be a pack offer with a real-money price in its middle."""
+    world = World(Game([junk()]), open_=True)
+    world.screen = "stuck"
+    r, inp = run_world(world)
+    assert set(inp.kinds) == {"dialog"}  # only the quit question's Cancel
+    assert r.status()["state"] == "stopped" and "quit question" in r.status()["message"]
+    assert world.keys.count("esc") == shoprun.MAX_CANCELS + 1
+
+
+def test_the_lobby_settles_and_the_shop_gets_time_to_open():
+    """Live 2026-12-24: three clicks within 6 s of the lobby appearing did nothing, and the run gave up."""
+    way = shoprun.Way()
+    r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": True, "shopAt": SHOP_AT}}
+    clicks = [t for t in range(20) if shoprun.way_step(r, way, float(t)).kind == "click"]
+    assert clicks == [3, 8, 13, 18]
+    # it keeps trying for 2 minutes (the lobby ignored clicks for 30 s and more), a label missed now and then included
+    way, miss = shoprun.Way(), {**r, "way": {"lobby": True, "shopAt": None}}
+    steps = [shoprun.way_step(miss if t % 7 == 0 else r, way, float(t)) for t in range(140)]
+    assert {s.kind for s in steps[:120]} == {"wait", "click"} and "stop" in {s.kind for s in steps[120:]}
+    other = {**r, "way": {"lobby": False}}
+    way = shoprun.Way()
+    kinds = [shoprun.way_step(other if t < 3 else r, way, float(t)).kind for t in range(9)]
+    assert kinds.index("click") == 6  # a popup in between: it settles again
+    # a quit question from before a screen with text never leads to a tap on a textless moment later
+    way, quit_ = shoprun.Way(), {"kind": "unknown", "cancel": [621, 536], "text": "quit the game?"}
+    text, blank = {"lobby": False, "quiet": False}, {"lobby": False, "quiet": True}
+    steps = [shoprun.way_step({**r, "dialog": d, "way": w}, way, float(t)).what
+             for t, (d, w) in enumerate([(None, text), (quit_, {}), (None, text), (None, blank)])]
+    assert "wake" not in steps
+    way, lobby = shoprun.Way(), {"lobby": True, "shopAt": SHOP_AT}
+    steps = [shoprun.way_step({**r, "dialog": d, "way": w}, way, float(t)).what
+             for t, (d, w) in enumerate([(quit_, {}), (None, lobby), (None, blank)])]
+    assert "wake" not in steps  # nor one from before the lobby
+
+
+def test_taps_on_known_screens_are_counted():
+    way = shoprun.Way()
+    r = {"width": 1493, "height": 840, "dialog": None, "way": {"tap": CLOSE_AT, "what": "close-popup", "why": "x"}}
+    kinds = [shoprun.way_step(r, way, float(t)).kind for t in range(shoprun.MAX_TAPS + 1)]
+    assert kinds[:-1] == ["click"] * shoprun.MAX_TAPS and kinds[-1] == "stop"
+
+
+def test_no_picture_or_no_game_window_stops():
+    from e7ge import screen
+    pytest.importorskip("cv2")
+    world = World(Game([junk()]), open_=True)
+    t = [0.0]
+
+    def grab():
+        raise screen.ScreenError("black picture")
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=grab, read=world.read, clock=lambda: t[0],
+                        sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, read_way=world.way)
+    r.run()
+    assert r.status()["state"] == "stopped" and "no picture" in r.status()["message"]
+    world = World(Game([junk()]))
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=grab, read=world.read, clock=lambda: t[0],
+                        sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, start_game=lambda: None)
+    r.run()
+    assert r.status()["state"] == "stopped" and "didn't open" in r.status()["message"]
+
+
+def test_server_passes_the_game_so_a_closed_one_is_started(save_file):
+    pytest.importorskip("cv2")
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    state.make_helper = lambda: None
+    world = World(Game([junk((0, COV))]))
+    world.screen = "shop"
+    st = state.shop_start(["covenant"], 3, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
+                          inp=WorldInput(world), game=world)
+    state.shop._thread.join(20)
+    assert state.shop._way is not None and state.shop_status()["state"] == "finished"
+
+
+def test_read_way_finds_the_known_screens(monkeypatch):
+    np = pytest.importorskip("numpy")
+    from e7ge.reader import ocr
+    img = np.full((840, 1493, 3), 60, dtype="uint8")
+    said = []
+    monkeypatch.setattr(ocr, "read_level", lambda im, scales=(): [
+        ocr.Line(t, tuple(ocr.Word(part, x, y, 80, 20) for part in t.split())) for t, x, y in said])
+    said[:] = [("Repair Resources", 1250, 40), ("Tap to Start", 700, 685)]
+    assert shoprun.read_way(img, {})["what"] == "title"
+    said[:] = [("Burning Passion Pack 2", 500, 590), ("€3,49", 520, 640), ("X Tap to close", 700, 802)]
+    w = shoprun.read_way(img, {})
+    assert w["what"] == "close-popup" and w["tap"] == [740, 812] and not w["quiet"]
+    said[:] = [("Burning Passion Pack 2", 500, 590), ("€3,49", 520, 640), ("X Tap to dose", 700, 802)]
+    assert shoprun.read_way(img, {})["tap"] == [740, 812]  # misread
+    said[:] = [("Burning Passion Pack 2", 500, 590), ("€3,49", 520, 640)]
+    w = shoprun.read_way(img, {})
+    assert w["tap"] is None and not w["quiet"]
+    # a line that runs on into a price: the tap stays on its own words
+    words = [ocr.Word(t, x, 802, 40, 20) for t, x in (("€3,49", 100), ("Tap", 700), ("to", 750), ("close", 800))]
+    with monkeypatch.context() as m:
+        m.setattr(ocr, "read_level", lambda im, scales=(): [ocr.Line("€3,49 Tap to close", tuple(words))])
+        assert shoprun.read_way(img, {})["tap"] == [770, 812]
+        m.setattr(ocr, "read_level", lambda im, scales=(): [])
+        assert shoprun.read_way(img, {})["quiet"]
+        m.setattr(ocr, "read_level", lambda im, scales=(): None)  # tilted: not the same as no text
+        assert not shoprun.read_way(img, {})["quiet"]
+    said[:] = [("Meruin's Check-In Reward", 200, 60), ("Confirm purchase", 1210, 763)]
+    assert shoprun.read_way(img, {})["tap"] is None
+    said[1:] = [("Confirm 3,49", 1210, 763)]
+    assert shoprun.read_way(img, {})["tap"] is None
+    said[:] = [("Repair Resources", 1250, 40), ("Tap to", 700, 685)]
+    assert shoprun.read_way(img, {})["loading"]
+    said[:] = [("Verifying patch version", 600, 700)]
+    assert shoprun.read_way(img, {})["loading"]
+    said[:] = [("Meruin's Check-In Reward", 200, 60), ("Confirm", 1210, 763)]
+    assert shoprun.read_way(img, {})["what"] == "check-in"
+    said[:] = [("Secret Shop", 20, 413), ("Shop", 1380, 600)]
+    w = shoprun.read_way(img, {})
+    assert w["tap"] is None and not w["lobby"]  # no menu button in the picture: not the lobby
+    from e7ge.reader import navigate
+    monkeypatch.setattr(navigate, "menu_icon", lambda im, sc: "menu")
+    for text in ("Secret Shop,", "Sécrgt Shop", "Sécret Shop"):  # as Windows read it live, 2026-12-24
+        said[:] = [("Shop", 1380, 600), ("Sanctuary", 20, 234), (text, 20, 413)]
+        assert shoprun.read_way(img, {})["shopAt"] == [60, 423]
+    said[:] = [("Shop", 20, 413), ("Secret Shop", 1380, 600)]
+    assert shoprun.read_way(img, {})["shopAt"] is None
+    # a black picture is the game loading: never Esc, never a tap, however long
+    black = {"width": 1493, "height": 840, "dialog": None, "way": shoprun.read_way(img * 0, {})}
+    way = shoprun.Way()
+    assert {shoprun.way_step(black, way, float(t)).kind for t in range(60)} == {"wait"}
+
+
+def test_ocr_reading_taken_as_tilted_is_never_used(monkeypatch):
+    from e7ge.reader import ocr
+    angles = {1.0: -15.4, 1.5: 24.4, 2.0: 0.0}
+
+    async def recognize(img, scale):
+        return [ocr.Line(f"at {scale}", (ocr.Word("x", 0, 0, 1, 1),))], angles[scale]
+    monkeypatch.setattr(ocr, "_recognize", recognize)
+    assert [x.text for x in ocr.read_level(None, scales=(1.5, 1.0, 2.0))] == ["at 2.0"]
+    angles[2.0] = 3.0
+    assert ocr.read_level(None, scales=(1.5, 1.0, 2.0)) is None
+
+
+def test_stove_windows_opening_at_any_moment_never_stop_or_get_clicked():
+    """Live 2026-12-24: one opened between the look and the click in the lobby and stopped the run."""
+    for when in range(1, 60, 3):
+        world = World(Game([junk((0, COV))]))
+        count, real = [0], world.read
+
+        def read(img=None):
+            count[0] += 1
+            if count[0] in (when, when + 4):
+                world.stove = 1
+            return real(img)
+        world.read = read
+        r, _ = run_world(world)
+        s = r.status()
+        assert s["state"] == "finished", (when, s["message"], s["error"])
+        assert s["bought"] == {"covenant": 2} and s["refreshes"] == 1, when
+
+
+def test_a_stove_window_that_never_closes_stops():
+    world = World(Game([junk()]), open_=True)
+    world.close_stove = lambda how="", only=None: [1]
+    r, inp = run_world(world)
+    assert r.status()["state"] == "stopped" and "STOVE" in r.status()["message"] and inp.clicks == 0
+
+
+def test_another_window_in_front_still_stops():
+    from e7ge.inputs import Stopped
+    world = World(Game([junk()]), open_=True)
+    world.click = lambda x, y: (_ for _ in ()).throw(Stopped("not_in_front"))
+    r, _ = run_world(world)
+    assert r.status()["stoppedBy"] == "game" and r.status()["canResume"]
+
+
+def test_stove_windows_before_every_click_are_no_failed_clicks():
+    way_clicks = shoprun.MAX_SAME + 2
+    world = World(Game([junk()]), open_=True)
+    world.screen, left = "lobby", [way_clicks]
+    real = world.way
+
+    def way(img, reading):  # one opens right after each look: the click is skipped
+        if left[0]:
+            left[0], world.stove = left[0] - 1, 1
+        return real(img, reading)
+    world.way = way
+    r, _ = run_world(world)
+    assert r.status()["state"] == "finished", r.status()["message"]
+
+
+@pytest.mark.parametrize("who", ["f12", "mouse"])
+def test_a_user_stop_while_a_stove_window_closes_stands(who, monkeypatch):
+    """With the real input layer: a short F12 or a mouse move while the ad has the front and closes."""
+    import time
+
+    from e7ge.inputs import FakeBackend, Input
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(shoprun, "STOVE_OPEN", 0.2)
+    monkeypatch.setattr(shoprun, "HANDS_OFF", 0.2)
+    fake, world = FakeBackend(cursor=(500, 300)), World(Game([junk()]), open_=True)
+    world.screen, closed = "shop", []
+    inp = Input(fake, dry_run=False)
+
+    def close(how="", only=None):
+        if not inp._running or closed:
+            return []
+        if fake.front:  # it opens and takes the front, seen on the next look
+            fake.front = False
+            return []
+        if how:
+            closed.append(1)
+        return [1]
+
+    def sleep(s):
+        if closed and not fake.front:
+            if who == "f12":
+                fake.stop_down = True
+            else:
+                fake.cursor_pos = (800, 300)
+            time.sleep(0.1)
+            fake.stop_down, fake.front = False, True
+            return
+        time.sleep(min(s, 0.005))
+    r = shoprun.ShopRun(["covenant"], 3, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
+                        sleep=sleep, game=world, read_way=world.way, close_popups=close)
+    r.run()
+    inp.end()
+    assert closed and r.status()["stoppedBy"] == "user", r.status()["message"]
+    assert not [e for e in fake.events if e[0] in ("down", "key")]
+
+
+def test_a_new_ad_is_not_closed_as_the_last_one_that_stayed():
+    pytest.importorskip("cv2")
+    world, t, open_, calls = World(Game([junk()]), open_=True), [0.0], [[1]], []
+    world.screen = "lobby"
+
+    def ads(how="", only=None):
+        now = open_[0]
+        if how:
+            calls.append((how, now[:]))
+            open_[0] = [2] if now == [1] else []  # the second opens as the first goes
+        return now
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=lambda: (32, 18, bytes(32 * 18 * 4)),
+                        read=world.read, clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), game=world,
+                        read_way=world.way, close_popups=ads)
+    r.run()
+    assert calls == [("x", [1]), ("x", [2])] and r.status()["state"] == "finished"
+
+
+@pytest.mark.parametrize("x_works", [True, False])
+def test_an_ad_is_closed_with_its_own_x(x_works):
+    """Live 2026-12-24: closed with WM_CLOSE the lobby ignored every click after, with the ✕ it didn't."""
+    pytest.importorskip("cv2")
+    world, t, seen = World(Game([junk()]), open_=True), [0.0], []
+
+    def ads(how="", only=None):
+        if world.stove and how:
+            seen.append((how, t[0]))
+        return World.close_stove(world, "" if how == "x" and not x_works else how)
+    world.screen, world.stove = "lobby", 1
+    r = shoprun.ShopRun(["covenant"], 3, WorldInput(world), grab=lambda: (32, 18, bytes(32 * 18 * 4)),
+                        read=world.read, clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), game=world,
+                        read_way=world.way, close_popups=ads)
+    r.run()
+    assert r.status()["state"] == "finished", r.status()["message"]
+    assert [how for how, _ in seen] == ["x"] + ["close"] * (not x_works) and seen[0][1] >= shoprun.STOVE_OPEN
+
+
+def test_close_stove_presses_the_x_or_closes_only_visible_ads(monkeypatch):
+    import ctypes
+    import sys
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    from e7ge import screen
+    windows = {1: ("StovePanelMain", True), 2: ("StovePanelMain", False), 3: ("StovePanelMain", True),
+               4: ("StovePanelClose", True), 5: ("StovePanelClose", False)}
+    posted = []
+
+    def find(parent, after, cls, title):
+        if parent:
+            return {4: 40}[parent] if cls == "Button" else None
+        assert title == {"StovePanelMain": "STOVE", "StovePanelClose": None}[cls]
+        return next((h for h, (c, _) in windows.items() if h > (after or 0) and c == cls), None)
+    user32 = SimpleNamespace(FindWindowExW=find, IsWindowVisible=lambda h: windows[h][1],
+                             PostMessageW=lambda *a: posted.append(a))
+    monkeypatch.setattr(screen, "_win32", lambda: (ctypes, wintypes, user32, None))
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert screen.close_stove() == [1, 3] and not posted
+    assert screen.close_stove("x") == [1, 3]
+    assert posted == [(40, 0x00F5, 0, 0)]  # only the button in the ✕'s window, never one in the ad
+    posted.clear()
+    assert screen.close_stove("close", {3, 9}) == [1, 3] and posted == [(3, 0x0010, 0, 0)]

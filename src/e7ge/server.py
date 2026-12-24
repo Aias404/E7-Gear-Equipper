@@ -519,8 +519,9 @@ class AppState:
         return {**self.fleet.status(), "chibi": _helper_status(self.fleet)}
 
     # --- refreshing the Secret Shop (reader/shoprun.py) ---
-    def shop_start(self, want: list, budget: int, grab=None, read=None, inp=None) -> dict:
-        """Refresh the Secret Shop the game shows and buy the ticked items, until `budget` skystones are spent."""
+    def shop_start(self, want: list, budget: int, grab=None, read=None, inp=None, game=None) -> dict:
+        """Refresh the Secret Shop and buy the ticked items, until `budget` skystones are spent. From any
+        screen: a closed game is started, and the run finds its way to the Secret Shop (phase 4)."""
         from e7ge.reader import shop, shoprun
         want = set(want or ())
         if not want or not want <= set(shop.WANTED):
@@ -542,8 +543,14 @@ class AppState:
                 except ImportError as e:
                     raise RuntimeError("The shop refresh needs the input layer, which isn't installed.") from e
                 inp = inputs.Input(dry_run=False, presenter=helper)
+            from e7ge.scanner import auto as game_start
+            if game is None and grab is None:
+                game = self.auto.game if self.auto is not None else screen.GameProcess()
             run = shoprun.ShopRun(want, budget, inp, grab=grab, read=read, save_dir=self._run_dir("shop"),
-                                  helper=helper, history=appdata.data_dir() / shoprun.HISTORY)
+                                  helper=helper, history=appdata.data_dir() / shoprun.HISTORY, game=game,
+                                  start_game=lambda: game_start.start_game(appdata.load_settings()),
+                                  fit=None if grab is not None else self.fit_game,
+                                  close_popups=None if grab is not None else screen.close_stove)
             with self._launch():
                 self.shop = run
                 run.start()

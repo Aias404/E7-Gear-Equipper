@@ -143,6 +143,7 @@ def read_dialog(img, sc, text: bool = True) -> dict | None:
     if confirm:
         out = {"kind": "refresh", "cancel": _centre(sc.box(gearlist.QUIT_CANCEL)), "confirm": confirm}
         said = " ".join(_text(img, sc, sc.box(REFRESH_TEXT))).lower() if text else ""
+        out["text"] = said  # the game's quit question has the same buttons ("Are you sure you want to quit…")
         if text and not ("refresh" in said and "skystone" in said and not any(w in said for w in REFRESH_NOT)):
             out["kind"] = "unknown"  # the same buttons as the game's quit dialog; never "not enough skystones"
         return out

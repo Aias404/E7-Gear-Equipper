@@ -300,6 +300,46 @@ def save_capture(settings: dict, grab=None) -> dict:
             "expected": list(expected), "matches": (w, h) == tuple(expected)}
 
 
+# --- STOVE popups (Henwei 2026-12-24): at login the Steam client also opens ad windows titled "STOVE"
+# over the game, not in its capture; their banners link to the Smilegate shop, so only the ✕'s button is
+# pressed, nothing in the ad itself.
+STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24
+STOVE_X = "StovePanelClose"  # the ad's outer ✕, 40×40 px, a window of its own holding one Button
+
+
+def close_stove(how: str = "", only=None) -> list:
+    """STOVE's ad windows over the game (not the STOVE launcher): the visible ones' handles.
+    how="x" presses their ✕ (its own window, never the ad's banner), as the user does. how="close" sends
+    WM_CLOSE: the ad goes, but the game's lobby then ignored every click (live 2026-12-24), so only when
+    the ✕ did nothing, and only to the handles in `only`."""
+    if sys.platform != "win32":
+        return []
+    ctypes, wintypes, user32, _ = _win32()
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def visible(cls, title):
+        found, hwnd = [], None
+        for _ in range(20):  # a few popups at most
+            hwnd = user32.FindWindowExW(None, hwnd, cls, title)
+            if not hwnd:
+                break
+            if user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+        return found
+    ads = visible(STOVE_CLASS, STOVE_TITLE)
+    if how == "close":
+        for hwnd in set(ads) & set(only or ()):
+            user32.PostMessageW(hwnd, GameProcess.WM_CLOSE, 0, 0)
+    elif how == "x" and ads:
+        for hwnd in visible(STOVE_X, None):
+            button = user32.FindWindowExW(hwnd, None, "Button", None)
+            if button:
+                user32.PostMessageW(button, 0x00F5, 0, 0)  # BM_CLICK
+    return ads
+
+
 # --- the game process (for loading gear when the game starts, scanner/auto.py) ---
 
 class GameProcess:
