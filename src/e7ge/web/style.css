@@ -115,6 +115,19 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .layout:has(> #sidebar[hidden]) > #main { width: 100%; max-width: 1240px; margin: 0 auto; }
 .page-head { margin-bottom: 18px; }
 .page-head p { margin: 4px 0 0; color: var(--muted); max-width: 95ch; }
+/* The place in the game a page is about, fading into the page */
+.layout { overflow-x: clip; }
+.page-head.scene { position: relative; isolation: isolate; margin-top: -22px; padding: 46px 0 40px; }
+.page-head.scene p { max-width: 62ch; color: color-mix(in srgb, var(--text) 75%, var(--muted)); }
+.scene-pic { position: absolute; z-index: -1; top: 0; right: calc(50% - 50vw); width: min(64vw, 1000px); height: 100%; object-fit: cover; object-position: 50% 36%;
+  mask-image: linear-gradient(to right, transparent, #000 60%), linear-gradient(#000 50%, transparent); mask-composite: intersect;
+  clip-path: inset(0 0 0 2px); } /* the masks leave a hairline at the edge */
+.scene-pic.at-several { object-position: 50% 14%; }
+.scene-pic.at-shop { object-position: 50% 6%; filter: brightness(1.7); }
+.scene-pic.at-settings { filter: brightness(1.35); }
+.stat-pic { width: 16px; height: 16px; margin-right: 5px; vertical-align: -3px; opacity: .75; }
+.emote-pic { height: 64px; margin: -12px 12px -12px 0; vertical-align: middle; }
+.item-pic { width: 34px; height: 34px; margin: -6px 0; vertical-align: middle; }
 .empty-state { max-width: 640px; }
 .steps { line-height: 1.7; padding-left: 20px; margin: 10px 0; }
 
@@ -173,11 +186,19 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .pip.none { box-shadow: inset 0 0 0 1px var(--border); }
 
 /* ---- a hero's pages: header in the hero's element, then Gear / Optimize / Move build ---- */
-.hero-head { background: color-mix(in srgb, var(--el, var(--muted)) 17%, var(--panel)); margin: -22px -24px 18px; padding: 18px 24px 0; }
+.hero-head { background: color-mix(in srgb, var(--el, var(--muted)) 17%, var(--panel)); margin: -22px -24px 18px; padding: 18px 24px 0; position: relative; isolation: isolate; overflow: hidden; container-type: inline-size; }
+/* The hero's own art: the same cut around the face for everyone (pictures.py) */
+.art-pic { position: absolute; z-index: -1; right: 0; top: 0; height: 100%; aspect-ratio: 4.6 / 2.2; object-fit: cover; object-position: 50% 0;
+  mask-image: linear-gradient(to right, transparent, #000 30%); }
 .hero-id { display: flex; align-items: center; gap: 14px 28px; flex-wrap: wrap; }
-.hero-id > :first-child { margin-right: -12px; }
+.art-pic + .hero-id .hero-title { flex-basis: 100%; }
+.art-pic + .hero-id .hero-meta > span:has(+ a) { flex-basis: auto; margin-right: 8px; }
+@container (min-width: 760px) { .art-pic + .hero-id { max-width: calc(100% - 330px); } }
+@container (max-width: 759.9px) { .art-pic { opacity: .3; } } /* behind the text */
+@container (max-width: 480px) { .stat-pic { display: none; } }
+.hero-id > .portrait-wrap { margin-right: -12px; }
 .hero-title { flex: 1 1 200px; min-width: 0; }
-.hero-title h1 { font-size: 30px; }
+.hero-title h1 { font-size: 32px; }
 .hero-meta { color: color-mix(in srgb, var(--text) 72%, transparent); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .hero-head .hero-stats { display: grid; grid-template-columns: repeat(4, auto); gap: 2px 18px; margin: 0; }
 .hero-head .stat { display: flex; justify-content: space-between; gap: 10px; }
@@ -186,7 +207,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .hero-tabs { margin: 12px 0 0 -11px; }
 .hero-tabs a { min-height: 38px; color: color-mix(in srgb, var(--text) 72%, transparent); }
 .hero-stats { display: flex; gap: 4px 18px; flex-wrap: wrap; margin-bottom: 14px; font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
-.hero-stats .k { color: color-mix(in srgb, var(--text) 62%, transparent); }
+.hero-stats .k { white-space: nowrap; color: color-mix(in srgb, var(--text) 62%, transparent); }
 .hero-stats b { font-weight: 600; }
 .hero-stats .up { color: var(--ok); } .hero-stats .down { color: var(--bad); }
 .hero-details { display: flex; gap: 10px 24px; flex-wrap: wrap; }
@@ -297,6 +318,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .shop-table label { display: flex; gap: 10px; align-items: center; cursor: pointer; font: 14px "Segoe UI", system-ui, sans-serif; }
 .shop-table .shop-spent tr:last-child > * { border-bottom: none; }
 .shop-table .shop-spent th { color: var(--muted); }
+.shop-spent .item-pic { width: 26px; height: 26px; margin-right: 6px; }
 
 /* ---- tables: Reforge and the optimizer's builds ---- */
 .table-wrap { overflow-x: auto; }
@@ -339,6 +361,10 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .rank-stat { text-align: right !important; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
 .rank-setup { font-size: 13px; line-height: 1.35; }
 .rank-setup span { display: block; }
+.rank-setup .artifact-pic { float: left; width: 36px; height: 36px; object-fit: cover; object-position: 80% 50%; border-radius: 6px; margin: 1px 10px 0 0; }
+.rank-setup .artifact-pic ~ span { margin-left: 46px; }
+th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
+#optSetup .artifact-pic { width: 100%; aspect-ratio: 260 / 92; border-radius: 6px; }
 #rankPanel { position: sticky; top: calc(var(--top) + 20px); max-height: calc(100vh - var(--top) - 40px); overflow-y: auto; background: var(--panel); border-radius: 6px; padding: 16px; }
 .rank-hero { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .rank-hero h2 { margin: 0; }
@@ -447,6 +473,7 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   .setting { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
+  .scene-pic { opacity: .45; }
   .topbar { flex-wrap: wrap; }
   .tabs { order: 3; width: 100%; overflow-x: auto; }
   .tabs a { min-height: 40px; }

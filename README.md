@@ -132,7 +132,7 @@ Start it with `run.bat`. `CLAUDE.md` explains how the app is built, released and
 
 ## License
 
-MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it.
+MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it. The same goes for the game's own pictures (hero art, artifacts, places, items), which come from [E7 Codex](https://e7codex.com) and [CeciliaBot](https://ceciliabot.github.io). Epic Seven and its art belong to Smilegate and Super Creative; this app isn't made or approved by them.
 
 ## Thanks to Fribbels
 

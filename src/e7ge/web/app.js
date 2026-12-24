@@ -74,6 +74,27 @@ function icon(kind, key, title, cls = "icon") {
   if (!key) return "";
   return `<img class="${cls}" src="/icons/${kind}/${encodeURIComponent(key)}.png" alt="" title="${esc(title || "")}" loading="lazy" onerror="this.style.visibility='hidden'">`;
 }
+// The game's own pictures (pictures.py). Decoration only: one that can't be had leaves no gap, and isn't asked for
+// again on every redraw.
+const noPicture = new Set();
+function picture(kind, key, cls = "") {
+  const src = `/icons/${kind}/${encodeURIComponent(key || "")}.png`;
+  return !key || noPicture.has(src) ? "" : `<img class="${kind}-pic ${cls}" src="${src}" alt="" ${kind === "artifact" ? `loading="lazy"` : `decoding="sync"`} data-picture>`; // sync: no blink when the page redraws
+}
+document.addEventListener("error", (e) => {
+  if (!e.target.matches || !e.target.matches("img[data-picture]")) return;
+  noPicture.add(e.target.getAttribute("src"));
+  const art = e.target.matches(".art-pic");
+  e.target.remove();
+  if (art) render(); // the portrait takes its place
+}, true);
+const STAT_KEY = { Atk: "atk", HP: "hp", Def: "def", Spd: "spd", CC: "cr", CD: "cd", Eff: "eff", Res: "res" };
+const statName = (label) => `${picture("stat", STAT_KEY[label])}${label}`;
+// How a run ended: Ras is happy, Mercedes is shocked.
+const emote = (st) => picture("emote", { finished: "done", stopped: "stopped" }[st.state]);
+// The top of a page, with the place in the game it's about.
+const pageHead = (scene, title, text = "") => `<header class="page-head scene">${picture("scene", scene, `at-${scene}`)}<h1>${title}</h1>${text ? `<p>${text}</p>` : ""}</header>`;
+
 function portrait(hero, big) {
   const cls = big ? "portrait big" : "portrait";
   const initials = `<span class="${cls} initials el-${esc(hero.element || "none")}" aria-hidden="true">${esc(initialsOf(hero.displayName || hero.name))}</span>`;
@@ -278,7 +299,7 @@ function statLine(hero) {
   const s = hero.stats || {};
   const parts = [["Atk", s.atk], ["HP", s.hp], ["Def", s.def], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
   const shown = parts.filter(([, v]) => v !== null && v !== undefined);
-  return shown.length ? `<div class="hero-stats" title="${hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats"}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${k}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
+  return shown.length ? `<div class="hero-stats" title="${hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats"}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
 }
 
 function miniGrid(index, width) {
@@ -357,7 +378,8 @@ function heroBand(hero, title) {
   const planned = hero.slots.filter((s) => s.item).length, left = remaining(hero);
   const progress = !hero.hasBuild || !planned ? ""
     : `<div class="hero-progress">${slotPips(hero, true)}<span>${left ? `<b>${planned - left} of ${planned}</b> planned pieces on` : `<b>All ${planned}</b> planned pieces on`}</span></div>`;
-  return `<div class="hero-id">${portrait(hero, true)}<div class="hero-title">${title}</div>${statLine(hero)}${progress}</div>`;
+  const art = picture("art", hero.iconCode);
+  return `${art}<div class="hero-id">${art ? "" : portrait(hero, true)}<div class="hero-title">${title}</div>${statLine(hero)}${progress}</div>`;
 }
 // The top of a hero's pages: who it is, the planned build's stats, and tabs to its gear, the optimizer and Move build.
 function heroHead(hero, page) {
@@ -420,7 +442,7 @@ function equipBody(q) {
   const head = `<div class="read-when">${finding ? `Finding ${esc(st.hero || "the hero")} in the game` : what}. F12 stops.</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
-  const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
+  const now = st.message ? `<div class="read-msg equip-now ${cls}">${emote(st)}${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
   const err = st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : "";
   const resume = st.canResume ? `<div class="note">Stopped. <b>▶ Resume</b> goes on from here.</div>` : "";
   const SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
@@ -770,7 +792,7 @@ function renderReforge() {
   const missing = !worn && !ov.heroes.some((h) => h.heroId) ? "No planned builds yet."
     : worn && !ov.scan ? "No gear load from the game yet, so this is what Fribbels saw at its last import." : "";
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Gear to reforge</h1><p>Level 85 gear at +15 that isn't reforged yet. Rank is the order under <a href="#/ranks">Optimizer</a>.</p></div>
+    ${pageHead("reforge", "Gear to reforge", `Level 85 gear at +15 that isn't reforged yet. Rank is the order under <a href="#/ranks">Optimizer</a>.`)}
     <div class="page-tools">
       <span class="seg">${seg("Worn", false, "Planned builds", "Gear the Fribbels builds put on each hero")}${seg("Worn", true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}</span>
       <span class="seg">${seg("Sort", "rank", "By rank", "Fribbels' hero rank: rank 1 on top. Heroes without a build go last.")}${seg("Sort", "most", "Most items", "Heroes with the most gear left to reforge on top")}</span>
@@ -817,14 +839,14 @@ function renderFleet() {
     const eq = st.equip && running && st.heroes.some((h) => h.key === st.current && h.state === "equipping") ? equipBody({ st: st.equip }) : "";
     const log = !eq ? (st.log || []).slice(-6).reverse().map((l) => `<li>${esc(l.why)}${l.note ? ` <span class="muted">(${esc(l.note)})</span>` : ""}</li>`).join("") : "";
     run = `<section class="game-check fleet-run"><div>
-      ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}
+      ${st.message ? `<div class="read-msg equip-now ${cls}">${emote(st)}${esc(st.message)}</div>` : ""}
       ${st.canResume && !running ? `<div class="note">Stopped. <b>▶ Resume</b> goes on with the heroes left.</div>` : ""}
       ${st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : ""}
       <ol class="fleet-progress">${rows}</ol>${eq}${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}</div>
       ${running ? `<img class="capture" id="fleetFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
   }
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Equip several heroes</h1><p>Open the game on the lobby, the hero screen or Manage Equipment, then press Start. F12 or moving the mouse stops.</p></div>
+    ${pageHead("several", "Equip several heroes", `Open the game on the lobby, the hero screen or Manage Equipment, then press Start. F12 or moving the mouse stops.`)}
     <div class="run-bar">
       ${running ? `<button type="button" id="fleetStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="fleetResume" class="primary" title="Go on with the heroes not done yet, starting with the one it stopped on">▶ Resume</button>
@@ -904,20 +926,20 @@ function renderShop() {
   const t = st && st.totals && st.totals.runs ? st.totals : null;
   const cells = (now, all, expected = "") => `${ran ? `<td>${now}</td>` : ""}${t ? `<td>${all}</td><td class="muted">${expected}</td>` : ""}`;
   const items = SHOP_ITEMS.map(([key, name, price]) => `<tr><th scope="row"><label title="Buy ${name} whenever a row shows it for exactly ${price}">
-    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${name}</label></th><td class="muted">${price}</td>${cells(num(b[key] || 0), t && num(t.bought[key] || 0), t && t.expected[key] != null ? num(t.expected[key]) : "")}</tr>`).join("");
+    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${picture("item", key)}${name}</label></th><td class="muted">${price}</td>${cells(num(b[key] || 0), t && num(t.bought[key] || 0), t && t.expected[key] != null ? num(t.expected[key]) : "")}</tr>`).join("");
   const spent = ran || t ? `<tbody class="shop-spent">${[["Refreshes", ran && num(st.refreshes), t && num(t.refreshes)],
-    ["Skystones spent", ran && `${num(st.spent)} of ${num(st.budget)}`, t && num(t.skystones)], ["Gold spent", ran && num(st.goldSpent), t && num(t.gold)]]
+    [`${picture("item", "skystone")}Skystones spent`, ran && `${num(st.spent)} of ${num(st.budget)}`, t && num(t.skystones)], [`${picture("item", "gold")}Gold spent`, ran && num(st.goldSpent), t && num(t.gold)]]
     .map(([label, now, all]) => `<tr><th scope="row" colspan="2">${label}</th>${cells(now, all)}</tr>`).join("")}</tbody>` : "";
   const why = !ran ? "" : st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
   const can = state.shopWant.size && state.shopBudget >= 3;
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Refresh the Secret Shop</h1><p>Works from any screen, even with the game closed. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p></div>
+    ${pageHead("shop", "Refresh the Secret Shop", `Works from any screen, even with the game closed. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.`)}
     <div class="shop"><label class="shop-budget" title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Spend up to
-      <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> skystones
+      <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> ${picture("item", "skystone")}skystones
       <span class="muted">(${Math.floor(state.shopBudget / 3)} refreshes)</span></label>
     <table class="shop-table"><thead><tr><th scope="col">Buy</th><th scope="col">Price</th>${ran ? `<th scope="col">${running ? "This run" : "Last run"}</th>` : ""}${t ? `<th scope="col">All runs</th><th scope="col" title="What the drop rates would give: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher)">Expected</th>` : ""}</tr></thead>
       <tbody>${items}</tbody>${spent}</table>
-    ${why ? `<div class="equip-now ${st.state === "stopped" ? "bad" : ""}" role="status">${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}
+    ${why ? `<div class="equip-now ${st.state === "stopped" ? "bad" : ""}" role="status">${emote(st)}${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}
     <div class="run-bar">
       ${running ? `<button type="button" id="shopStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="shopResume" class="primary" title="Go on with the same budget and counts">▶ Resume</button>
@@ -1088,13 +1110,13 @@ function renderRanks() {
     return `<tr data-rank-hero="${esc(h.key)}" class="${h === hero ? "on" : ""}">
       <td><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
       <td><span class="rf-hero">${portrait(h)}<button type="button" class="link name" title="Show ${esc(h.displayName)}'s setup on the right">${esc(h.displayName)}</button></span></td>
-      <td class="rank-setup">${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>
+      <td class="rank-setup">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>
       ${stats.map((k) => `<td class="rank-stat">${h.stats[k] === undefined || h.stats[k] === null ? "" : optNum(h.stats[k])}</td>`).join("")}
       <td><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
   const shown = all.filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
   if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
-    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${n}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
+    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${statName(n)}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
   if (at && !at.isConnected) { // the focus goes with the hero's row
     const now = document.querySelector(`tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
     if (now) { now.focus(); if (now.select) now.select(); }
@@ -1128,7 +1150,7 @@ function renderSetup(hero) {
       return `<label title="${esc(tip)}"><span>${label}</span><select name="${name}" ${options.length ? "" : "disabled"}><option value="">none</option>
         ${options.map(([v, text]) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(text)}</option>`).join("")}</select></label>`; };
     const extras = s && Object.keys(s.extra).length;
-    box.innerHTML = `<div class="rank-hero">${portrait(hero)}<h2>${esc(hero.displayName)}</h2></div>${!s ? `<p class="muted">Loading…</p>` : `<form id="optSetup">
+    box.innerHTML = `<div class="rank-hero">${portrait(hero)}<h2>${esc(hero.displayName)}</h2></div>${!s ? `<p class="muted">Loading…</p>` : `<form id="optSetup">${picture("artifact", s.artifact)}
       ${list("artifact", "Artifact", "The artifact the hero carries. Only its attack, health and defense count, not its skill.", s.artifact, s.artifacts.map((n) => [n, n]))}
       <label title="0 to 30"><span>Artifact level</span><input type="number" name="level" min="0" max="30" value="${esc(s.level)}"></label>
       ${list("imprint", "Imprint", s.imprintStat ? "The hero's own imprint (Imprint Concentration), not the one for its team" : "This hero's imprint isn't in the hero data", s.imprint, s.imprints.map(([v, g]) => [v, `${g}: ${setupAmount(v, s.imprintStat)}`]))}
@@ -1193,7 +1215,7 @@ function renderFilterForm() {
   const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${esc(value)}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
   const slide = (path, value, tip, min, max, step) => `<span class="opt-slide" title="${esc(tip)}"><input type="range" data-opt-num="${path}" class="${Number(value) ? "" : "zero"}" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${esc(value)}" aria-label="${esc(tip)}"><output>${esc(value)}</output></span>`;
   const limit = ([key, label, tip]) => { const [lo, hi] = f.limits[key] || [];
-    return `<th scope="row" title="${esc(tip)}">${label}</th><td>${num(`limits.${key}.0`, lo, `Lowest ${OPT_LABEL[key]} allowed`)}</td><td>${num(`limits.${key}.1`, hi, `Highest ${OPT_LABEL[key]} allowed`)}</td>`; };
+    return `<th scope="row" title="${esc(tip)}">${statName(label)}</th><td>${num(`limits.${key}.0`, lo, `Lowest ${OPT_LABEL[key]} allowed`)}</td><td>${num(`limits.${key}.1`, hi, `Highest ${OPT_LABEL[key]} allowed`)}</td>`; };
   const check = (key, label, tip) => `<label title="${tip}"><input type="checkbox" data-opt-check="${key}" ${f[key] ? "checked" : ""}> ${label}</label>`;
   const without = [...f.exclude_sets.map((s) => optChip("exclude_sets", s, `no ${setName(s)}`)),
     ...f.exclude_heroes.map((h) => optChip("exclude_heroes", h, `not from ${heroLabel(h)}`)),
@@ -1590,9 +1612,10 @@ function renderSettings() {
   const ov = state.overview;
   const section = SETTINGS.some(([k]) => k === state.route.key) ? state.route.key : "game";
   const body = { game: gameSettings, mouse: () => mouseSetting() + chibiSetting(ov), phone: () => remoteSetting(ov.remote),
-    app: () => `${updateSetting(ov.update)}<div class="setting"><h3>App data</h3><div><p>Settings, your last gear load and the pictures runs keep are in <code>${esc(ov.dataDir || "")}</code>.</p></div></div>` }[section](ov);
+    app: () => `${updateSetting(ov.update)}<div class="setting"><h3>App data</h3><div><p>Settings, your last gear load and the pictures runs keep are in <code>${esc(ov.dataDir || "")}</code>.</p></div></div>
+      <div class="setting"><h3>Pictures</h3><div><p>The art is Epic Seven's, © Smilegate and Super Creative, through <a href="https://e7codex.com" target="_blank" rel="noopener">E7 Codex</a>, CeciliaBot and Fribbels' optimizer.</p></div></div>` }[section](ov);
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Settings</h1></div>
+    ${pageHead("settings", "Settings")}
     <div class="settings-page"><nav class="subnav" aria-label="Settings">${SETTINGS.map(([k, label]) => `<a href="#/settings/${k}"${k === section ? ` aria-current="page"` : ""}>${label}</a>`).join("")}
       <span class="muted">${esc(updateInfo(ov.update).text)}</span></nav>
     <div class="settings">${body}</div></div>`;
