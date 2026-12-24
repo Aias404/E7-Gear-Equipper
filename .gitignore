@@ -21,3 +21,5 @@ autosave.json
 CLAUDE.local.md
 # Written by packaging/code_pack.py stamp in the GitHub workflows
 src/e7ge/_build.json
+# optimizer.c compiled, by packaging/native.py
+src/e7ge/_optimizer.*

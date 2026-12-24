@@ -8,6 +8,7 @@ The GitHub workflow .github/workflows/release.yml runs this for every tag v*.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ sys.path.insert(0, str(SRC))
 def main() -> None:
     import PyInstaller.__main__
 
+    import native
     from e7ge import desktop
     from e7ge.reader import REQUIREMENTS
 
@@ -35,6 +37,7 @@ def main() -> None:
         "--paths", str(SRC),
         "--distpath", str(ROOT / "dist"), "--workpath", str(BUILD / "pyinstaller"), "--specpath", str(BUILD),
         "--collect-submodules", "e7ge", "--collect-data", "e7ge",
+        "--add-binary", f"{native.build()}{os.pathsep}e7ge",
         "--collect-submodules", "scapy",  # scapy.all loads its layers by name
         "--collect-all", "winrt",  # the OCR bindings are separate compiled modules
         "--exclude-module", "pytest", "--exclude-module", "tkinter",
