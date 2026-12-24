@@ -1265,9 +1265,10 @@ const savedLike = (b) => state.opt.result.saved.findIndex((s) => b.items.length 
 
 // Who has the piece on in the game right now (the plan can say something else).
 function wornBy(item) {
+  if (!state.overview.scan) return ""; // without a gear load, which hero a game unit is would be a guess from the plan
   const hero = item.ingameId && state.overview.heroes.find((h) => h.slots.some((s) => s.current && s.current.ingameId === item.ingameId));
   if (hero) return `<div class="note worn-by" title="${esc(hero.displayName)} has this piece on in the game now, by your latest gear load">${portrait(hero)}<span>Worn by <b>${esc(hero.displayName)}</b></span></div>`;
-  return state.overview.scan && !item.storage ? `<div class="note worn-by" title="This piece is in your inventory, by your latest gear load">Nobody wears it</div>` : "";
+  return !item.storage ? `<div class="note worn-by" title="This piece is in your inventory, by your latest gear load">Nobody wears it</div>` : "";
 }
 
 function renderBuild() {
