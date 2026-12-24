@@ -1,6 +1,6 @@
 # E7 Gear Equipper
 
-A Windows app for **Epic Seven** (Steam client) that puts the gear [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer) planned onto your heroes, so you don't have to move every piece by hand. It does one hero or a whole list of heroes, or guides you while you click yourself.
+A Windows app for **Epic Seven** (Steam client) that puts the gear planned for your heroes, here or in [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer), onto them, so you don't have to move every piece by hand. It does one hero or a whole list of heroes, or guides you while you click yourself.
 
 > **Warning:** automating the game breaks Epic Seven's terms of service and can get your account banned. Only **Equip**, **↩ Undo** and **Equip several heroes** click in the game. Everything else only reads.
 
@@ -9,7 +9,7 @@ A Windows app for **Epic Seven** (Steam client) that puts the gear [Fribbels' Ep
 ## What you need
 
 - Windows 11, with Epic Seven from Steam, in English, in a window.
-- [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer), for the builds.
+- If you like, [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer) for the builds. The app can also find and keep them itself.
 - [Npcap](https://npcap.com/#download), the same driver Fribbels' auto importer uses.
 
 The first time the app reads the game screen, it downloads a small text recognition model (about 21 MB).
@@ -18,7 +18,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 
 1. **Start the app.** Download `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and double-click it. Nothing to install. If Windows warns about it: **More info → Run anyway**.
 2. **Load your gear.** Keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself.
-3. **Make your builds** in Fribbels and click **Equip** on them there. The app picks up Fribbels' save within a few seconds. Or search for a build in the app itself, on the **Optimizer** tab.
+3. **Make your builds.** Find a hero a build on the **Optimizer** tab. Or make builds in Fribbels and click **Equip** on them there; the app picks up Fribbels' save within a few seconds.
 4. **Pick a hero** in the app. Heroes with work to do show **"N to equip"**. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
 5. **Equip.** Have the game open on any screen (the lobby, the hero list or a Manage Equipment screen). In the app, press **Equip** and let go of the mouse. The app finds the hero with the game's Search, picks each planned piece, checks its stats, presses **Change** and says *Finished: 6 of 6*. (**Guide me** still needs the hero's Manage Equipment screen open.)
 
@@ -39,9 +39,10 @@ The **Equip several** tab lists every hero with gear to put on. Untick the ones 
 - **Guide me** (hero page): shows one step at a time while you click yourself. Never clicks.
 - **Normal mouse / Animated** (hero page, several heroes page, Settings): how the app's clicks look during a run. *Normal mouse* moves your arrow. *Animated* hides the arrow while the app has the mouse and a little figure walks to each spot and clicks instead: a black stickman, or the hero of an animation pack you installed. Takes effect right away, also in a run that is going. With *Animated* on, **Settings → Mouse during runs** also sets the figure's size, its speed and how long a trip must be before it dashes instead of walking.
 - **Reload gear** (Sync tab): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
-- **Reforge** tab: every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
+- **Reforge** tab: every hero's level 85 gear at +15 that isn't reforged yet, highest-ranked hero first.
 - **Optimizer** tab, **Rank and setup**: all your heroes in rank order, like Fribbels' Heroes tab. Type another number to change a hero's rank: a higher hero gets its gear first. Click a hero to set its artifact with its level, imprint, exclusive equipment and extra stats. They start as what you filled in in Fribbels and count in every number, so make them match the game. Changes are saved as you make them, **Back to Fribbels' setup** and **Back to Fribbels' order** drop them, and **Optimize** in the hero's row goes to its search.
-- **Optimizer** tab, **Find a build**: searches all your gear for the best builds for one hero, like Fribbels' Optimizer tab. Pick the hero from the list at the top, or press **Optimize** on its page. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, and priorities. **Priority** has a slider per stat (-1 to 3, in steps of 0.1): it ranks the gear, and **Search the top %** sets how much of it is searched, so priorities only matter below 100. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear and what changes, then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. The hero must be in Fribbels. **Export to Fribbels** saves the build there.
+- **Optimizer** tab, **Find a build**: searches all your gear for the best builds for one hero, like Fribbels' Optimizer tab. Pick the hero from the list at the top, or press **Optimize** on its page. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, and priorities. **Priority** has a slider per stat (-1 to 3, in steps of 0.1): it ranks the gear, and **Search the top %** sets how much of it is searched, so priorities only matter below 100. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear and what changes, then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. **Export to Fribbels** saves the build there.
+  - **Add to plan**: a hero that Fribbels doesn't have (or any hero, without Fribbels) first joins the plan, with the gear it wears now and the lowest rank. Gear worn by heroes outside the plan counts as free, so without Fribbels start by adding all that wear six pieces: pick them from **Add a hero…** under **Rank and setup**. **Remove from plan** there takes a hero off again.
   - **Saved builds**: give a build a name and press **Save build** to keep it for later, as many per hero as you like. They show with a ★ at the top of the results, together with the ones you saved in Fribbels, and you can use, rename or remove them there. A saved build doesn't reserve its gear.
   - Ranks, setups and saved builds go into Fribbels with the next **Export to Fribbels**.
 - **Optimizer** tab, **Several heroes**: finds the best build for a whole list of heroes in one go. Tick the heroes and press **Search**. The hero with the highest rank chooses first, and the gear one hero gets is left alone by the next. Each hero uses the filters of your last search under **Find a build**, or else in Fribbels; **Best by** picks the stat that decides (search again after changing it). The table shows what each hero gains, and below it who loses gear. Nothing changes until you press **Use these builds**: then the builds are planned and **Equip several heroes** opens with those heroes ticked. A hero no build fits keeps the gear it had planned, except pieces a higher hero took.
@@ -52,7 +53,7 @@ The **Equip several** tab lists every hero with gear to put on. Untick the ones 
 - **From your phone** (Settings → **Phone**): equip heroes and refresh the Secret Shop from anywhere. Install the free [Tailscale](https://tailscale.com/download) on the PC and the phone, sign in to both with the same account, press **Turn on** (the first time Tailscale asks for your OK on its website), then open the address it shows on your phone and add it to the home screen. **Equip heroes** lists every hero with gear to change: tick the ones you want and press **Open game and equip**. The app opens Epic Seven if it's closed, waits until your gear is loaded and equips them one by one; **Stop** and **Resume** work from the phone too. Only your own Tailscale devices can open the page, and it can only do these two things (Undo is on the PC). The PC must be on, awake and unlocked with the app open; tick **Start the app with Windows** so it always is. If you rename the PC in Tailscale, turn **Phone** off and on again.
 - Every gear load also writes a `gear.txt` in `Documents\FribbelsOptimizerSaves`, for Fribbels' **Importer → Merge**.
 
-![The menu](docs/images/menu.png)
+![The Optimizer tab: every hero by rank with its setup and stats, and the picked hero's setup on the right](docs/images/optimizer.png)
 
 ### A chibi instead of the mouse
 
@@ -68,18 +69,18 @@ Every click lands with a bit of impact, different for each kind of button: brack
 
 To use your own animation pack, open **Settings → Mouse during runs → Chibi packs** and drag the pack's folder (or a .zip of it) onto the box, or click the box to pick the folder. The folder may hold more than the pack, like all your drawings: the app finds the `pack.json` inside and copies only the pack. The new pack is used right away, even mid-run, and so are the figure's size, speed and dash distance. You can also copy a pack folder into the packs folder (**Open packs folder**) and it shows up by itself.
 
-The app updates itself. **App** in the top bar shows your version and whether an update is ready: press **Restart to update** or **Update to v…** when it shows up.
+The app updates itself. Press **Restart to update** or **Update to v…** in the top bar when it shows up. **Settings → App and updates** shows your version and checks right away.
 
 ## Troubleshooting
 
-**I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. You can rename each one to whatever you like: type a name in the **Nickname** box on its page and press Enter (for example *Aki speed* and *Aki tank*). The nickname replaces the whole name (*Aki #1*) everywhere in the app; clear the box to go back. If a build landed on the wrong copy, open the copy that should have it and pick the right Fribbels hero in its **Optimizer build** list. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you link it to a build yourself this way.
+**I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. You can rename each one to whatever you like: open **Nickname and optimizer build** under its gear, type a name in the **Nickname** box and press Enter (for example *Aki speed* and *Aki tank*). The nickname replaces the whole name (*Aki #1*) everywhere in the app; clear the box to go back. If a build landed on the wrong copy, open the copy that should have it and pick the right Fribbels hero in its **Optimizer build** list. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you link it to a build yourself this way.
 
 Both Fribbels builds show with the same name in that list. Pick one and look at the planned gear: if it's the other build, pick the other entry. Then open the other copy and check it still has its build; if not, pick it there too.
 
 **I added a hero in Fribbels and the app doesn't use its build.** Fribbels' importer keeps one hero per name, so a second copy you add by hand in Fribbels isn't tied to anything in the game. The app shows it as a separate hero marked **not in scan**, while the copy you own in the game has no build. To fix it:
 
 1. Type the hero's name in the search box at the top left and open the copy that should get the build (here *Zio #2*).
-2. In its **Optimizer build** list, pick the hero you added in Fribbels. Both Fribbels builds have the same name there (*Zio (optimizer)*): if the planned gear is the other copy's build, pick the other entry.
+2. Open **Nickname and optimizer build** under its gear, and in the **Optimizer build** list pick the hero you added in Fribbels. Both Fribbels builds have the same name there (*Zio (optimizer)*): if the planned gear is the other copy's build, pick the other entry.
 
 ![The hero added in Fribbels shows as "not in scan"; Zio #2 has no build yet. Its Optimizer build list holds both Fribbels builds](docs/images/link-build.png)
 
@@ -91,6 +92,8 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **A hero doesn't show "N to equip".** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
 
+**Do I need Fribbels?** No. The app keeps your plan itself: heroes, builds and hero setup. If you do have a Fribbels save, the app starts from it, and it keeps its own copy in case the file goes away. **Export to Fribbels** is only there for people who want their builds in both.
+
 **My builds don't show.** Check that the app reads the right Fribbels save: **Sync → Use another save or install folder**.
 
 **No gear loads.** Was the game already open when the app started? Use **Reload gear** on the Sync tab. Check that **Load gear when Epic Seven starts** is ticked on the Sync tab, and that Npcap is installed.
@@ -99,7 +102,7 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **A piece says "No in-game ID".** Fribbels doesn't know where it is in the game. Re-import your gear into Fribbels (**Importer → Merge** with the app's `gear.txt`).
 
-<img src="docs/images/not-equippable.png" width="420" alt="Two pieces the app can't equip yet: one not in your gear (in storage?), one with no in-game ID">
+<img src="docs/images/not-equippable.png" width="700" alt="Two pieces the app can't equip yet: one not in your gear (in storage?), one with no in-game ID">
 
 **A run stops by itself.** It stops when something unexpected shows up: another screen, a popup, or an item that isn't the planned one. It never guesses. A Steam notification over the Change button can do this too, so turn off Steam's in-game notifications while it runs.
 
