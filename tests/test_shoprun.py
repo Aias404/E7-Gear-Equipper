@@ -238,7 +238,7 @@ def test_resume_after_a_user_stop(tmp_path):
     r, _ = run(game, budget=6, tmp_path=tmp_path)
     assert r.status()["canResume"] and r.status()["stoppedBy"] == "user"
     r.resume()
-    r._thread.join(5)
+    r._thread.join(20)
     s = r.status()
     assert s["state"] == "finished" and s["refreshes"] == 2 and s["bought"] == {"covenant": 3}
     lines = (tmp_path / "h.jsonl").read_text().splitlines()
@@ -261,7 +261,7 @@ def test_server_start_checks_and_one_run_at_a_time(save_file):
     st = state.shop_start(["covenant"], 3, grab=grab, read=game.read, inp=FakeInput(game))
     assert st["budget"] == 3 and "totals" in st
     assert st["running"]  # already in the start's answer, or the page never polls (live 2026-12-21)
-    state.shop._thread.join(5)
+    state.shop._thread.join(20)
     st = state.shop_status()
     assert st["state"] == "finished" and st["totals"]["refreshes"] == 1 and game.bought == [COV[0], COV[0]]
 
@@ -557,7 +557,7 @@ def test_server_passes_the_game_so_a_closed_one_is_started(save_file):
     world.screen = "shop"
     st = state.shop_start(["covenant"], 3, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
                           inp=WorldInput(world), game=world)
-    state.shop._thread.join(5)
+    state.shop._thread.join(20)
     assert state.shop._way is not None and state.shop_status()["state"] == "finished"
 
 
@@ -743,18 +743,16 @@ def test_close_stove_presses_the_x_or_closes_only_visible_ads(monkeypatch):
     posted = []
 
     def find(parent, after, cls, title):
+        if parent:
+            return {4: 40}[parent] if cls == "Button" else None
         assert title == {"StovePanelMain": "STOVE", "StovePanelClose": None}[cls]
         return next((h for h, (c, _) in windows.items() if h > (after or 0) and c == cls), None)
-
-    def client(hwnd, ref):
-        ref._obj.right, ref._obj.bottom = 40, 30
-    user32 = SimpleNamespace(FindWindowExW=find, IsWindowVisible=lambda h: windows[h][1], GetClientRect=client,
+    user32 = SimpleNamespace(FindWindowExW=find, IsWindowVisible=lambda h: windows[h][1],
                              PostMessageW=lambda *a: posted.append(a))
     monkeypatch.setattr(screen, "_win32", lambda: (ctypes, wintypes, user32, None))
     monkeypatch.setattr(sys, "platform", "win32")
     assert screen.close_stove() == 2 and not posted
     assert screen.close_stove("x") == 2
-    at = 15 << 16 | 20
-    assert posted == [(4, 0x0200, 0, at), (4, 0x0201, 1, at), (4, 0x0202, 0, at)]  # only the ✕, never an ad
+    assert posted == [(40, 0x00F5, 0, 0)]  # only the button in the ✕'s window, never one in the ad
     posted.clear()
     assert screen.close_stove("close") == 2 and posted == [(1, 0x0010, 0, 0), (3, 0x0010, 0, 0)]

@@ -304,7 +304,7 @@ def save_capture(settings: dict, grab=None) -> dict:
 # over the game, not in its capture; their banners link to the Smilegate shop, so they are closed like
 # their own title-bar ✕ does (WM_CLOSE), never clicked.
 STOVE_TITLE, STOVE_CLASS = "STOVE", "StovePanelMain"  # live 2026-12-24
-STOVE_X = "StovePanelClose"  # the ad's outer ✕, ~40×40 px, a window of its own
+STOVE_X = "StovePanelClose"  # the ad's outer ✕, 40×40 px, a window of its own holding one Button
 
 
 def close_stove(how: str = "") -> int:
@@ -334,11 +334,9 @@ def close_stove(how: str = "") -> int:
             user32.PostMessageW(hwnd, GameProcess.WM_CLOSE, 0, 0)
     elif how == "x" and ads:
         for hwnd in visible(STOVE_X, None):
-            rect = wintypes.RECT()
-            user32.GetClientRect(hwnd, ctypes.byref(rect))
-            at = (rect.bottom // 2) << 16 | (rect.right // 2)
-            for msg, button in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP
-                user32.PostMessageW(hwnd, msg, button, at)
+            button = user32.FindWindowExW(hwnd, None, "Button", None)
+            if button:
+                user32.PostMessageW(button, 0x00F5, 0, 0)  # BM_CLICK
     return len(ads)
 
 
