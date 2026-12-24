@@ -329,7 +329,9 @@ class AppState:
                 # Of equally good builds the planned one, else one that takes nothing from other heroes, else the one
                 # that takes the fewest pieces (of the 100 found: often many more are equally good).
                 kept = opt.search(Save(None, gear.heroes, own), hero.id, status, req).builds
-                free = opt.search(gear, hero.id, status, replace(req, equipped=False), keep=1, seconds=SEARCH_SECONDS).builds
+                free = [i for p in opt.candidates(gear, hero.id, unit, req).values() for i in p if i.equipped_by_id in (None, hero.id)]
+                free = opt.search(Save(None, gear.heroes, free), hero.id, status, replace(req, top=100), keep=1,
+                                  seconds=SEARCH_SECONDS).builds
                 pick = max(kept + free + found.builds, default=None, key=lambda b: (
                     b["stats"][req.sort], -sum(i.equipped_by_id not in (None, hero.id) for i in b["items"])))
                 if pick is None:
