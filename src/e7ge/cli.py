@@ -62,7 +62,7 @@ def cmd_serve(args) -> int:
     if not args.browser and not args.no_browser and desktop.available():
         print(f"E7 Gear Equipper {__version__}: the app window is open. Close it to stop.")
         try:
-            desktop.run(server, url, server.state, appdata.data_dir())
+            desktop.run(server, url, server.state, appdata.data_dir(), args.minimized)
         finally:
             auto.stop()
             updater.stop()
@@ -369,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--browser", action="store_true", help="open it in your browser instead of its own window")
     serve.add_argument("--no-browser", action="store_true", help="only serve; open nothing")
+    serve.add_argument("--minimized", action="store_true", help="open the app window minimised (start with Windows)")
     serve.set_defaults(func=cmd_serve)
 
     lst = sub.add_parser("list", help="print what to equip in the terminal")

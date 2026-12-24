@@ -635,6 +635,8 @@ class ShopRun:
                     started, asked = self._clock(), False
             if self._clock() - started > START_TIMEOUT:
                 raise Stop(f"The game window wasn't brought to the front within {START_TIMEOUT:.0f} seconds.")
+            if not asked and self._game is not None:
+                self._game.to_front()  # nobody may be at the PC to click on it (the phone page)
             if not asked and self._clock() - started > ASK_AFTER:
                 asked = True
                 self._inp.reset()  # the user's turn: their mouse mustn't stop the run

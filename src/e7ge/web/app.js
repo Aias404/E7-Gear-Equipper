@@ -652,6 +652,7 @@ function applyRoute() {
     state.selected = state.route.key;
     store("selectedKey", state.selected);
   }
+  if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
   render();
   window.scrollTo(0, 0);
 }
@@ -1057,6 +1058,7 @@ function renderSettings() {
           <button type="submit" title="Save this size">Save</button><button type="button" id="detectGameSize" title="Measure the open Epic Seven window and save its size">Use the game's current size</button><button type="button" id="fitGameSize" title="Resize the Epic Seven window to the saved size now. Runs do this by themselves when they start, so the app can read the game.">Resize the game</button></form></div>
       ${mouseSetting()}
       ${chibiSetting(ov)}
+      ${remoteSetting(ov.remote)}
       ${updateSetting(ov.update)}
       <div class="setting"><h3>App data</h3><p>Kept in <code>${esc(ov.dataDir || "")}</code>.</p></div>
     </div>`;
@@ -1222,6 +1224,26 @@ async function packClick(t) {
   }
   state.packError = null;
   try { await call("/api/chibi/remove", { id: t.dataset.packRemove }); showNotice("Pack removed."); } catch (err) { state.packError = err.message; }
+  await load();
+}
+
+// ---- the phone page (remote.py): reached through Tailscale ----
+function remoteSetting(r) {
+  const error = state.remoteError
+    ? `<p class="warn" role="alert">${esc(state.remoteError).replace(/https:\/\/[^\s,]+/, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}</p>` : "";
+  return `<div class="setting"><h3>Phone</h3>
+    <p title="The page only shows and starts the shop refresh; the rest of the app stays on this PC. The PC must be on, awake and unlocked, with this app open.">Start the Secret Shop refresh from your phone, wherever you are. Needs the free <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> app on this PC and your phone, signed in with the same account.</p>
+    ${error}${r.url ? `<p>On your phone, with Tailscale on, open <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> and add it to your home screen.</p>` : ""}
+    <div class="update-actions">
+      <button type="button" id="remoteToggle" data-on="${r.url ? "" : "1"}"${state.remoteBusy ? " disabled" : ""} title="${r.url ? "The page can't be opened from your phone anymore" : "Lets only devices signed in to your own Tailscale account open the page"}">${state.remoteBusy ? "Asking Tailscale…" : r.url ? "Turn off" : "Turn on"}</button>
+      ${r.startup == null ? "" : `<label class="toggle" title="Opens the app minimised when you sign in to Windows, so your phone always finds it"><input id="startupToggle" type="checkbox"${r.startup ? " checked" : ""}> Start the app with Windows</label>`}
+    </div></div>`;
+}
+async function toggleRemote(on) {
+  state.remoteBusy = true; state.remoteError = null;
+  renderSettings();
+  try { state.overview = await call("/api/remote", { on }); } catch (err) { state.remoteError = err.message; }
+  state.remoteBusy = false;
   await load();
 }
 
@@ -1396,6 +1418,10 @@ $("detail").addEventListener("change", async (e) => {
     store("fleetOff", [...state.fleetOff]);
     return renderFleet();
   }
+  if (e.target.id === "startupToggle") {
+    try { state.overview = await call("/api/startup", { on: e.target.checked }); } catch (err) { showMessage(err.message); }
+    return renderSettings();
+  }
   if (e.target.id === "autoUpdate") {
     try { state.overview.update = await call("/api/update/auto", { on: e.target.checked }); } catch (err) { showMessage(err.message); }
     return;
@@ -1455,6 +1481,7 @@ $("detail").addEventListener("click", (e) => {
   if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
   if (e.target.id === "fleetStop") return stopFleet();
   if (e.target.id === "shopStop") return stopShop();
+  if (e.target.id === "remoteToggle") return toggleRemote(!!e.target.dataset.on);
   if (e.target.id === "fleetAll" || e.target.id === "fleetNone") {
     state.fleetOff = new Set(e.target.id === "fleetAll" ? [] : state.overview.toChange);
     store("fleetOff", [...state.fleetOff]);

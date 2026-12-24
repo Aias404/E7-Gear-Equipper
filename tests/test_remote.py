@@ -1,0 +1,152 @@
+"""The phone page (remote.py): what a request through Tailscale may reach, and turning it on."""
+import json
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from e7ge import appdata, desktop, remote
+from e7ge.server import make_server
+
+HOST, LOGIN = "pc.tail1.ts.net:8765", "me@example.com"
+PHONE = {"Host": HOST, "Tailscale-User-Login": LOGIN}
+
+
+@pytest.fixture
+def server(save_file):
+    srv = make_server(save_file, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", srv.state
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.fixture
+def allowed_phone():
+    appdata.save_settings({**appdata.load_settings(), "remote": {"host": HOST, "login": LOGIN}})
+
+
+def ask(base, path, headers=(), body=None):
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + path, data=data, headers=dict(headers))) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_the_phone_gets_its_page_and_the_shop_status(server, allowed_phone):
+    base, _ = server
+    status, page = ask(base, "/", PHONE)
+    assert status == 200 and b"Open game and refresh" in page and b"app.js" not in page
+    assert b"app.js" in ask(base, "/")[1]  # on the PC: the app itself
+    assert json.loads(ask(base, "/api/shop/status", PHONE)[1])["running"] is False
+    for path in ("/remote.webmanifest", "/icon-192.png", "/icon-512.png"):
+        assert ask(base, path, PHONE)[0] == 200
+
+
+def test_the_phone_reaches_nothing_else(server, allowed_phone):
+    base, _ = server
+    for path in ("/api/overview", "/app.js", "/index.html", "/api/shop/frame.jpg", "/screens/x.png"):
+        assert ask(base, path, PHONE)[0] == 403, path
+    for path in ("/api/fribbels/open", "/api/fribbels/path", "/api/settings", "/api/remote", "/api/startup",
+                 "/api/equip/start", "/api/shop/status"):
+        assert ask(base, path, PHONE, {})[0] == 403, path
+
+
+def test_only_the_owner_through_tailscale(server, allowed_phone):
+    base, _ = server
+    for headers in ({"Host": HOST}, {**PHONE, "Tailscale-User-Login": "friend@example.com"},
+                    {**PHONE, "Host": "other.tail1.ts.net:8765"}, {**PHONE, "Host": "pc.tail1.ts.net"}):
+        assert ask(base, "/", headers)[0] == 403
+        assert ask(base, "/api/shop/start", headers, {"want": ["covenant"], "budget": 3})[0] == 403
+
+
+def test_nothing_from_outside_until_it_is_turned_on(server):
+    assert ask(server[0], "/", PHONE)[0] == 403
+
+
+def test_start_and_stop_from_the_phone(server, allowed_phone, monkeypatch):
+    base, state = server
+    started = []
+    monkeypatch.setattr(state, "shop_start", lambda want, budget: started.append((want, budget)) or {"running": True})
+    monkeypatch.setattr(state, "shop_stop", lambda: {"running": False})
+    order = {"want": ["covenant"], "budget": 9}
+    assert ask(base, "/api/shop/start", {**PHONE, "Origin": "https://evil.example"}, order)[0] == 403
+    assert ask(base, "/api/shop/start", {**PHONE, "Origin": f"http://{HOST}"}, order)[0] == 403
+    assert started == []
+    assert ask(base, "/api/shop/start", {**PHONE, "Origin": f"https://{HOST}"}, order)[0] == 200
+    assert started == [(["covenant"], 9)]
+    assert ask(base, "/api/shop/stop", {**PHONE, "Origin": f"https://{HOST}"}, {})[0] == 200
+
+
+class Tailscale:
+    """Stands in for subprocess.run: answers `tailscale …` and keeps what was asked."""
+
+    def __init__(self, monkeypatch, serve=(0, b""), **status):
+        self.calls, self.serve = [], serve
+        self.status = {"BackendState": "Running", "User": {"7": {"LoginName": LOGIN}},
+                       "Self": {"UserID": 7, "DNSName": "PC.tail1.ts.net."}, **status}
+        monkeypatch.setattr(remote.subprocess, "run", self.run)
+
+    def run(self, cmd, **kw):
+        self.calls.append(cmd[1:])
+        if cmd[1] == "status":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.status).encode())
+        if isinstance(self.serve, Exception):
+            raise self.serve
+        return subprocess.CompletedProcess(cmd, *self.serve)
+
+
+def test_turning_it_on_and_off(server, monkeypatch):
+    base, _ = server
+    ts, port = Tailscale(monkeypatch), base.rsplit(":", 1)[1]
+    ov = json.loads(ask(base, "/api/remote", body={"on": True})[1])
+    host = f"pc.tail1.ts.net:{port}"
+    assert ov["remote"]["url"] == f"https://{host}/"
+    assert ts.calls[-1] == ["serve", "--bg", f"--https={port}", f"http://127.0.0.1:{port}"]
+    phone = {**PHONE, "Host": host}
+    assert ask(base, "/", phone)[0] == 200
+    ts.serve = (1, b"no such handler")  # off here even when Tailscale couldn't do its part
+    assert ask(base, "/api/remote", body={"on": False})[0] == 409
+    assert ts.calls[-1] == ["serve", f"--https={port}", "off"]
+    assert ask(base, "/", phone)[0] == 403
+
+
+def test_tailscale_problems_are_said_plainly(monkeypatch):
+    waits = subprocess.TimeoutExpired("tailscale", 20, output=b"Serve is not enabled on your tailnet.\nTo enable, visit:\n\n"
+                                      b"         https://login.tailscale.com/f/serve?node=abc\n")
+    Tailscale(monkeypatch, serve=waits)
+    with pytest.raises(RuntimeError, match=r"open https://login\.tailscale\.com/f/serve\?node=abc and allow"):
+        remote.turn_on(8765)
+    Tailscale(monkeypatch, BackendState="NeedsLogin")
+    with pytest.raises(RuntimeError, match="isn't connected"):
+        remote.turn_on(8765)
+    Tailscale(monkeypatch, Self={"UserID": 7, "DNSName": "pc.tail1.ts.net.", "Tags": ["tag:server"]})
+    with pytest.raises(RuntimeError, match="no owner"):
+        remote.turn_on(8765)
+
+    def missing(*a, **kw):
+        raise FileNotFoundError
+    monkeypatch.setattr(remote.subprocess, "run", missing)
+    with pytest.raises(RuntimeError, match="isn't installed"):
+        remote.turn_on(8765)
+
+
+def test_starting_with_windows(monkeypatch, tmp_path):
+    monkeypatch.setattr(desktop.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    made = []
+
+    def powershell(cmd, env, **kw):
+        made.append(env["E7GE_ARGS"])
+        open(env["E7GE_LNK"], "w").close()
+    monkeypatch.setattr(desktop.subprocess, "run", powershell)
+    (tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs").mkdir(parents=True)
+    assert desktop.starts_with_windows() is False
+    desktop.start_with_windows(True)
+    assert desktop.starts_with_windows() is True and made[0].endswith("serve --minimized")
+    desktop.start_with_windows(False)
+    assert desktop.starts_with_windows() is False
