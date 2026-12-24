@@ -505,6 +505,10 @@ def test_the_lobby_settles_and_the_shop_gets_time_to_open():
     r = {"width": 1493, "height": 840, "dialog": None, "way": {"lobby": True, "shopAt": SHOP_AT}}
     clicks = [t for t in range(20) if shoprun.way_step(r, way, float(t)).kind == "click"]
     assert clicks == [5, 10, 15]
+    # it keeps trying for 2 minutes (the lobby ignored clicks for 30 s and more), a label missed now and then included
+    way, miss = shoprun.Way(), {**r, "way": {"lobby": True, "shopAt": None}}
+    steps = [shoprun.way_step(miss if t % 7 == 0 else r, way, float(t)) for t in range(140)]
+    assert {s.kind for s in steps[:120]} == {"wait", "click"} and "stop" in {s.kind for s in steps[120:]}
     other = {**r, "way": {"lobby": False}}
     way = shoprun.Way()
     kinds = [shoprun.way_step(other if t < 3 else r, way, float(t)).kind for t in range(9)]
@@ -667,12 +671,14 @@ def test_stove_windows_before_every_click_are_no_failed_clicks():
 
 
 @pytest.mark.parametrize("who", ["f12", "mouse"])
-def test_a_user_stop_while_a_stove_window_closes_stands(who):
+def test_a_user_stop_while_a_stove_window_closes_stands(who, monkeypatch):
     """With the real input layer: a short F12 or a mouse move while the ad has the front and closes."""
     import time
 
     from e7ge.inputs import FakeBackend, Input
     pytest.importorskip("cv2")
+    monkeypatch.setattr(shoprun, "STOVE_OPEN", 0.2)
+    monkeypatch.setattr(shoprun, "HANDS_OFF", 0.2)
     fake, world = FakeBackend(cursor=(500, 300)), World(Game([junk()]), open_=True)
     world.screen, closed = "shop", []
     inp = Input(fake, dry_run=False)

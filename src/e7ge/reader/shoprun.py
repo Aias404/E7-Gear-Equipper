@@ -260,11 +260,12 @@ ESC_AFTER = 4.0  # seconds an unknown screen stays before Esc (loading screens p
 WAY_PAUSE = 0.5
 BLACK = 5  # mean brightness: a black picture is the game loading
 MAX_CANCELS = 6  # quit questions cancelled before giving up
-MAX_SAME = 3  # clicks on the lobby's Secret Shop button, or taps on a lobby without one
+MAX_SAME = 3  # looks at a lobby without a readable Secret Shop button
 STOVE_OPEN = 5.0  # seconds an ad stays before it is closed: closed as it opened, the game took no clicks any more
 MAX_STOVE = 10  # times STOVE windows are closed in one run before giving up (one that won't close)
 MAX_TAPS = 15  # taps on known screens (title, check-in, popups) before giving up
 LOBBY_SETTLE = 5.0  # seconds a lobby is on screen before the first click: STOVE's ad opens ~1 s after it
+SHOP_CLICKS = 24  # clicks (SHOP_WAIT apart, 2 minutes): after login the lobby can ignore them for 30 s or more
 SHOP_WAIT = 5.0  # seconds the shop gets to open before the button is clicked again (2.5 s live)
 TAPS = (("taptostart", "title", "Tap to Start."), ("taptoclose", "close-popup", "Close the popup (Tap to close)."))
 
@@ -372,16 +373,18 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         if now < way.lobby:
             return Step("wait", "In the lobby. Getting to the Secret Shop…")
         if w.get("shopAt"):
-            way.quit_seen, way.lobby = False, now + SHOP_WAIT
+            way.quit_seen, way.lobby, way.unread = False, now + SHOP_WAIT, 0
             way.shop_clicks += 1
-            if way.shop_clicks > MAX_SAME:
-                return Step("stop", f"Clicked the lobby's Secret Shop button {MAX_SAME} times, but the shop "
+            if way.shop_clicks > SHOP_CLICKS:
+                return Step("stop", f"Clicked the lobby's Secret Shop button {SHOP_CLICKS} times, but the shop "
                                     "didn't open. If the game ignores your clicks too, restart it.")
             return Step("click", "Open the Secret Shop.", "shop-button", *w["shopAt"])
         way.unread += 1
         if way.unread > MAX_SAME:
             return Step("stop", "The lobby shows no Secret Shop button the app can read. Stopped.")
         way.quit_seen = False
+        if way.unread == 1:  # OCR misses the label now and then (live 2026-12-24)
+            return Step("wait", "In the lobby. Looking for the Secret Shop button…")
         # a popup may cover the button: Esc, never a tap that could land on it
         return Step("key", "Press Esc: something may cover the lobby's Secret Shop button.", "esc")
     # Nothing to read and Esc found nothing over it: a lobby that hides its buttons. A popup always has text,
