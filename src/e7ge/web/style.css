@@ -326,6 +326,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .opt-tabs ~ .hero-head, #optBand > .hero-head { margin: 0 0 18px; padding: 14px 18px; border-radius: 6px; }
 #optHero { font: 600 22px var(--narrow); padding: 3px 10px; max-width: 100%; background: color-mix(in srgb, var(--bg) 45%, transparent); }
 .hero-meta a { color: var(--text); margin-right: 8px; }
+.hero-meta > span:has(+ a) { flex-basis: 100%; }
 .ranks { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; }
 .rank-table td { padding: 5px 8px; }
 .rank-table input[type=number] { width: 58px; padding: 3px 6px; font: 600 16px var(--narrow); }
@@ -358,6 +359,11 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .opt-limits th { color: var(--muted); font: 500 15px var(--narrow); text-align: left; padding: 2px 8px 2px 0; }
 .opt-limits td { padding: 2px 4px 2px 0; }
 .opt-limits input[type=number] { width: 70px; padding: 3px 6px; }
+.opt-slide { display: flex; align-items: center; gap: 8px; }
+.opt-slide input { width: 130px; }
+.opt-slide .zero { accent-color: var(--muted); }
+.opt-slide .zero + output { color: var(--muted); }
+.opt-slide output { min-width: 28px; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
 .opt-gone { margin-bottom: 12px; }
 #optSave { display: flex; flex-wrap: wrap; gap: 6px; }
 .opt-saved .link { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }

@@ -191,6 +191,7 @@ def test_which_gear_may_be_used():
     assert ids(exclude_heroes=["below", "h"]) == [1, 5, 6, 7, 8]  # never the hero's own
     assert ids(keep_current=True) == [5]
     assert ids(priority={"spd": 1}, top=25) == [8, 1]  # 25% of all 8 boots
+    assert ids(priority={"spd": 1, "hp": 1.9}, top=1) == [8] and ids(priority={"spd": 1, "hp": 2.1}, top=1) == [6]  # weights in between count
     assert ids(sets=[["SpeedSet"], ["HealthSet"]]) == [1, 3, 5, 6, 8]  # no free slots: only those sets
     assert 7 in ids(sets=[["SpeedSet"]])
 

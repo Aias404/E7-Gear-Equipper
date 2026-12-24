@@ -172,7 +172,7 @@ function setOverview(data) {
     const first = same || data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
     state.selected = first ? first.key : null;
     if (KEY_PAGES.includes(state.route.page) && state.selected) {
-      state.route = { page: same ? state.route.page : "hero", key: state.selected };
+      state.route = { page: same || OPT_PAGES.includes(state.route.page) ? state.route.page : "hero", key: state.selected };
       history.replaceState(null, "", `#/${state.route.page}/${encodeURIComponent(state.selected)}`);
     }
   }
@@ -1146,6 +1146,7 @@ function renderFilterForm() {
   while (f.sets.length < 3) f.sets.push([]);
   const sets = [["4 pieces", SETS_4.map((s) => s + "Set")], ["2 pieces", SETS_2.map((s) => s + "Set")]];
   const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${esc(value)}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
+  const slide = (path, value, tip, min, max, step) => `<span class="opt-slide" title="${esc(tip)}"><input type="range" data-opt-num="${path}" class="${Number(value) ? "" : "zero"}" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${esc(value)}" aria-label="${esc(tip)}"><output>${esc(value)}</output></span>`;
   const limit = ([key, label, tip]) => { const [lo, hi] = f.limits[key] || [];
     return `<th scope="row" title="${esc(tip)}">${label}</th><td>${num(`limits.${key}.0`, lo, `Lowest ${OPT_LABEL[key]} allowed`)}</td><td>${num(`limits.${key}.1`, hi, `Highest ${OPT_LABEL[key]} allowed`)}</td>`; };
   const check = (key, label, tip) => `<label title="${tip}"><input type="checkbox" data-opt-check="${key}" ${f[key] ? "checked" : ""}> ${label}</label>`;
@@ -1166,8 +1167,8 @@ function renderFilterForm() {
       ${without.length ? `<div class="opt-pick"><span class="opt-label">Without</span>${without.join("")}</div>` : ""}
     </div>
     <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th><th title="How much each substat is worth when the gear is ranked for Top %. 0 = nothing, negative = unwanted.">Priority</th></tr></thead>
-      <tbody>${OPT_STATS.map((s) => `<tr>${limit(s)}<td>${num(`priority.${s[0]}`, f.priority[s[0]], `Priority of ${s[2]} when the gear is ranked for Top %`, `min="-1" max="3"`)}</td></tr>`).join("")}
-      <tr><th scope="row" colspan="3" title="Only the best part of each slot's gear is searched, ranked by the priorities above. 100 = all gear.">Search the top % by priority</th><td>${num("top", f.top, "Top % of each slot's gear to search", `min="1" max="100" required`)}</td></tr></tbody></table>
+      <tbody>${OPT_STATS.map((s) => `<tr>${limit(s)}<td>${slide(`priority.${s[0]}`, f.priority[s[0]] || 0, `How much ${s[2]} counts when the gear is ranked for the top %. 0 = nothing, below 0 = unwanted.`, -1, 3, 0.1)}</td></tr>`).join("")}
+      <tr><th scope="row" colspan="3" title="Only the best part of each slot's gear is searched, ranked by the priorities above. At 100 all gear is searched and the priorities make no difference.">Search the top % by priority</th><td>${slide("top", f.top, "Top % of each slot's gear to search", 1, 100, 1)}</td></tr></tbody></table>
     <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th></tr></thead><tbody>${OPT_RATINGS.map((s) => `<tr>${limit(s)}</tr>`).join("")}</tbody></table>
   </div>
   <div class="page-tools"><button type="submit" class="primary" title="Find the best builds with these filters. It never changes anything in Fribbels or the game.">Search</button>
@@ -1193,7 +1194,7 @@ function renderBuilds() {
   const late = o.error || waiting || r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
   const sort = o.form.sort;
   const found = waiting ? `<p class="muted">Searching…</p>` : o.error ? problem : builds.length
-    ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${out} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
+    ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${out} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
     : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
   if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
   const cells = (stats) => OPT_COLUMNS.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
@@ -1906,6 +1907,10 @@ $("detail").addEventListener("toggle", (e) => { // kept open through redraws; to
 }, true);
 $("detail").addEventListener("input", (e) => {
   const key = e.target.dataset && e.target.dataset.chibi;
+  if (e.target.matches(".opt-slide input")) {
+    e.target.nextElementSibling.textContent = e.target.value;
+    e.target.classList.toggle("zero", !Number(e.target.value));
+  }
   if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
 });
 $("detail").addEventListener("change", async (e) => {
