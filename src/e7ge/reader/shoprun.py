@@ -557,6 +557,9 @@ class ShopRun:
         self._sleep(1.0)
         if self._game is not None:
             self._game.to_front()
+        stopped = self._inp.stopped
+        if stopped is not None and getattr(stopped, "reason", "") != "not_in_front":
+            raise stopped  # F12 or the mouse meanwhile: the user's stop stands
         self._inp.reset()
         self._wait_for_game()
         self._inp.begin()

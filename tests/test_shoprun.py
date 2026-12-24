@@ -594,3 +594,24 @@ def test_another_window_in_front_still_stops():
     world.click = lambda x, y: (_ for _ in ()).throw(Stopped("not_in_front"))
     r, _ = run_world(world)
     assert r.status()["stoppedBy"] == "game" and r.status()["canResume"]
+
+
+def test_a_user_stop_while_a_stove_window_closes_stands():
+    from e7ge.inputs import Stopped
+    world = World(Game([junk()]), open_=True)
+    world.stove, real = 1, world.to_front
+    pytest.importorskip("cv2")
+    inp = WorldInput(world)
+
+    def to_front():
+        if not world.stove:
+            inp.stopped = Stopped("mouse_moved")
+        return real()
+    world.to_front = to_front
+    t = [0.0]
+    r = shoprun.ShopRun(["covenant"], 3, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
+                        clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), game=world,
+                        read_way=world.way, close_popups=world.close_stove)
+    inp.begin = lambda: setattr(world, "stove", 1) or setattr(inp, "stopped", None)  # one opens as the run begins
+    r.run()
+    assert r.status()["stoppedBy"] == "user" and inp.clicks == 0
