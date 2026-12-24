@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -172,6 +174,17 @@ def test_the_page_offers_every_set():
     page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
     assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node to run the page's code")
+def test_filter_keeps_the_builds_within_min_and_max():
+    page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    code = re.search(r"const fitsLimits = .*;", page)[0]
+    limits = [{}, {"spd": [200, None]}, {"spd": [201, None]}, {"spd": [None, 200]}, {"spd": [None, 199]},
+              {"spd": [None, None], "hp": [1, 9]}, {"spd": [200, 200], "hp": [10, None]}]
+    out = subprocess.run(["node", "-e", f"{code} console.log(JSON.stringify({json.dumps(limits)}.map((l) => fitsLimits({{spd: 200, hp: 9}}, l))))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [True, True, False, True, False, True, False]
 
 
 # --- several heroes in rank order ---
