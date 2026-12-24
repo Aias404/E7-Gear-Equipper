@@ -810,7 +810,7 @@ class OpenGame(ShopRun):
         step = way_step(reading, self._way, now)
         if step.what != "shop-button":
             return step
-        self._way.lobby, self._way.shop_clicks = now, 0  # settled, with nothing over it: that's far enough
+        self._way = Way(now, now, lobby=now)  # settled, nothing over it: far enough, and a gear wait uses up no limits
         return self._ready(now)
 
     def _ready(self, now: float) -> Step:

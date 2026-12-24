@@ -497,6 +497,16 @@ def test_an_equip_run_waits_for_the_gear_load_but_not_forever():
     st, _, t = open_game(World(Game([junk()])), loading=lambda now: "decoding" if now < 150 else False)
     assert st["state"] == "finished" and 150 <= t < 160
 
+    class Hides(World):  # a lobby left alone hides its buttons after 10 s
+        def way(self, img, reading):
+            self.looks = getattr(self, "looks", 0) + 1
+            if self.screen == "lobby" and self.looks % 20 == 0:
+                self.screen = "quiet"
+            return super().way(img, reading)
+    st, inp, t = open_game(Hides(Game([junk()])), loading=lambda now: "decoding" if now < 200 else False)
+    assert st["state"] == "finished", st["message"]
+    assert inp.kinds.count("dialog") > shoprun.MAX_CANCELS
+
 
 def test_an_equip_run_starts_on_a_known_screen_and_leaves_the_shop():
     for screen in ("hero", "gear"):
