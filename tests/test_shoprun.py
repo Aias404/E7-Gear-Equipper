@@ -323,9 +323,14 @@ def test_buy_frames_are_kept(tmp_path, monkeypatch):
 
 # --- from any screen to the shop (phase 4) ---
 
+TITLE_AT, CHECKIN_AT, CLOSE_AT, SHOP_AT = [746, 695], [1251, 773], [760, 812], [63, 423]
+
+
 class World:
-    """The game from closed to the shop: title → (tap) → a login popup → (Esc) → lobby → (Secret Shop) → shop.
-    Esc on the title or the lobby brings up the quit question, whose Cancel goes back."""
+    """The game from closed to the shop, as on Henwei's PC (2026-12-24): title ("Tap to Start") → a STOVE
+    ad window on top → the check-in reward (Confirm) → a popup with "Tap to close" → a popup the app
+    doesn't know (Esc closes it) → lobby → (Secret Shop) → shop. Esc on the title, the lobby or a stuck
+    screen brings up the quit question, whose Cancel goes back."""
 
     def __init__(self, shop_game, open_=False, lobby_button=True):
         self.shop = shop_game
@@ -334,6 +339,7 @@ class World:
         self.lobby_button = lobby_button
         self.started = 0
         self.keys = []
+        self.stove = 0  # STOVE windows open over the game
 
     # screen.GameProcess
     def running(self):
@@ -346,6 +352,10 @@ class World:
         self.started += 1
         self.screen = "title"
 
+    def close_stove(self):
+        n, self.stove = self.stove, 0
+        return n
+
     def read(self, img=None):
         if self.screen == "shop":
             return self.shop.read()
@@ -356,20 +366,30 @@ class World:
         return r
 
     def way(self, img, reading):
-        lobby = self.screen == "lobby"
-        return {"lobby": lobby, "shopAt": [180, 400] if lobby and self.lobby_button else None}
+        out = {"lobby": False, "shopAt": None, "tap": None, "what": None, "why": "x"}
+        taps = {"title": (TITLE_AT, "title"), "checkin": (CHECKIN_AT, "check-in"), "buff": (CLOSE_AT, "close-popup")}
+        if self.screen in taps:
+            out["tap"], out["what"] = taps[self.screen]
+        out["lobby"] = self.screen == "lobby"
+        out["shopAt"] = SHOP_AT if out["lobby"] and self.lobby_button else None
+        return out
 
     def click(self, x, y):
+        assert not self.stove, "never click with a STOVE window over the game"
         if self.screen == "shop":
             return self.shop.click(x, y)
         if self.quit:
             assert [x, y] == [621, 536], "only Cancel on the quit question"
             self.quit = False
-        elif self.screen == "title" and [x, y] == [746, 420]:
+        elif self.screen == "title" and [x, y] == TITLE_AT:
+            self.screen, self.stove = "checkin", 1
+        elif self.screen == "checkin" and [x, y] == CHECKIN_AT:
+            self.screen = "buff"
+        elif self.screen == "buff" and [x, y] == CLOSE_AT:
             self.screen = "popup"
-        elif self.screen == "lobby" and [x, y] == [180, 400]:
+        elif self.screen == "lobby" and [x, y] == SHOP_AT:
             self.screen = "shop"
-        elif self.screen == "lobby" and [x, y] == [746, 420]:
+        elif self.screen in ("lobby", "stuck") and [x, y] == [746, 420]:
             pass  # a quiet lobby's tap
         else:
             raise AssertionError(f"click {x, y} on the {self.screen}")
@@ -378,10 +398,11 @@ class World:
         self.shop.scroll(notches)
 
     def key(self, name):
+        assert not self.stove
         self.keys.append(name)
         if self.screen == "popup":
             self.screen = "lobby"
-        elif self.screen in ("title", "lobby"):
+        elif self.screen in ("title", "lobby", "stuck"):
             self.quit = True
 
 
@@ -400,7 +421,7 @@ def run_world(world, budget=3):
         t[0] += s
     r = shoprun.ShopRun(["covenant"], budget, inp, grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read,
                         clock=lambda: t[0], sleep=sleep, game=world, start_game=world.start, fit=lambda: None,
-                        read_way=world.way)
+                        read_way=world.way, close_popups=world.close_stove)
     r.run()
     return r, inp
 
@@ -411,8 +432,8 @@ def test_from_a_closed_game_to_the_shop():
     s = r.status()
     assert world.started == 1 and s["state"] == "finished", s["message"]
     assert s["bought"] == {"covenant": 2} and s["refreshes"] == 1
-    assert world.keys == ["esc", "esc"]  # title: quit question (cancelled, then a tap); popup: closed
-    assert inp.kinds[:4] == ["dialog", "tap", "menu", "item"]
+    assert world.keys == ["esc"]  # only the popup the app doesn't know
+    assert inp.kinds[:5] == ["tap", "button", "tap", "menu", "item"]  # title, check-in, Tap to close, Secret Shop
 
 
 def test_an_open_shop_is_never_left():
@@ -441,12 +462,19 @@ def test_a_screen_that_never_gets_anywhere_times_out():
     assert kinds[0] == "wait" and "key" in kinds and kinds[-1] == "stop"
 
 
-def test_a_title_screen_a_tap_never_starts_stops_after_some_cancels():
+def test_a_screen_esc_and_a_tap_never_leave_stops_after_some_cancels():
     world = World(Game([junk()]), open_=True)
-    world.click = lambda x, y: setattr(world, "quit", False)  # Cancel works, the tap does nothing
+    world.screen = "stuck"
     r, _ = run_world(world)
     assert r.status()["state"] == "stopped" and "quit question" in r.status()["message"]
     assert world.keys.count("esc") == shoprun.MAX_CANCELS + 1
+
+
+def test_taps_on_known_screens_are_counted():
+    way = shoprun.Way()
+    r = {"width": 1493, "height": 840, "dialog": None, "way": {"tap": CLOSE_AT, "what": "close-popup", "why": "x"}}
+    kinds = [shoprun.way_step(r, way, float(t)).kind for t in range(shoprun.MAX_TAPS + 1)]
+    assert kinds[:-1] == ["click"] * shoprun.MAX_TAPS and kinds[-1] == "stop"
 
 
 def test_no_picture_or_no_game_window_stops():
@@ -479,3 +507,21 @@ def test_server_passes_the_game_so_a_closed_one_is_started(save_file):
                           inp=WorldInput(world), game=world)
     state.shop._thread.join(5)
     assert state.shop._way is not None and state.shop_status()["state"] == "finished"
+
+
+def test_read_way_finds_the_known_screens(monkeypatch):
+    np = pytest.importorskip("numpy")
+    from e7ge.reader import ocr
+    img = np.zeros((840, 1493, 3), dtype="uint8")
+    said = []
+    monkeypatch.setattr(ocr, "read", lambda im, scale=1.0: [ocr.Line(t, (ocr.Word(t, x, y, 80, 20),)) for t, x, y in said])
+    said[:] = [("Repair Resources", 1250, 40), ("Tap to Start", 700, 685)]
+    assert shoprun.read_way(img, {})["what"] == "title"
+    said[:] = [("Burning Passion Pack 2", 500, 590), ("€3,49", 520, 640), ("X Tap to close", 700, 802)]
+    w = shoprun.read_way(img, {})
+    assert w["what"] == "close-popup" and w["tap"] == [740, 812]
+    said[:] = [("Meruin's Check-In Reward", 200, 60), ("Confirm", 1210, 763)]
+    assert shoprun.read_way(img, {})["what"] == "check-in"
+    said[:] = [("Secret Shop", 20, 413), ("Shop", 1380, 600)]
+    w = shoprun.read_way(img, {})
+    assert w["tap"] is None and not w["lobby"]  # no menu button in a black picture: not the lobby

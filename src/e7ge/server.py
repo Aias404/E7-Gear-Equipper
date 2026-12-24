@@ -549,7 +549,8 @@ class AppState:
             run = shoprun.ShopRun(want, budget, inp, grab=grab, read=read, save_dir=self._run_dir("shop"),
                                   helper=helper, history=appdata.data_dir() / shoprun.HISTORY, game=game,
                                   start_game=lambda: game_start.start_game(appdata.load_settings()),
-                                  fit=None if grab is not None else self.fit_game)
+                                  fit=None if grab is not None else self.fit_game,
+                                  close_popups=None if grab is not None else screen.close_stove)
             with self._launch():
                 self.shop = run
                 run.start()

@@ -48,7 +48,8 @@ EXPECTED = {"covenant": 1 / 25, "mystic": 1 / 98}
 class Step:
     kind: str  # click / scroll / key / wait / stop (a check failed) / finish (budget, gold or skystones used up)
     why: str
-    what: str = ""  # buy / confirm-buy / refresh / confirm-refresh / shop-button / wake / cancel-quit (click),
+    what: str = ""  # buy / confirm-buy / refresh / confirm-refresh / shop-button / wake / cancel-quit / title /
+    # close-popup / check-in (click),
     # up / down (scroll), esc (key)
     x: int | None = None
     y: int | None = None
@@ -241,18 +242,24 @@ def _scroll(st: ShopState, notches: int, what: str, why: str) -> Step:
 
 
 # --- getting to the shop from any screen, the game closed included (phase 4) ---
-# Esc is the game's back button: it closes popups and goes back towards the lobby; on the lobby and the
-# title screen it brings up the quit question, which is cancelled. A screen where Esc brought only that
-# question has nothing over it, so it's tapped once in the middle (the title screen's "touch to start",
-# or a lobby that hides its buttons). Unknown dialogs stop the run.
-LOBBY_LEFT = (0, 80, 560, 780)  # the lobby's left column of buttons (Sanctuary, Milestone, Secret Shop, …)
+# Screens known from Henwei's captures (2026-12-24, Steam client): the title screen ("Tap to Start"), the
+# daily check-in reward (its blue "Confirm"), login popups with "✕ Tap to close" under them (buffs, pack
+# offers: their middle can hold a real-money price, so only that line is tapped), and the lobby (menu
+# button top right; "Secret Shop" in its left column). STOVE's own ad windows on top are closed by the
+# run (`close_popups`), never clicked. Anything else: Esc, the game's back button (closes popups, goes
+# back towards the lobby); on the lobby and the title screen Esc brings up the quit question, which is
+# cancelled, and a screen where Esc found nothing over it is tapped once in the middle (a lobby that
+# hides its buttons). Unknown dialogs stop the run.
+LOBBY_LEFT_X = 300  # the lobby's left column of buttons (Sanctuary, Milestone, Secret Shop, …) lies left of this
 WAKE_AT = (746, 420)  # the middle (navigate.WAKE_AT: tapping a quiet lobby there is fine, the user)
 OPEN_TIMEOUT = 300.0  # seconds from the start (or the game's window) to the Secret Shop
 GAME_START_TIMEOUT = 120.0  # seconds for the game's window after starting it
 ESC_AFTER = 4.0  # seconds an unknown screen stays before Esc (loading screens pass by themselves)
 WAY_PAUSE = 0.5
-MAX_CANCELS = 6  # quit questions cancelled before giving up (a title screen a tap doesn't start)
+MAX_CANCELS = 6  # quit questions cancelled before giving up
 MAX_SAME = 3  # clicks on the lobby's Secret Shop button, or taps on a lobby without one
+MAX_TAPS = 15  # taps on known screens (title, check-in, popups) before giving up
+TAPS = (("taptostart", "title", "Tap to Start."), ("taptoclose", "close-popup", "Close the popup (Tap to close)."))
 
 
 @dataclass
@@ -264,22 +271,30 @@ class Way:
     cancels: int = 0
     shop_clicks: int = 0
     wakes: int = 0
+    taps: int = 0
 
 
 def read_way(img, reading: dict) -> dict:
-    """The lobby (its menu button, never with a "<" title) and its Secret Shop button, by OCR."""
+    """One OCR of the whole picture: a known screen's spot to tap (`tap`, `what`, `why`), the lobby (its
+    menu button, never with a "<" title or a slot tab) and its Secret Shop button."""
     from e7ge.reader import navigate, ocr
     h, w = img.shape[:2]
     sc = gearlist._Scale(w, h)
-    lobby = (navigate.menu_icon(img, sc) == "menu" and not (reading.get("title") or "").lstrip().startswith("<")
-             and gearlist._active_tab(img, sc) is None)
-    out = {"lobby": lobby, "shopAt": None}
-    if lobby:
-        x0, y0 = sc.box(LOBBY_LEFT)[:2]
-        for line in ocr.read(gearlist._crop(img, sc.box(LOBBY_LEFT)), scale=max(1.0, 1.5 / sc.s)):
-            if "secret" in shop._letters(line.text):
-                out["shopAt"] = [round(x0 + (line.x + line.right) / 2), round(y0 + line.cy)]
-                break
+    lines = [(shop._letters(line.text), [round((line.x + line.right) / 2), round(line.cy)], line.x)
+             for line in ocr.read(img, scale=max(1.0, 1.5 / sc.s))]
+    out = {"lobby": False, "shopAt": None, "tap": None, "what": None, "why": None}
+    for key, what, why in TAPS:
+        at = next((at for text, at, _ in lines if key in text), None)
+        if at:
+            return {**out, "tap": at, "what": what, "why": why}
+    if any("checkinreward" in text for text, _, _ in lines):
+        at = next((at for text, at, x in lines if text == "confirm" and x > w / 2), None)
+        if at:
+            return {**out, "tap": at, "what": "check-in", "why": "Confirm the check-in reward."}
+    out["lobby"] = (navigate.menu_icon(img, sc) == "menu" and not (reading.get("title") or "").lstrip().startswith("<")
+                    and gearlist._active_tab(img, sc) is None)
+    if out["lobby"]:
+        out["shopAt"] = next((at for text, at, _ in lines if "secretshop" in text and at[0] < sc(LOBBY_LEFT_X)), None)
     return out
 
 
@@ -307,6 +322,13 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
                         round(d["cancel"][1]))
         return Step("stop", "A dialog the app doesn't know is on screen: stopped without touching it.")
     w = r.get("way") or {}
+    if w.get("tap"):
+        way.since, way.quit_seen = now, False
+        way.taps += 1
+        if way.taps > MAX_TAPS:
+            return Step("stop", f"Tapped through {MAX_TAPS} title, check-in and popup screens without reaching the "
+                                "lobby. Stopped.")
+        return Step("click", w["why"], w["what"], *w["tap"])
     if w.get("lobby"):
         way.since = now
         if w.get("shopAt"):
@@ -335,7 +357,8 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
 
 def click_kind(step: Step) -> str:
     """The chibi's move: a row's Buy is picked, Refresh pressed, a dialog's button slammed (chibi.impact.BODY)."""
-    return {"buy": "item", "refresh": "go", "shop-button": "menu", "wake": "tap"}.get(step.what, "dialog")
+    return {"buy": "item", "refresh": "go", "shop-button": "menu", "wake": "tap", "title": "tap",
+            "close-popup": "tap", "check-in": "button"}.get(step.what, "dialog")
 
 
 class Stop(Exception):
@@ -347,13 +370,14 @@ class ShopRun:
 
     def __init__(self, want, budget: int, inp, grab=None, read=None, save_dir=None, helper=None,
                  clock=time.monotonic, sleep=time.sleep, history=None, game=None, start_game=None, fit=None,
-                 read_way=read_way):
+                 read_way=read_way, close_popups=None):
         from e7ge import screen
         self.st = ShopState(set(want), int(budget))
         # From any screen (phase 4): `game` (screen.GameProcess) is started with `start_game()` when it's
         # closed, then `fit()` sizes its window; None: the shop must already be open (phase 3).
         self._game, self._start_game, self._fit, self._read_way = game, start_game, fit, read_way
         self._way = Way() if game is not None else None
+        self._close_popups = close_popups  # () -> how many STOVE popups it closed (screen.close_stove)
         self._inp, self.helper = inp, helper
         self._grab, self._read = grab or screen.capture, read or shop.read_shop
         self._save_dir, self._saved, self._rolling = save_dir, 0, []
@@ -491,6 +515,21 @@ class ShopRun:
         if self._fit is not None:
             self._fit()
 
+    def _popups(self) -> None:
+        """On the way: close STOVE's ad windows over the game (never clicked), then give the game the
+        front again; one that took the front meanwhile isn't a stop."""
+        if self._close_popups is None or self._way is None or self._way.arrived:
+            return
+        if not self._close_popups():
+            return
+        self._update(message="Closed a STOVE popup.")
+        self._sleep(1.0)
+        if self._game is not None:
+            self._game.to_front()
+        self._sleep(0.5)
+        if getattr(self._inp.stopped, "reason", None) == "not_in_front":
+            self._inp.stopped = None  # latched while the popup had the front: look again
+
     def _wait_for_game(self) -> None:
         started = self._clock()
         while True:
@@ -530,6 +569,7 @@ class ShopRun:
         last, started = None, self._clock()
         while True:
             self._check_page()
+            self._popups()
             self._inp.check()
             try:
                 w, h, pixels = self._grab()
@@ -569,6 +609,11 @@ class ShopRun:
         return step
 
     def _act(self, step: Step) -> None:
+        on_way = self._way is not None and not self._way.arrived
+        if on_way and step.kind in ("click", "key") and self._close_popups is not None and self._close_popups():
+            self._update(message="Closed a STOVE popup.")  # it lay over the game: look again before acting
+            self._wait(1.0)
+            return
         if step.kind == "click":
             self._inp.click(step.x, step.y, click_kind(step))
         elif step.kind == "scroll":
