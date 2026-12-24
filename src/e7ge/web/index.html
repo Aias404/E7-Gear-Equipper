@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="stage" aria-hidden="true" hidden></div>
   <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>E7 Gear Equipper</div>
     <nav id="tabs" class="tabs" aria-label="Pages">
@@ -58,7 +59,7 @@
 
     <main id="main">
       <section id="sync" class="sync" hidden>
-        <div class="page-head"><h1>Sync</h1><p>Gear comes from the game, builds come from Fribbels.</p></div>
+        <header class="page-head"><h1>Sync</h1><p>Gear comes from the game, builds come from Fribbels.</p></header>
         <div class="sync-grid">
           <section aria-labelledby="syncGame">
             <h2 id="syncGame">Gear from Epic Seven</h2>
@@ -138,6 +139,7 @@
     <div id="fribbelsError" class="scan-status error"></div>
   </dialog>
 
+  <script src="rig.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

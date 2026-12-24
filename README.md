@@ -6,6 +6,8 @@ A Windows app for **Epic Seven** (Steam client) that puts the gear planned for y
 
 ![A hero's page: the planned gear, where to find each piece, and the Equip button](docs/images/hero-page.png)
 
+In the app itself you also see the game's own pictures: your heroes on cards, and the chosen hero moving next to its gear. They belong to the game, so the pictures here leave them out.
+
 ## What you need
 
 - Windows 11, with Epic Seven from Steam, in English, in a window.
@@ -132,7 +134,7 @@ Start it with `run.bat`. `CLAUDE.md` explains how the app is built, released and
 
 ## License
 
-MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it.
+MIT, see [LICENSE](LICENSE). This covers this app's own code only: Fribbels' icons and hero data are downloaded from his repository when the app runs and are not part of it. The same goes for the game's own pictures (hero art, artifacts, places, items), which come from [E7 Codex](https://e7codex.com) and [CeciliaBot](https://ceciliabot.github.io). Epic Seven and its art belong to Smilegate and Super Creative; this app isn't made or approved by them.
 
 ## Thanks to Fribbels
 

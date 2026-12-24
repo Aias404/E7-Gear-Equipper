@@ -78,6 +78,29 @@ function icon(kind, key, title, cls = "icon") {
   if (!key) return "";
   return `<img class="${cls}" src="/icons/${kind}/${encodeURIComponent(key)}.png" alt="" title="${esc(title || "")}" loading="lazy" onerror="this.style.visibility='hidden'">`;
 }
+// The game's own pictures (pictures.py). Decoration only: one that can't be had leaves no gap, and isn't asked for
+// again on every redraw.
+const noPicture = new Map(); // address -> when it failed; asked for again after 5 minutes, like the server does
+function picture(kind, key, cls = "") {
+  const src = `/icons/${kind}/${encodeURIComponent(key || "")}.png`;
+  return !key || Date.now() - noPicture.get(src) < 300000 ? "" : `<img class="${kind}-pic ${cls}" src="${src}" alt="" ${kind === "artifact" || kind === "banner" ? `loading="lazy"` : ""} decoding="sync" data-picture>`; // sync: no blink when the page redraws
+}
+document.addEventListener("error", (e) => {
+  if (!e.target.matches || !e.target.matches("img[data-picture]")) return;
+  noPicture.set(e.target.getAttribute("src"), Date.now());
+  const figure = e.target.matches("#stage .art-pic");
+  e.target.remove();
+  if (figure) document.body.classList.remove("with-figure");
+}, true);
+const STAT_KEY = { Atk: "atk", HP: "hp", Def: "def", Spd: "spd", CC: "cr", CD: "cd", Eff: "eff", Res: "res" };
+const statName = (label) => `${picture("stat", STAT_KEY[label])}${label}`;
+// How a run ended: Ras is happy, Mercedes is shocked.
+const emote = (st) => picture("emote", { finished: "done", stopped: "stopped" }[st.state]);
+const pageHead = (title, text = "") => `<header class="page-head"><h1>${title}</h1>${text ? `<p>${text}</p>` : ""}</header>`;
+// A hero on a card: the game's banner of it (everyone's face is at the same place). The portrait only shows without it (style.css).
+const face = (hero, big) => picture("banner", hero.iconCode) + portrait(hero, big);
+const elClass = (hero) => `el-${esc(hero.element || "none")}`;
+
 function portrait(hero, big) {
   const cls = big ? "portrait big" : "portrait";
   const initials = `<span class="${cls} initials el-${esc(hero.element || "none")}" aria-hidden="true">${esc(initialsOf(hero.displayName || hero.name))}</span>`;
@@ -259,7 +282,7 @@ function renderList() {
   const todoItems = ov.heroes.reduce((n, h) => n + leftToDo(h), 0);
   $("summary").textContent = (heroes.length === ov.heroes.length ? `${heroes.length} heroes` : `${heroes.length} of ${ov.heroes.length} heroes`)
     + (todoItems ? `, ${todoItems} item${todoItems === 1 ? "" : "s"} to equip on ${todoHeroes}` : ", nothing left to equip");
-  $("heroList").innerHTML = heroes.map((h) => {
+  put($("heroList"), heroes.map((h) => {
     const left = leftToDo(h);
     const pill = left > 0 ? `<span class="left" title="${left} planned item${left === 1 ? "" : "s"} still to put on this hero in game">${left}</span>`
       : h.hasBuild && !h.assigned ? `<span class="none" title="The Fribbels build has no gear assigned">no gear</span>` : ""; // the squares show the rest
@@ -272,9 +295,9 @@ function renderList() {
         : state.sort === "rank" ? `<span class="sort-val" title="Rank: the place on the Optimizer tab">${v === null ? "–" : "#" + v}</span>`
         : `<span class="sort-val"><small>${SORT_LABEL[state.sort]}</small> ${v === null ? "–" : esc(v) + (state.sort === "cd" ? "%" : "")}</span>`;
     }
-    return `<li data-key="${esc(h.key)}" class="${h.key === state.selected ? "active" : ""}">
-      ${portrait(h)}<span class="who"><span class="name">${esc(h.displayName)}</span><span class="sub">${sub}</span></span>${stat}<span class="row-end">${slotPips(h)}${pill}</span></li>`;
-  }).join("") || `<li class="list-empty">No heroes match. Clear the search or the filters above.</li>`;
+    return `<li data-key="${esc(h.key)}" class="hero-card ${elClass(h)}${h.key === state.selected ? " active" : ""}">
+      ${face(h)}<span class="who"><span class="name">${esc(h.displayName)}</span><span class="sub">${sub}</span></span>${stat}<span class="row-end">${slotPips(h)}${pill}</span></li>`;
+  }).join("") || `<li class="list-empty">No heroes match. Clear the search or the filters above.</li>`);
 }
 
 // ---- hero detail ----
@@ -282,7 +305,7 @@ function statLine(hero) {
   const s = hero.stats || {};
   const parts = [["Atk", s.atk], ["HP", s.hp], ["Def", s.def], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
   const shown = parts.filter(([, v]) => v !== null && v !== undefined);
-  return shown.length ? `<div class="hero-stats" title="${hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats"}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${k}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
+  return shown.length ? `<div class="hero-stats" title="${hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats"}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
 }
 
 function miniGrid(index, width) {
@@ -364,7 +387,7 @@ function heroBand(hero, title) {
   const planned = hero.slots.filter((s) => s.item).length, left = remaining(hero);
   const progress = !hero.hasBuild || !planned ? ""
     : `<div class="hero-progress">${slotPips(hero, true)}<span>${left ? `<b>${planned - left} of ${planned}</b> planned pieces on` : `<b>All ${planned}</b> planned pieces on`}</span></div>`;
-  return `<div class="hero-id">${portrait(hero, true)}<div class="hero-title">${title}</div>${statLine(hero)}${progress}</div>`;
+  return `<div class="hero-id">${face(hero, true)}<div class="hero-title">${title}</div>${statLine(hero)}${progress}</div>`;
 }
 // The top of a hero's pages: who it is, the planned build's stats, and tabs to its gear, the optimizer and Move build.
 function heroHead(hero, page) {
@@ -427,7 +450,7 @@ function equipBody(q) {
   const head = `<div class="read-when">${finding ? `Finding ${esc(st.hero || "the hero")} in the game` : what}. F12 stops.</div>`;
   if (!q.st) return head + `<div class="note">Starting…</div>`;
   const cls = st.state === "stopped" ? "bad" : st.state === "finished" ? "ok" : st.state === "your turn" ? "turn" : "";
-  const now = st.message ? `<div class="read-msg equip-now ${cls}">${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
+  const now = st.message ? `<div class="read-msg equip-now ${cls}">${emote(st)}${st.slot && st.running ? `<b>${esc(st.slot)}:</b> ` : ""}${esc(st.message)}</div>` : "";
   const err = st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : "";
   const resume = st.canResume ? `<div class="note">Stopped. <b>▶ Resume</b> goes on from here.</div>` : "";
   const SLOTS = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
@@ -687,6 +710,63 @@ function renderShell() {
     if (a.dataset.tab === "hero") a.href = "#/hero" + (state.selected ? "/" + encodeURIComponent(state.selected) : "");
   }
 }
+// ---- behind a hero's page: a place in the game, with the hero standing in it (rig.js) ----
+const roomy = matchMedia("(min-width: 1101px)"); // narrower: no room for the hero, so the page's top shows the banner
+roomy.addEventListener("change", () => renderStage());
+let onStage = null; // the hero code the figure is for
+function renderStage() {
+  const hero = state.route.page === "hero" && state.overview ? selectedHero() : null, stage = $("stage");
+  if (hero && !stage.childElementCount) stage.innerHTML = picture("scene", "hero");
+  stage.hidden = !hero;
+  document.body.classList.toggle("on-stage", !!hero);
+  const code = hero && roomy.matches ? hero.iconCode || null : null;
+  if (code !== onStage) { onStage = code; showFigure(code); }
+}
+async function showFigure(code) {
+  const stage = $("stage");
+  for (const old of stage.querySelectorAll("canvas, .art-pic")) {
+    old.remove();
+    if (old.getContext) old.getContext("webgl")?.getExtension("WEBGL_lose_context")?.loseContext(); // a page gets only a few
+  }
+  document.body.classList.toggle("with-figure", !!code); // it gets its room before it's there: nothing jumps
+  if (!code) return;
+  await new Promise((done) => setTimeout(done, 150)); // clicking through the list doesn't load everyone
+  if (code !== onStage) return;
+  try {
+    const skin = new Image();
+    skin.src = `/icons/skin/${code}.png`;
+    const [rig] = await Promise.all([fetch(`/icons/rig/${code}.png`).then((r) => (r.ok ? r.json() : Promise.reject(new Error("no rig")))), skin.decode()]);
+    if (code !== onStage) return;
+    const canvas = document.createElement("canvas"), play = playRig(canvas, rig, skin);
+    canvas.addEventListener("webglcontextlost", () => { if (canvas.isConnected) onStage = null; }); // the next redraw starts it again
+    stage.append(canvas);
+    animate(canvas, play);
+  } catch {
+    if (code !== onStage) return;
+    const art = picture("art", code); // standing still
+    stage.insertAdjacentHTML("beforeend", art);
+    document.body.classList.toggle("with-figure", !!art);
+  }
+}
+function animate(canvas, play) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let t = 0, last = 0, drawn = "";
+  const frame = (now) => {
+    if (!canvas.isConnected) return;
+    requestAnimationFrame(frame);
+    const passed = now - last;
+    if (passed < 30) return; // ~30 a second is plenty next to a running game
+    last = now;
+    const dpr = Math.min(devicePixelRatio, 2), w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr), size = `${w}x${h}`;
+    const rest = still.matches || document.hidden || [state.equip, state.fleet, state.shop].some((run) => run && run.running);
+    if (!w || !h || (rest && size === drawn)) return;
+    if (size !== drawn) { canvas.width = w; canvas.height = h; drawn = size; }
+    if (!rest) t += Math.min(passed, 100) / 1000;
+    play.draw(t, { middle: 0.76 });
+  };
+  requestAnimationFrame(frame);
+}
+
 let pressed = 0, owed = false; // when the mouse button went down; a list opened by it never tells when it goes up
 document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && !e.target.closest("select") ? Date.now() : 0; }, true);
 for (const [target, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
@@ -699,7 +779,7 @@ for (const [target, type] of [[document, "pointerup"], [document, "pointercancel
 function render() {
   owed = Date.now() - pressed < 2000; // a button replaced while it is held down would lose its click
   if (owed) return;
-  renderShell(); renderFilters(); renderList();
+  renderShell(); renderFilters(); renderList(); renderStage();
   if (!state.overview || state.route.page === "sync") return;
   if (state.route.page === "settings") renderSettings();
   else if (state.route.page === "several") renderFleet();
@@ -776,7 +856,7 @@ function renderReforge() {
     const off = state.reforgeHidden.has(h.key);
     return `<tr data-hero="${esc(h.key)}" class="${off ? "rf-off" : ""}" title="Open ${esc(h.displayName)}'s page">
       <td class="rf-rank">${h.rank ? "#" + h.rank : "–"}</td>
-      <td><span class="rf-hero">${portrait(h)}<span class="name">${esc(h.displayName)}</span></span></td><td class="rf-count">${l.length}</td>
+      <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<span class="name">${esc(h.displayName)}</span></span></td><td class="rf-count">${l.length}</td>
       ${h.slots.map((s) => reforgeCell(pick(s))).join("")}
       <td><button type="button" class="rf-hide" data-rf-hide="${esc(h.key)}" title="${off ? "Put this hero back on the list" : "Leave this hero off the list (for heroes where reforging doesn't matter much). Show hidden brings it back."}">${off ? "Show" : "Hide"}</button></td></tr>`;
   }).join("");
@@ -784,7 +864,7 @@ function renderReforge() {
   const missing = !worn && !ov.heroes.some((h) => h.heroId) ? "No planned builds yet."
     : worn && !ov.scan ? "No gear load from the game yet, so this is what Fribbels saw at its last import." : "";
   $("detail").innerHTML = `${upgradeTabs("reforge")}
-    <div class="page-head"><h1>Gear to reforge</h1><p>Level 85 gear at +15 that isn't reforged yet. Rank is the order under <a href="#/ranks">Optimizer</a>.</p></div>
+    ${pageHead("Gear to reforge", `Level 85 gear at +15 that isn't reforged yet. Rank is the order under <a href="#/ranks">Optimizer</a>.`)}
     <div class="page-tools">
       <span class="seg">${seg("Worn", false, "Planned builds", "Gear the Fribbels builds put on each hero")}${seg("Worn", true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}</span>
       <span class="seg">${seg("Sort", "rank", "By rank", "Fribbels' hero rank: rank 1 on top. Heroes without a build go last.")}${seg("Sort", "most", "Most items", "Heroes with the most gear left to reforge on top")}</span>
@@ -827,7 +907,7 @@ function renderEnhance() {
   const ov = state.overview, key = `${state.enhanceGoal}|${ov.scan ? ov.scan.scannedAt : ""}`;
   if (!state.enhance || state.enhance.key !== key) loadEnhance(key);
   if (!$("enhList")) $("detail").innerHTML = `${upgradeTabs("enhance")}
-    <div class="page-head"><h1>Gear to enhance</h1><p>What your gear below +15 can still become, by the game's own published chances.</p></div>
+    ${pageHead("Gear to enhance", "What your gear below +15 can still become, by the game's own published chances.")}
     <div class="page-tools">
       <label title="Only the stats this kind of hero uses count. Best fit: the kind each piece suits best.">For <select id="enhRole"><option value="">Best fit</option>${Object.entries(ENHANCE_ROLES).map(([k, label]) => `<option value="${k}"${k === state.enhanceRole ? " selected" : ""}>${label}</option>`).join("")}</select></label>
       <label title="The score a piece should reach at +15 (level 85 gear: reforged), counting only its main stat and the substats that hero uses. Higher = pickier advice.">Goal at +15 <input type="range" id="enhGoal" min="60" max="110" value="${esc(state.enhanceGoal)}"> <output id="enhGoalOut" for="enhGoal">${esc(state.enhanceGoal)}</output></label>
@@ -866,9 +946,9 @@ function renderFleet() {
   const st = q && q.st;
   const running = q && q.running;
   const toPut = (h) => h.slots.filter((s) => s.status === "on_other_hero" || s.status === "in_inventory").length;
-  const list = heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label>
+  const list = heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label class="hero-card ${elClass(h)}">
       <input type="checkbox" data-fleet="${esc(h.key)}" ${state.fleetOff.has(h.key) ? "" : "checked"} ${running ? "disabled" : ""}>
-      ${portrait(h)} <span class="name">${esc(h.displayName)}</span>
+      ${face(h)} <span class="name">${esc(h.displayName)}</span>
       <span class="fleet-left">${slotPips(h)}<span class="left">${toPut(h)}</span></span></label></li>`).join("")}</ul>`
     : `<div class="empty-note">${ov.scan
       ? "Every hero with a full build already wears it. Find a hero a new build on the <a href='#/ranks'>Optimizer</a> tab, or press <b>Equip</b> on one in Fribbels, and it shows up here."
@@ -884,14 +964,14 @@ function renderFleet() {
     const eq = st.equip && running && st.heroes.some((h) => h.key === st.current && h.state === "equipping") ? equipBody({ st: st.equip }) : "";
     const log = !eq ? (st.log || []).slice(-6).reverse().map((l) => `<li>${esc(l.why)}${l.note ? ` <span class="muted">(${esc(l.note)})</span>` : ""}</li>`).join("") : "";
     run = `<section class="game-check fleet-run"><div>
-      ${st.message ? `<div class="read-msg equip-now ${cls}">${esc(st.message)}</div>` : ""}
+      ${st.message ? `<div class="read-msg equip-now ${cls}">${emote(st)}${esc(st.message)}</div>` : ""}
       ${st.canResume && !running ? `<div class="note">Stopped. <b>▶ Resume</b> goes on with the heroes left.</div>` : ""}
       ${st.error ? `<div class="read-msg bad">${esc(st.error)}</div>` : ""}
       <ol class="fleet-progress">${rows}</ol>${eq}${log ? `<ul class="read-msgs equip-log">${log}</ul>` : ""}</div>
       ${running ? `<img class="capture" id="fleetFrame" ${q.frameUrl ? `src="${q.frameUrl}"` : "hidden"} alt="The game screen as read, with the next click marked">` : ""}</section>`;
   }
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Equip several heroes</h1><p>Open the game on the lobby, the hero screen or Manage Equipment, then press Start. F12 or moving the mouse stops.</p></div>
+    ${pageHead("Equip several heroes", `Open the game on the lobby, the hero screen or Manage Equipment, then press Start. F12 or moving the mouse stops.`)}
     <div class="run-bar">
       ${running ? `<button type="button" id="fleetStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="fleetResume" class="primary" title="Go on with the heroes not done yet, starting with the one it stopped on">▶ Resume</button>
@@ -971,20 +1051,20 @@ function renderShop() {
   const t = st && st.totals && st.totals.runs ? st.totals : null;
   const cells = (now, all, expected = "") => `${ran ? `<td>${now}</td>` : ""}${t ? `<td>${all}</td><td class="muted">${expected}</td>` : ""}`;
   const items = SHOP_ITEMS.map(([key, name, price]) => `<tr><th scope="row"><label title="Buy ${name} whenever a row shows it for exactly ${price}">
-    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${name}</label></th><td class="muted">${price}</td>${cells(num(b[key] || 0), t && num(t.bought[key] || 0), t && t.expected[key] != null ? num(t.expected[key]) : "")}</tr>`).join("");
+    <input type="checkbox" data-shop-want="${key}" ${state.shopWant.has(key) ? "checked" : ""} ${running ? "disabled" : ""}> ${picture("item", key)}${name}</label></th><td class="muted">${price}</td>${cells(num(b[key] || 0), t && num(t.bought[key] || 0), t && t.expected[key] != null ? num(t.expected[key]) : "")}</tr>`).join("");
   const spent = ran || t ? `<tbody class="shop-spent">${[["Refreshes", ran && num(st.refreshes), t && num(t.refreshes)],
-    ["Skystones spent", ran && `${num(st.spent)} of ${num(st.budget)}`, t && num(t.skystones)], ["Gold spent", ran && num(st.goldSpent), t && num(t.gold)]]
+    [`${picture("item", "skystone")}Skystones spent`, ran && `${num(st.spent)} of ${num(st.budget)}`, t && num(t.skystones)], [`${picture("item", "gold")}Gold spent`, ran && num(st.goldSpent), t && num(t.gold)]]
     .map(([label, now, all]) => `<tr><th scope="row" colspan="2">${label}</th>${cells(now, all)}</tr>`).join("")}</tbody>` : "";
   const why = !ran ? "" : st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
   const can = state.shopWant.size && state.shopBudget >= 3;
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Refresh the Secret Shop</h1><p>Works from any screen, even with the game closed. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.</p></div>
+    ${pageHead("Refresh the Secret Shop", `Works from any screen, even with the game closed. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.`)}
     <div class="shop"><label class="shop-budget" title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Spend up to
-      <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> skystones
+      <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> ${picture("item", "skystone")}skystones
       <span class="muted">(${Math.floor(state.shopBudget / 3)} refreshes)</span></label>
     <table class="shop-table"><thead><tr><th scope="col">Buy</th><th scope="col">Price</th>${ran ? `<th scope="col">${running ? "This run" : "Last run"}</th>` : ""}${t ? `<th scope="col">All runs</th><th scope="col" title="What the drop rates would give: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher)">Expected</th>` : ""}</tr></thead>
       <tbody>${items}</tbody>${spent}</table>
-    ${why ? `<div class="equip-now ${st.state === "stopped" ? "bad" : ""}" role="status">${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}
+    ${why ? `<div class="equip-now ${st.state === "stopped" ? "bad" : ""}" role="status">${emote(st)}${esc(why)}${st.canResume && !running ? " <b>▶ Resume</b> goes on." : ""}</div>` : ""}
     <div class="run-bar">
       ${running ? `<button type="button" id="shopStop" class="primary" title="Stop the run now. Pressing F12 or moving the mouse does the same.">■ Stop</button>`
         : st && st.canResume ? `<button type="button" id="shopResume" class="primary" title="Go on with the same budget and counts">▶ Resume</button>
@@ -1153,14 +1233,14 @@ function renderRanks() {
   const row = (h) => { const [artifact, rest] = setupLines(h.setup);
     return `<tr data-rank-hero="${esc(h.key)}" class="${h === hero ? "on" : ""}">
       <td><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
-      <td><span class="rf-hero">${portrait(h)}<button type="button" class="link name" title="Show ${esc(h.displayName)}'s setup on the right">${esc(h.displayName)}</button></span></td>
-      <td class="rank-setup">${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>
+      <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<button type="button" class="link name" title="Show ${esc(h.displayName)}'s setup on the right">${esc(h.displayName)}</button></span></td>
+      <td class="rank-setup" title="${esc([artifact, rest].filter(Boolean).join(", "))}">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>
       ${stats.map((k) => `<td class="rank-stat">${h.stats[k] === undefined || h.stats[k] === null ? "" : optNum(h.stats[k])}</td>`).join("")}
       <td><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
   const shown = all.filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
   if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
-    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${n}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
+    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${statName(n)}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
   if (at && !at.isConnected) { // the focus goes with the hero's row
     const now = document.querySelector(`tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
     if (now) { now.focus(); if (now.select) now.select(); }
@@ -1194,7 +1274,7 @@ function renderSetup(hero) {
       return `<label title="${esc(tip)}"><span>${label}</span><select name="${name}" ${options.length ? "" : "disabled"}><option value="">none</option>
         ${options.map(([v, text]) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(text)}</option>`).join("")}</select></label>`; };
     const extras = s && Object.keys(s.extra).length;
-    box.innerHTML = `<div class="rank-hero">${portrait(hero)}<h2>${esc(hero.displayName)}</h2></div>${!s ? `<p class="muted">Loading…</p>` : `<form id="optSetup">
+    box.innerHTML = `<div class="rank-hero hero-card ${elClass(hero)}">${face(hero)}<h2>${esc(hero.displayName)}</h2></div>${!s ? `<p class="muted">Loading…</p>` : `<form id="optSetup">${picture("card", s.artifact)}
       ${list("artifact", "Artifact", "The artifact the hero carries. Only its attack, health and defense count, not its skill.", s.artifact, s.artifacts.map((n) => [n, n]))}
       <label title="0 to 30"><span>Artifact level</span><input type="number" name="level" min="0" max="30" value="${esc(s.level)}"></label>
       ${list("imprint", "Imprint", s.imprintStat ? "The hero's own imprint (Imprint Concentration), not the one for its team" : "This hero's imprint isn't in the hero data", s.imprint, s.imprints.map(([v, g]) => [v, `${g}: ${setupAmount(v, s.imprintStat)}`]))}
@@ -1259,7 +1339,7 @@ function renderFilterForm() {
   const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${esc(value)}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
   const slide = (path, value, tip, min, max, step) => `<span class="opt-slide" title="${esc(tip)}"><input type="range" data-opt-num="${path}" class="${Number(value) ? "" : "zero"}" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${esc(value)}" aria-label="${esc(tip)}"><output>${esc(value)}</output></span>`;
   const limit = ([key, label, tip]) => { const [lo, hi] = f.limits[key] || [];
-    return `<th scope="row" title="${esc(tip)}">${label}</th><td>${num(`limits.${key}.0`, lo, `Lowest ${OPT_LABEL[key]} allowed`)}</td><td>${num(`limits.${key}.1`, hi, `Highest ${OPT_LABEL[key]} allowed`)}</td>`; };
+    return `<th scope="row" title="${esc(tip)}">${statName(label)}</th><td>${num(`limits.${key}.0`, lo, `Lowest ${OPT_LABEL[key]} allowed`)}</td><td>${num(`limits.${key}.1`, hi, `Highest ${OPT_LABEL[key]} allowed`)}</td>`; };
   const check = (key, label, tip) => `<label title="${tip}"><input type="checkbox" data-opt-check="${key}" ${f[key] ? "checked" : ""}> ${label}</label>`;
   const without = [...f.exclude_sets.map((s) => optChip("exclude_sets", s, `no ${setName(s)}`)),
     ...f.exclude_heroes.map((h) => optChip("exclude_heroes", h, `not from ${heroLabel(h)}`)),
@@ -1419,8 +1499,8 @@ function renderMany() {
       <button type="button" id="manyAll" ${busy || !heroes.length ? "disabled" : ""} title="Tick every hero in the list">Tick all</button>
       <button type="button" id="manyNone" ${busy || !on.length ? "disabled" : ""} title="Untick everyone">Untick all</button>
     </div>${results}
-    ${heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label><input type="checkbox" data-many="${esc(h.heroId)}" ${state.manyOn.has(h.heroId) ? "checked" : ""} ${busy ? "disabled" : ""}>
-      ${portrait(h)} <span class="name">${esc(h.displayName)}</span> <span class="muted" title="Rank: change it under Rank and setup">#${h.rank}</span></label></li>`).join("")}</ul>`
+    ${heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label class="hero-card ${elClass(h)}"><input type="checkbox" data-many="${esc(h.heroId)}" ${state.manyOn.has(h.heroId) ? "checked" : ""} ${busy ? "disabled" : ""}>
+      ${face(h)} <span class="name">${esc(h.displayName)}</span> <span class="muted" title="Rank: change it under Rank and setup">#${h.rank}</span></label></li>`).join("")}</ul>`
       : `<div class="empty-note">No hero has filters yet. Search once under <b>Find a build</b>, or in Fribbels.</div>`}
     ${heroes.length && none.length ? `<p class="note" title="Search once under Find a build, and they show up here">Without filters, left out: ${none.map((h) => esc(h.displayName)).join(", ")}</p>` : ""}`;
   if (at && $("manyTable")) $("manyTable").scrollTop = at;
@@ -1543,7 +1623,7 @@ function renderMove() {
     else if (h.createdHere) tags.push(`<span class="tag new">added here</span>`);
     if (h.assigned > 0) tags.push(`<span class="tag build" title="This hero's own build is taken off the plan">replaces build</span>`);
     if (h.notScanned) tags.push(`<span class="tag">not in scan</span>`);
-    return `<button type="button" class="pick" data-target="${esc(h.key)}" title="Give ${esc(source.displayName)}'s build to ${esc(h.displayName)}${h.assigned > 0 ? ` (replaces ${esc(h.displayName)}'s own build)` : ""}">${portrait(h)}
+    return `<button type="button" class="pick hero-card ${elClass(h)}" data-target="${esc(h.key)}" title="Give ${esc(source.displayName)}'s build to ${esc(h.displayName)}${h.assigned > 0 ? ` (replaces ${esc(h.displayName)}'s own build)` : ""}">${face(h)}
       <span class="who"><span class="name">${esc(h.displayName)}</span>
       <span class="sub">${icon("element", h.element, ELEMENT_LABEL[h.element])}${icon("class", h.role, ROLE_LABEL[h.role])}${h.stars ? h.stars + "★" : ""} ${tags.join(" ")}</span></span></button>`;
   };
@@ -1656,9 +1736,10 @@ function renderSettings() {
   const ov = state.overview;
   const section = SETTINGS.some(([k]) => k === state.route.key) ? state.route.key : "game";
   const body = { game: gameSettings, mouse: () => mouseSetting() + chibiSetting(ov), phone: () => remoteSetting(ov.remote),
-    app: () => `${updateSetting(ov.update)}<div class="setting"><h3>App data</h3><div><p>Settings, your last gear load and the pictures runs keep are in <code>${esc(ov.dataDir || "")}</code>.</p></div></div>` }[section](ov);
+    app: () => `${updateSetting(ov.update)}<div class="setting"><h3>App data</h3><div><p>Settings, your last gear load and the pictures runs keep are in <code>${esc(ov.dataDir || "")}</code>.</p></div></div>
+      <div class="setting"><h3>Pictures</h3><div><p>The art is Epic Seven's, © Smilegate and Super Creative, through <a href="https://e7codex.com" target="_blank" rel="noopener">E7 Codex</a>, CeciliaBot and Fribbels' optimizer.</p></div></div>` }[section](ov);
   $("detail").innerHTML = `
-    <div class="page-head"><h1>Settings</h1></div>
+    ${pageHead("Settings")}
     <div class="settings-page"><nav class="subnav" aria-label="Settings">${SETTINGS.map(([k, label]) => `<a href="#/settings/${k}"${k === section ? ` aria-current="page"` : ""}>${label}</a>`).join("")}
       <span class="muted">${esc(updateInfo(ov.update).text)}</span></nav>
     <div class="settings">${body}</div></div>`;
