@@ -454,6 +454,8 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .many select { width: 150px; padding: 2px 6px; }
 #optFrom { margin: 0; }
 .opt-chosen h2 { margin: 0; }
+.worn-by { display: flex; align-items: center; gap: 8px; margin-top: auto; min-height: 28px; }
+.worn-by :is(.portrait-wrap, .portrait) { width: 28px; height: 28px; }
 
 /* ---- Sync ---- */
 .sync-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 48px; }
