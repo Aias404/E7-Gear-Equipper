@@ -680,17 +680,17 @@ function renderShell() {
     if (a.dataset.tab === "hero") a.href = "#/hero" + (state.selected ? "/" + encodeURIComponent(state.selected) : "");
   }
 }
-let pressed = false, owed = false;
-document.addEventListener("pointerdown", (e) => { pressed = e.button === 0; }, true);
+let pressed = 0, owed = false; // when the mouse button went down; a list opened by it never tells when it goes up
+document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && !e.target.closest("select") ? Date.now() : 0; }, true);
 for (const [target, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
   target.addEventListener(type, () => {
-    pressed = false;
+    pressed = 0;
     if (owed) setTimeout(render); // after the click itself
   }, true);
 }
 function render() {
-  owed = pressed; // a button replaced while it is held down would lose its click
-  if (pressed) return;
+  owed = Date.now() - pressed < 2000; // a button replaced while it is held down would lose its click
+  if (owed) return;
   renderShell(); renderFilters(); renderList();
   if (!state.overview || state.route.page === "sync") return;
   if (state.route.page === "settings") renderSettings();
@@ -1092,7 +1092,7 @@ function renderRanks() {
       <td><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
   const shown = all.filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
-  if (!at || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
+  if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
     ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${n}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
   if (at && !at.isConnected) { // the focus goes with the hero's row
     const now = document.querySelector(`tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
@@ -1152,8 +1152,7 @@ async function loadSetup(hero) {
   if (state.route.page === "ranks") render();
 }
 // One after the other, so the last change made is the last one saved.
-function saveSetup(setup) {
-  const s = state.setup;
+function saveSetup(s, setup) {
   state.saving = state.saving.then(async () => {
     try {
       const data = await call("/api/settings", { setup: { heroId: s.heroId, ...setup } });
@@ -1163,10 +1162,11 @@ function saveSetup(setup) {
     } catch (err) { showMessage(err.message); }
   });
 }
-function submitSetup(form) {
+function submitSetup(form) { // also as the page goes away, when a number was still being typed
+  const s = form.parentNode.setup;
   const value = (name) => form.elements[name].value === "" ? null : Number(form.elements[name].value);
-  const extra = Object.fromEntries(Object.keys(state.setup.extras).map((k) => [k, value(k)]).filter(([, v]) => v !== null));
-  saveSetup({ artifact: form.elements.artifact.value || null, level: value("level"), imprint: value("imprint"), ee: value("ee"), extra });
+  const extra = Object.fromEntries(Object.keys(s.extras).map((k) => [k, value(k)]).filter(([, v]) => v !== null));
+  saveSetup(s, { artifact: form.elements.artifact.value || null, level: value("level"), imprint: value("imprint"), ee: value("ee"), extra });
 }
 
 function searchAgain(hero) {
@@ -1433,7 +1433,7 @@ function optClick(t) {
   if (t.id === "optUse") return useBuild();
   if (t.id === "optUnsave") return saveBuild(null);
   if (t.dataset.optGone) return removeGone(state.opt.result.savedGone[t.dataset.optGone].key);
-  if (t.id === "optSetupReset") return saveSetup({ reset: true });
+  if (t.id === "optSetupReset") return saveSetup($("rankPanel").setup, { reset: true });
   if (t.id === "optReset") {
     localStorage.removeItem("e7ge:optimize:" + selectedHero().heroId);
     return searchBuilds(selectedHero(), null);
