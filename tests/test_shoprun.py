@@ -465,6 +465,53 @@ def test_an_open_shop_is_never_left():
     assert world.started == 0 and world.keys == [] and r.status()["state"] == "finished"
 
 
+def open_game(world, loading=None, stop=None):
+    """An equip run from the phone: only up to a screen the several-heroes run knows."""
+    from types import SimpleNamespace
+    pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    inp, t = WorldInput(world), [0.0]
+    kinds = {"hero": "hero", "gear": "gear_list", "lobby": "lobby"}
+    r = shoprun.OpenGame(inp, loading=loading and (lambda: loading(t[0])), stop=stop,
+                         read_nav=lambda img: SimpleNamespace(kind=kinds.get(world.screen, "unknown")),
+                         grab=lambda: (32, 18, bytes(32 * 18 * 4)), read=world.read, clock=lambda: t[0],
+                         sleep=lambda s: t.__setitem__(0, t[0] + s), game=world, start_game=world.start,
+                         fit=lambda: None, read_way=world.way, close_popups=world.close_stove)
+    r.run()
+    return r.status(), inp, t[0]
+
+
+def test_an_equip_run_opens_the_game_up_to_the_lobby():
+    world = World(Game([junk()]))
+    st, inp, _ = open_game(world)
+    assert st["state"] == "finished" and world.started == 1 and world.screen == "lobby"
+    assert inp.kinds == ["tap", "button", "tap"] and world.closed == ["x"]  # title, check-in, popup: never the shop
+
+
+def test_an_equip_run_waits_for_the_gear_load_but_not_forever():
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: now < 40)
+    assert st["state"] == "finished" and 40 <= t < 50
+    st, _, t = open_game(World(Game([junk()])), loading=lambda now: True)
+    assert st["state"] == "finished" and shoprun.GEAR_WAIT <= t < 2 * shoprun.GEAR_WAIT
+
+
+def test_an_equip_run_starts_on_a_known_screen_and_leaves_the_shop():
+    for screen in ("hero", "gear"):
+        world = World(Game([junk()]), open_=True)
+        world.screen = screen
+        st, inp, _ = open_game(world)
+        assert st["state"] == "finished" and inp.kinds == [] and world.keys == []
+
+    class Shop(World):
+        def click(self, x, y):
+            assert (x, y) == (43, 40), "only the back arrow"
+            self.screen = "lobby"
+    world = Shop(Game([junk()]), open_=True)
+    world.screen = "shop"
+    st, inp, _ = open_game(world)
+    assert st["state"] == "finished" and inp.kinds == ["back"]
+
+
 def test_a_lobby_without_a_shop_button_and_an_unknown_dialog_stop():
     world = World(Game([junk()]), open_=True, lobby_button=False)
     world.screen = "lobby"

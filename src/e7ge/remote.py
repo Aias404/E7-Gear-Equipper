@@ -1,4 +1,4 @@
-"""The phone page: start the Secret Shop refresh from a phone (phase 5 of the shop refresh, plan
+"""The phone page: equip several heroes and refresh the Secret Shop from a phone (plan of the shop refresh, phase 5:
 https://claude.ai/artifact/VZhNsEA295SYfv6FLt4PuG).
 
 The app keeps listening on 127.0.0.1 only. Tailscale Serve, on this PC, passes requests from the owner's own
@@ -17,8 +17,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-GET = {"/", "/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/api/shop/status"}
-POST = {"/api/shop/start", "/api/shop/stop", "/api/shop/resume"}
+GET = {"/", "/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/api/shop/status", "/api/fleet/status",
+       "/api/fleet/heroes"}
+POST = {f"/api/{run}/{what}" for run in ("shop", "fleet") for what in ("start", "stop", "resume")}
 
 
 def allowed(settings: dict, headers, method: str, path: str) -> bool:

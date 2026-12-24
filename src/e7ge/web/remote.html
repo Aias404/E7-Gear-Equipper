@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1320">
-<title>E7 Shop refresh</title>
+<title>E7 Gear Equipper</title>
 <link rel="manifest" href="remote.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<!-- The phone page (remote.py), opened through Tailscale: only the shop refresh, so nothing else of the app's
-     web files can be loaded here. -->
+<!-- The phone page (remote.py), opened through Tailscale: only equipping heroes and the shop refresh, so nothing
+     else of the app's web files can be loaded here. -->
 <style>
   :root { --bg: #0f1320; --panel: #171c2c; --panel-2: #20263a; --border: #2c344d; --text: #e8e9f1; --muted: #98a0b8;
     --accent: #deb055; --ok: #4fbf7f; --bad: #e46a6a; }
@@ -19,33 +19,58 @@
   main { max-width: 480px; margin: 0 auto; display: grid; gap: 16px;
     padding: calc(20px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom)); }
   h1 { font-size: 22px; margin: 0; color: var(--accent); }
-  form { display: grid; gap: 16px; }
+  form, section.tab { display: grid; gap: 16px; }
+  nav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  nav button { min-height: 48px; }
+  nav button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   fieldset { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); margin: 0; padding: 4px 16px; }
   label { display: flex; align-items: center; gap: 12px; min-height: 52px; }
   label + label { border-top: 1px solid var(--border); }
   label small { color: var(--muted); margin-left: auto; }
-  input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--accent); margin: 0; }
+  input[type=checkbox] { flex: none; width: 24px; height: 24px; accent-color: var(--accent); margin: 0; }
   input[type=number] { width: 110px; margin-left: auto; font: inherit; text-align: right; color: var(--text);
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
   fieldset:disabled { opacity: .6; }
   button { font: inherit; font-weight: 600; min-height: 56px; border-radius: 12px; border: 1px solid var(--border);
     background: var(--panel-2); color: var(--text); width: 100%; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #1b1408; }
-  button#stop { background: var(--bad); border-color: var(--bad); color: #210707; }
+  button.stop { background: var(--bad); border-color: var(--bad); color: #210707; }
   button:disabled { opacity: .5; }
+  #fleetStart, #fleetStop { position: sticky; bottom: 12px; } /* in reach under a long list */
+  #fleetStart:disabled { opacity: 1; color: var(--muted); background: var(--panel-2); border-color: var(--border); }
   :focus-visible { outline: 2px solid #7fb0ff; outline-offset: 2px; }
-  #run { border-left: 4px solid var(--accent); background: var(--panel); border-radius: 8px; padding: 12px 14px; }
-  #run.ok { border-color: var(--ok); } #run.bad { border-color: var(--bad); }
-  #run p { margin: 0; } #run p + p { margin-top: 6px; }
+  .run { border-left: 4px solid var(--accent); background: var(--panel); border-radius: 8px; padding: 12px 14px; }
+  .run.ok { border-color: var(--ok); } .run.bad { border-color: var(--bad); }
+  .run p { margin: 0; } .run p + p { margin-top: 6px; }
+  .run ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+  .run li { overflow-wrap: anywhere; } .run li small { display: block; color: var(--muted); }
+  label span { min-width: 0; overflow-wrap: anywhere; }
+  label small { white-space: nowrap; }
   .muted { color: var(--muted); font-size: 15px; margin: 0; }
   #error { color: var(--bad); margin: 0; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Secret Shop refresh</h1>
-  <section id="run" role="status" hidden><p id="message"></p><p id="counts"></p></section>
+  <h1>E7 Gear Equipper</h1>
+  <nav aria-label="What to do">
+    <button type="button" data-tab="fleet" aria-pressed="false">Equip heroes</button>
+    <button type="button" data-tab="shop" aria-pressed="false">Secret Shop</button>
+  </nav>
   <p id="error" role="alert" hidden></p>
+  <section class="tab" id="fleetTab" hidden>
+    <form id="fleetForm">
+      <section class="run" id="fleetRun" hidden><p id="fleetMessage" role="status"></p><ul id="fleetProgress"></ul></section>
+      <button type="button" id="fleetResume" class="primary" hidden>Resume</button>
+      <p class="muted" id="fleetNote" hidden></p>
+      <button type="button" id="fleetAll" hidden></button>
+      <fieldset id="heroes" aria-label="Heroes to equip" hidden></fieldset>
+      <button type="submit" id="fleetStart" class="primary" hidden></button>
+      <button type="button" id="fleetStop" class="stop" hidden>Stop</button>
+    </form>
+  </section>
+  <section class="tab" id="shopTab" hidden>
+  <section class="run" id="run" role="status" hidden><p id="message"></p><p id="counts"></p></section>
   <form id="form">
     <fieldset id="options" aria-label="Budget and what to buy">
       <label>Skystones to spend <input id="budget" type="number" inputmode="numeric" min="3" step="1" required></label>
@@ -55,8 +80,9 @@
     </fieldset>
     <button type="button" id="resume" class="primary" hidden>Resume</button>
     <button type="submit" id="start" class="primary">Open game and refresh</button>
-    <button type="button" id="stop" hidden>Stop</button>
+    <button type="button" id="stop" class="stop" hidden>Stop</button>
   </form>
+  </section>
   <p class="muted">The PC must be on, awake and unlocked. Moving its mouse stops the run.</p>
 </main>
 <script>
@@ -64,7 +90,12 @@ const $ = (id) => document.getElementById(id);
 const NAMES = { covenant: "Covenant Bookmarks", mystic: "Mystic Medals", friendship: "Friendship Points" };
 const num = (v) => Number(v || 0).toLocaleString("en-US");
 const boxes = [...document.querySelectorAll("input[name=want]")];
-let st = null, sending = false, turn = 0; // turn: an answer asked for before the latest press is old news
+let sending = false, turn = 0; // turn: an answer asked for before the latest press is old news
+const sts = { fleet: null, shop: null }; // the latest status of each kind of run
+let tab = localStorage.getItem("tab") === "shop" ? "shop" : "fleet";
+let stale = true; // the hero list may have changed: load it when no run goes
+let heroes = null; // { loaded, heroes: [{ key, name, toEquip }] }: who has gear to change
+const off = new Set(JSON.parse(localStorage.getItem("equipOff") || "[]")); // heroes unticked
 
 const saved = JSON.parse(localStorage.getItem("shop") || "null") || { budget: 90, want: ["covenant", "mystic"] };
 $("budget").value = saved.budget;
@@ -86,6 +117,54 @@ function showError(text, from = "press") {
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; }; // read aloud once
 
 function render() {
+  for (const t of ["fleet", "shop"]) {
+    $(`${t}Tab`).hidden = t !== tab;
+    document.querySelector(`[data-tab=${t}]`).setAttribute("aria-pressed", t === tab);
+  }
+  document.querySelectorAll("[data-tab]").forEach((b) => { b.disabled = sending; });
+  if (tab === "fleet") renderFleet(); else renderShop();
+}
+const MARK = { done: "✓", partly: "◐", failed: "✗", stopped: "■", going: "…", equipping: "…", queued: "·" };
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const picked = () => (heroes ? heroes.heroes : []).filter((h) => !off.has(h.key));
+function renderFleet() {
+  const st = sts.fleet, running = !!(st && st.running), busy = running || sending, list = heroes ? heroes.heroes : [];
+  $("fleetRun").hidden = !(st && st.state);
+  if (st && st.state) {
+    const now = running && st.heroes.find((h) => h.key === st.current && h.state === "equipping");
+    setText("fleetMessage", st.error || (now ? `${now.name}: ${(st.equip && st.equip.message) || "equipping"}` : st.message) || "");
+    // afterwards only the heroes that need a look
+    const rows = st.heroes.filter((h) => running || !["done", "queued"].includes(h.state));
+    $("fleetProgress").replaceChildren(...rows.map((h) => el("li", {}, `${MARK[h.state] || "·"} ${h.name}`,
+      ...(h.message && ["failed", "partly", "stopped"].includes(h.state) ? [el("small", { textContent: h.message })] : []))));
+    $("fleetRun").className = `run ${running ? "" : st.state === "finished" && !rows.length ? "ok" : "bad"}`;
+  }
+  $("fleetNote").hidden = busy || !heroes || !!list.length;
+  if (heroes) $("fleetNote").textContent = heroes.loaded ? "Every hero with a full build already wears it."
+    : "The app has no gear loaded yet. Start Epic Seven on the PC once while the app is open.";
+  $("heroes").hidden = $("fleetAll").hidden = busy || !list.length;
+  $("fleetAll").textContent = picked().length ? "Untick all" : "Tick all";
+  const resumable = !!(st && st.canResume);
+  $("fleetResume").hidden = busy || !resumable;
+  $("fleetStart").hidden = running || (!sending && !list.length);
+  $("fleetStart").disabled = sending || !picked().length;
+  $("fleetStart").textContent = sending ? "Starting…" : `${resumable ? "Start over" : "Open game and equip"} (${picked().length})`;
+  $("fleetStart").className = resumable ? "" : "primary";
+  $("fleetStop").hidden = !busy;
+}
+async function loadHeroes() {
+  const mine = turn;
+  let got;
+  try { got = await call("/api/fleet/heroes"); } catch (e) { return showError(e.message, "poll"); }
+  if (mine !== turn) return;
+  heroes = got; stale = false;
+  $("heroes").replaceChildren(...heroes.heroes.map((h) => el("label", {},
+    el("input", { type: "checkbox", value: h.key, checked: !off.has(h.key) }), el("span", { textContent: h.name }),
+    el("small", { textContent: `${h.toEquip} to equip` }))));
+  render();
+}
+function renderShop() {
+  const st = sts.shop;
   const running = !!(st && st.running), busy = running || sending;
   $("options").disabled = busy;
   $("start").hidden = running;
@@ -100,29 +179,33 @@ function render() {
     .map((k) => `${(st.bought || {})[k] || 0} ${NAMES[k]}`).join(", ");
   setText("message", st.error || st.message || "");
   setText("counts", `Spent ${num(st.spent)} of ${num(st.budget)} skystones and ${num(st.goldSpent)} gold. Bought ${bought}.`);
-  $("run").className = running ? "" : st.state === "finished" ? "ok" : "bad";
+  $("run").className = `run ${running ? "" : st.state === "finished" ? "ok" : "bad"}`;
 }
-async function refresh() {
+async function refresh(kind = tab) {
   const mine = turn;
   try {
-    const got = await call("/api/shop/status");
+    const got = await call(`/api/${kind}/status`);
     if (mine !== turn) return;
-    st = got;
+    sts[kind] = got;
     if ($("error").dataset.from === "poll") showError("");
   } catch (e) {
     if (mine !== turn) return;
     showError(e.message, "poll");
   }
   render();
+  if (kind !== "fleet" || !sts.fleet) return;
+  if (sts.fleet.running) stale = true; // the list shrinks as heroes are done
+  else if (stale) await loadHeroes();
 }
 async function send(path, body) {
-  const mine = ++turn;
-  sending = path !== "/api/shop/stop";
+  const mine = ++turn, kind = path.split("/")[2];
+  sending = !path.endsWith("/stop");
+  if (kind === "fleet") stale = true;
   showError("");
   render();
   try {
     const got = await call(path, body);
-    if (mine === turn) st = got;
+    if (mine === turn) sts[kind] = got;
   } catch (e) { if (mine === turn) showError(e.message, e.offline ? "poll" : "press"); }
   if (mine === turn) { sending = false; turn++; render(); }
 }
@@ -137,11 +220,45 @@ $("form").addEventListener("submit", (e) => {
 $("resume").addEventListener("click", () => send("/api/shop/resume", {}));
 $("stop").addEventListener("click", () => send("/api/shop/stop", {}));
 
+$("fleetForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!sending && picked().length) send("/api/fleet/start", { heroKeys: picked().map((h) => h.key), openGame: true });
+});
+$("fleetResume").addEventListener("click", () => send("/api/fleet/resume", { openGame: true }));
+$("fleetStop").addEventListener("click", () => send("/api/fleet/stop", {}));
+function tick(keys, on) {
+  for (const k of keys) if (on) off.delete(k); else off.add(k);
+  localStorage.setItem("equipOff", JSON.stringify([...off]));
+  render();
+}
+$("heroes").addEventListener("change", (e) => tick([e.target.value], e.target.checked));
+$("fleetAll").addEventListener("click", () => {
+  const on = !picked().length;
+  for (const b of $("heroes").querySelectorAll("input")) b.checked = on;
+  tick(heroes.heroes.map((h) => h.key), on);
+});
+document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+  tab = b.dataset.tab;
+  localStorage.setItem("tab", tab);
+  showError("");
+  render();
+  refresh();
+}));
+
 (async function poll() {
-  if (!document.hidden && !sending) await refresh();
-  setTimeout(poll, 1500);
+  await Promise.all([refresh("fleet"), refresh("shop")]);
+  const going = ["fleet", "shop"].find((t) => sts[t] && sts[t].running); // open on the run that's going
+  if (going) { tab = going; render(); }
+  for (;;) {
+    await new Promise((done) => setTimeout(done, 1500));
+    if (!document.hidden && !sending) await refresh();
+  }
 })();
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !sending) refresh(); });
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || sending) return;
+  stale = true; // builds may have changed on the PC
+  await refresh();
+});
 </script>
 </body>
 </html>

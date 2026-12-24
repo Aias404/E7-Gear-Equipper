@@ -461,6 +461,49 @@ def test_a_stopped_run_resumes_with_the_heroes_left():
         fleet.resume()
 
 
+class Opener:
+    """Stands in for shoprun.OpenGame; `ends`: the status of each one made."""
+
+    def __init__(self, *ends):
+        self.ends, self.made = list(ends), 0
+
+    def __call__(self, inp, helper, stop):
+        self.made += 1
+        self.st = {"seq": 3, "error": None, "message": "Starting Epic Seven…", **self.ends.pop(0)}
+        self.run = getattr(self, "during", lambda: None)
+        return self
+
+    def status(self):
+        return self.st
+
+
+def test_a_run_from_the_phone_opens_the_game_first():
+    game = NavGame([("Aki", "a1", SIG), ("Ran", "r1", SIG)])
+    fleet, inp = _fleet(game, ["u:r1"])
+    fleet.opener = Opener({"state": "stopped", "stoppedBy": "game", "message": "The game went away."},
+                          {"state": "finished", "stoppedBy": None})
+    seen = []
+    fleet.opener.during = lambda: seen.append(fleet.status()["message"])
+    fleet.run()
+    st = fleet.status()
+    assert seen == ["The game went away."]  # while it opens, its message is the run's
+    assert st["state"] == "stopped" and st["stoppedBy"] == "game" and st["canResume"] and game.equipped == []
+    assert st["message"].startswith("The game went away.") and inp.log == []
+    fleet.resume()  # opens it again (it may have closed), then goes on
+    fleet._thread.join(20)
+    assert fleet.status()["state"] == "finished" and game.equipped == [("u:r1", "r1")] and fleet.opener.made == 2
+
+
+def test_after_a_login_the_middle_of_an_unknown_screen_is_never_tapped():
+    """It could be a pack offer with a real-money price."""
+    game = NavGame([("Aki", "a1", SIG)])
+    game.lost = True
+    fleet, inp = _fleet(game, ["u:a1"])
+    fleet.opener = Opener({"state": "finished", "stoppedBy": None})
+    fleet.run()
+    assert fleet.status()["stoppedBy"] == "game" and inp.log == []
+
+
 def test_a_page_stop_while_going_to_a_hero_ends_the_run():
     heroes = [("Aki", "a1", SIG), ("Ran", "r1", SIG), ("Zio", "z1", SIG)]
     game = NavGame(heroes)
@@ -510,6 +553,36 @@ def test_server_runs_a_fleet_and_keeps_the_undo(save_file, monkeypatch):
     st = state.fleet_status()
     assert st["state"] == "finished", st
     assert game.equipped == ["ran"] and "u:r1" in appdata.read_json(UNDO_FILE)
+
+
+def test_server_starts_and_resumes_a_phone_run_with_the_game_opened(save_file, monkeypatch):
+    pytest.importorskip("cv2")
+    import threading
+
+    from e7ge.reader import shoprun
+    from e7ge.scanner import auto
+    from e7ge.server import AppState
+    game = SimpleNamespace(running=lambda: True, fronts=0)
+    game.to_front = lambda: setattr(game, "fronts", game.fronts + 1)
+    state = AppState(save_file, auto=SimpleNamespace(game=game, state=auto.CAPTURING))
+    state.make_helper = lambda: None
+    fleet, inp = _fleet(NavGame([("Ran", "r1", SIG)]), ["u:r1"])
+    monkeypatch.setattr(state, "hero_context", fleet._context)
+    monkeypatch.setattr(navigate.Fleet, "start", lambda self: None)
+    monkeypatch.setattr(navigate.Fleet, "resume", lambda self: None)
+    args = {"grab": lambda: None, "read": lambda img: None, "inp": inp}
+    state.fleet_start(["u:r1"], **args)
+    assert state.fleet.opener is None and game.fronts == 0  # the PC's page: as before
+    state.fleet_start(["u:r1"], open_game=True, **args)
+    stop = threading.Event()
+    run = state.fleet.opener(inp, None, stop)
+    assert isinstance(run, shoprun.OpenGame) and run._stop is stop and run._loading() and game.fronts == 1
+    state.auto.state = auto.LOADED
+    assert not run._loading()
+    state.fleet_resume()
+    assert state.fleet.opener is None
+    state.fleet_resume(open_game=True)
+    assert state.fleet.opener is not None
 
 
 def test_long_names_cut_on_cards_and_the_title_after_a_search():
