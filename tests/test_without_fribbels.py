@@ -137,6 +137,15 @@ def test_a_build_chosen_here_moves_as_shown(app):  # noqa: F811
     assert shown["Weapon"] == "119" and worn(hero(ov, "aki")) == shown and list(worn(hero(ov, "kise"))) == ["Weapon"]
 
 
+@pytest.mark.parametrize("target", ["tama", "aki"])
+def test_a_moved_build_with_a_chosen_piece_moves_on(app, target):  # noqa: F811
+    own = worn(hero(app.state.overview(), "kise"))
+    app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "kise"}})
+    shown = worn(hero(app("/api/settings", {"keep": {"heroId": "kise", "gear": {"Weapon": "119"}}})[1], "kise"))
+    ov = app("/api/settings", {"move": {"fromHeroId": "kise", "toHeroId": target}})[1]
+    assert worn(hero(ov, target)) == shown and worn(hero(ov, "kise")) == own  # Kise has its own build again
+
+
 def test_a_rank_does_not_change_which_build_a_hero_in_game_has(app):  # noqa: F811
     load_gear()
     data = account()

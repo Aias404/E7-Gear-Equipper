@@ -135,6 +135,7 @@ class AppState:
             return self._save
         self._save_error = None
         copy = appdata.data_dir() / SAVE_COPY
+        empty = False
         if mtime is not None:
             try:
                 raw = self.save_path.read_bytes()
@@ -144,8 +145,8 @@ class AppState:
                     raise ValueError("it's empty, so the app goes on with the plan it had")
             except (ValueError, OSError) as e:
                 self._save_error = f"Could not read the optimizer save: {e}"
-                if isinstance(e, OSError):
-                    mtime = None  # locked for a moment: read it again next time
+                if not empty:
+                    mtime = None  # locked or half written: read it again next time
             else:
                 self._save, self._save_mtime = save, mtime
                 if not empty:
@@ -1225,14 +1226,8 @@ def _make_handler(state: AppState):
                 state.chibi_changed(settings)
             return target
 
-        def _create(self, settings: dict, unit_id: str | None, name: str = "") -> str:
-            """Add a hero to the plan that Fribbels doesn't have: one from the gear load, or any game hero by name."""
-            if unit_id:
-                scan = scanner.load_scan() or {}
-                unit = next((u for u in scan.get("heroes") or [] if u.get("unitId") == unit_id), None)
-                if unit is None:
-                    raise ValueError("That hero isn't in your latest scan.")
-                name = unit["name"]
+        def _create(self, settings: dict, name: str, unit_id: str | None = None) -> str:
+            """Add a hero to the plan that Fribbels doesn't have, for this hero of the gear load if there is one."""
             info = gamedata.lookup(name)
             if not info:
                 raise ValueError(f"No hero data for '{name}': it couldn't be downloaded, or doesn't have this hero yet.")
@@ -1264,7 +1259,7 @@ def _make_handler(state: AppState):
             for hero in heroes:
                 if hero["heroId"] or (unit_id is None and not gamedata.lookup(hero["name"])):
                     continue
-                target = self._create(settings, hero["unitId"])
+                target = self._create(settings, hero["name"], hero["unitId"])
                 created = settings["createdHeroes"][-1]
                 created["added"] = True  # stays when a build moved to it is moved back
                 if keep := moves.keep_worn(plan, created, worn.get(hero["unitId"], [])):
@@ -1293,8 +1288,13 @@ def _make_handler(state: AppState):
         def _move(self, settings: dict, move: dict) -> str:
             """Move a build to an optimizer hero, or to a scanned hero / game hero Fribbels doesn't have yet."""
             source = str(move.get("fromHeroId") or "")
-            to_hero = str(move.get("toHeroId") or "") or self._create(
-                settings, str(move.get("toUnitId") or "") or None, str(move.get("toNewHeroName") or ""))
+            to_hero, unit_id = str(move.get("toHeroId") or ""), str(move.get("toUnitId") or "")
+            if not to_hero and unit_id:
+                unit = next((u for u in (scanner.load_scan() or {}).get("heroes") or [] if u.get("unitId") == unit_id), None)
+                if unit is None:
+                    raise ValueError("That hero isn't in your latest scan.")
+                to_hero = self._create(settings, unit["name"], unit_id)
+            to_hero = to_hero or self._create(settings, str(move.get("toNewHeroName") or ""))
             full = state.full_save(settings)
             if to_hero != source:  # what was chosen for the target would win over the build it gets
                 settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], to_hero)
@@ -1303,6 +1303,8 @@ def _make_handler(state: AppState):
                 # (Partly) chosen in this app: the target gets the build as shown, chosen as well.
                 gear = {i.gear: i.raw for i in moves.planned(full, settings).items if i.equipped_by_id == source}
                 if gear:
+                    # A build that was moved here goes on with it, so the source gets its own back.
+                    settings["moves"] = [m for m in settings.get("moves") or [] if m["targetHeroId"] != source]
                     moves.add_keep(full, settings, to_hero, gear)
                     return to_hero
             settings["moves"] = moves.make_move(full, active, source, to_hero)
