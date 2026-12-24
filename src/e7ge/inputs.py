@@ -254,7 +254,8 @@ class Input:
 
     def begin(self) -> "Input":
         if self.stopped is not None and self._thread is not None:
-            self._thread.join(timeout=1)  # a watcher that saw the stop is ending: let it, a new one starts below
+            self._running = False
+            self._thread.join(timeout=1)  # the old watcher ends, a new one starts below
         self.stopped, self._paused = None, False
         self._expected = self.backend.cursor()
         self._running = True
@@ -320,12 +321,23 @@ class Input:
 
     def stop(self, reason: str) -> None:
         """Stop from outside (e.g. a Stop button on the page)."""
-        if self.stopped is None:
+        with self._lock:
+            # the game losing the front can be a popup of its own (forget_front): a later F12 or mouse move wins
+            if self.stopped is not None and (self.stopped.reason != "not_in_front" or reason == "not_in_front"):
+                return
             self.stopped = Stopped(reason)
-            self._active(False)  # the arrow back right away, before the run has even noticed
+        self._active(False)  # the arrow back right away, before the run has even noticed
+
+    def forget_front(self) -> None:
+        """Go on after another window took the front. Only that stop is forgotten: F12 or the mouse since
+        then is raised, and both stay watched (unlike reset())."""
+        with self._lock:
+            if self.stopped is not None and self.stopped.reason != "not_in_front":
+                raise self.stopped
+            self.stopped = None
 
     def _watch(self):
-        while self._running and self.stopped is None:
+        while self._running and (self.stopped is None or self.stopped.reason == "not_in_front"):
             try:
                 self._look()
             except Stopped as e:

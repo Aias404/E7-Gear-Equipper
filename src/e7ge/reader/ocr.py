@@ -88,13 +88,13 @@ def read(bgr, scale: float = 1.0) -> list:
         return asyncio.run(_recognize(bgr, scale))[0]
 
 
-def read_level(bgr, scales=(1.0, 1.5, 2.0)) -> list:
+def read_level(bgr, scales=(1.0, 1.5, 2.0)) -> list | None:
     """Like `read`, but only a reading Windows took as level: on a busy picture (the title screen, live
     2026-12-24) it can guess the text is tilted (15–24°), and then every position is wrong. The first scale
-    read level wins; none = no lines."""
+    read level wins; None = none was."""
     for scale in scales:
         with _lock:
             lines, angle = asyncio.run(_recognize(bgr, scale))
         if angle is None or abs(angle) < 1:
             return lines
-    return []
+    return None
