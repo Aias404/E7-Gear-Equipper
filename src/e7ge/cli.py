@@ -147,6 +147,10 @@ def cmd_selftest(args) -> int:
     else:
         print("FAILED  web/index.html is missing")
         failed.append("web")
+    if getattr(sys, "frozen", False):
+        from e7ge.optimizer import native
+        print("ok      optimizer.c" if native() else "FAILED  optimizer.c isn't in this exe or can't be loaded")
+        failed += [] if native() else ["optimizer.c"]
     from e7ge import boot
     build = boot.bundled_info().get("build")
     print(f"{'ok' if build else 'note'}    build {build or 'not stamped (no updates for this copy)'}")

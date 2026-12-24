@@ -1,0 +1,208 @@
+"""The gear optimizer against made-up gear: stats worked out by hand, and the search against trying every build."""
+
+import itertools
+import random
+from collections import Counter
+
+import pytest
+
+np = pytest.importorskip("numpy")
+
+from e7ge import optimizer as opt  # noqa: E402
+from e7ge.save import Item, parse_save  # noqa: E402
+from e7ge.stats import GEAR_SLOTS, SET_NAMES  # noqa: E402
+
+STATUS = {"lv60SixStarFullyAwakened": {"atk": 1000, "hp": 6000, "def": 600, "spd": 110, "chc": .15, "chd": 1.5,
+                                       "eff": 0, "efr": .3, "bonusMaxHpPercent": 10},
+          "lv50FiveStarFullyAwakened": {"atk": 800, "hp": 5000, "def": 500, "spd": 105, "chc": .15, "chd": 1.5,
+                                        "eff": 0, "efr": .18}}
+MAINS = {"Weapon": ["Attack"], "Helmet": ["Health"], "Armor": ["Defense"],
+         "Necklace": ["CriticalHitDamagePercent", "CriticalHitChancePercent", "HealthPercent"],
+         "Ring": ["HealthPercent", "AttackPercent", "EffectivenessPercent"], "Boots": ["Speed", "HealthPercent"]}
+ROLL = {"AttackPercent": (4, 8), "HealthPercent": (4, 8), "DefensePercent": (4, 8), "EffectivenessPercent": (4, 8),
+        "EffectResistancePercent": (4, 8), "Attack": (33, 46), "Health": (157, 202), "Defense": (28, 35),
+        "Speed": (2, 4), "CriticalHitChancePercent": (3, 5), "CriticalHitDamagePercent": (4, 7)}
+
+
+def gear(n, slot, set_name="SpeedSet", main=None, subs=(), level=90, **more):
+    main = main or (MAINS[slot][0], opt.REFORGED_MAIN[MAINS[slot][0]])
+    return {"id": f"i{n}", "gear": slot, "set": set_name, "rank": "Epic", "level": level, "enhance": 15,
+            "main": {"type": main[0], "value": main[1]}, "name": "Made up",
+            "substats": [{"type": t, "value": v, "rolls": r} for t, v, r in subs], **more}
+
+
+def account(per_slot, seed, sets=SET_NAMES):
+    r = random.Random(seed)
+    items = []
+    for slot in GEAR_SLOTS:
+        for _ in range(per_slot):
+            main = r.choice(MAINS[slot])
+            kinds = r.sample([t for t in ROLL if t != main], 4)
+            rolls = Counter(kinds + r.choices(kinds, k=5))
+            items.append(gear(len(items), slot, r.choice(sets), (main, opt.REFORGED_MAIN[main]),
+                              [(t, sum(r.randint(*ROLL[t]) for _ in range(c)), c) for t, c in rolls.items()],
+                              r.choice([85, 90])))
+    return parse_save({"heroes": [{"id": "h", "name": "Aki", "stars": 6, "bonusAtkPercent": 12, "aeiHp": 400}],
+                       "items": items})
+
+
+def every_build(save, req):
+    """The scores of every build that fits, best first, worked out without the search's code for sets and sums."""
+    unit = opt.Unit(STATUS, save.heroes[0].raw)
+    pool = opt.candidates(save, "h", unit, req)
+    index = np.array(list(itertools.product(*(range(len(pool[s])) for s in GEAR_SLOTS))))
+    total = unit.start + sum(np.array([unit.gear(i, req.reforge) for i in pool[s]])[k]
+                             for s, k in zip(GEAR_SLOTS, index.T))
+    names = np.column_stack([np.array([i.set for i in pool[s]])[k] for s, k in zip(GEAR_SLOTS, index.T)])
+    held = {s: (names == s).sum(1) for s in SET_NAMES}
+    for s, n in held.items():
+        total = total + (n // opt.pieces(s))[:, None] * unit.set_bonus(s)
+    factor = (np.where(held["PenetrationSet"] >= 2, 8 / 7, 1)
+              * (1 + .3 * (held["RageSet"] >= 4) + .1 * (held["TorrentSet"] // 2) + .2 * (held["FervorSet"] >= 2)))
+    asked = [g for g in req.sets if g]
+    ok = np.zeros(len(index), bool)
+    for choice in itertools.product(*asked):
+        need = Counter()
+        for s in choice:
+            need[s] += opt.pieces(s)
+        ok |= np.logical_and.reduce([held[s] >= n for s, n in need.items()] or [np.ones(len(index), bool)])
+    for name, (lo, hi) in req.limits.items():
+        value = opt.measure(name, total.T.__getitem__, factor)
+        ok &= (value >= (lo or 0)) & (value <= (hi or 1e12))
+    return np.sort(opt.measure(req.sort, total.T.__getitem__, factor)[ok])[::-1]
+
+
+TWO = [s for s in SET_NAMES if s not in opt.FOUR_PIECE]
+FOUR = sorted(opt.FOUR_PIECE)
+
+
+def random_request(r):
+    sets = r.choice([
+        lambda: [], lambda: [[r.choice(FOUR)]], lambda: [r.sample(FOUR, 3), r.sample(TWO, 3)],
+        lambda: [r.sample(TWO, 2)], lambda: [r.sample(TWO, 3), r.sample(TWO, 3)], lambda: [["HealthSet"], ["HealthSet"]],
+        lambda: [r.sample(TWO, 4), r.sample(TWO, 4), r.sample(TWO, 4)]])()
+    limits = {n: v for n, v in {
+        "spd": (r.randint(120, 190), r.choice([None, None, 200])), "cr": (r.randint(20, 60), r.choice([None, 100])),
+        "ehp": (r.randint(30, 60) * 1000, None), "mcdmg": (r.randint(2, 6) * 1000, r.choice([None, 9000])),
+        "hp": (r.randint(8, 14) * 1000, None), "dmg": (2500, None), "eff": (None, 40),
+        "ehpps": (6000, None)}.items() if r.random() < .3}
+    return opt.Request(sets=sets, limits=limits, sort=r.choice(opt.STATS + opt.RATINGS))
+
+
+@pytest.fixture(params=["C", "numpy"])
+def engine(request, monkeypatch):
+    if request.param == "numpy":
+        monkeypatch.setattr(opt, "native", lambda: None)
+    elif not opt.native():
+        pytest.skip("optimizer.c isn't compiled (python packaging/native.py)")
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_search_finds_the_same_builds_as_trying_all(seed, engine, monkeypatch):
+    monkeypatch.setattr(opt, "LEAF", 2)  # deep trees, also with little gear
+    monkeypatch.setattr(opt, "SEEDS", (2,))
+    r = random.Random(seed)
+    req = random_request(r)
+    wanted = sorted({s for g in req.sets for s in g} | {"HealthSet", "SpeedSet", "PenetrationSet", "TorrentSet"})
+    save = account(7, seed, wanted)
+    everything = every_build(save, req)
+    found = opt.search(save, "h", STATUS, req, keep=25)
+    assert found.complete
+    assert [b["stats"][req.sort] for b in found.builds] == everything[:25].tolist()
+    assert len({tuple(i.id for i in b["items"]) for b in found.builds}) == len(found.builds)
+
+
+def test_two_two_piece_sets_with_two_free_slots_count_what_the_free_slots_complete(engine):
+    """The trial version missed these: the two free pieces can complete a third set, or double one."""
+    save = account(7, 3, ["HealthSet", "ImmunitySet", "CriticalSet"])
+    req = opt.Request(sets=[["HealthSet"], ["ImmunitySet"]], sort="hp")
+    found = opt.search(save, "h", STATUS, req, keep=500)
+    assert [b["stats"]["hp"] for b in found.builds] == every_build(save, req)[:500].tolist()
+    held = [Counter(i.set for i in b["items"]) for b in found.builds]
+    assert any(h["HealthSet"] == 4 for h in held) and all(h["HealthSet"] >= 2 <= h["ImmunitySet"] for h in held)
+
+
+@pytest.mark.parametrize("keep_current", [False, True])
+def test_a_maximum_on_a_stat_that_no_gear_changes(engine, keep_current):
+    """optimizer.c found nothing here: the weight of a stat without any spread was a billion."""
+    items = [gear(n, slot, "HealthSet", subs=[("HealthPercent", 4 + n % 7, 1)], equippedById="h" if n < 6 else None)
+             for n, slot in enumerate(GEAR_SLOTS * 4)]
+    save = parse_save({"heroes": [{"id": "h", "name": "Aki"}], "items": items})
+    req = opt.Request(limits={"spd": (None, 300)}, sort="hp", keep_current=keep_current)
+    found = opt.search(save, "h", STATUS, req, keep=5)
+    assert found.complete and len(found.builds) == (1 if keep_current else 5)
+    assert [b["stats"]["hp"] for b in found.builds] == every_build(save, req)[:5].tolist()
+
+
+def test_the_time_limit_stops_the_search(engine):
+    found = opt.search(account(7, 1), "h", STATUS, opt.Request(), seconds=0)
+    assert not found.complete
+
+
+def test_sets_the_gear_cannot_make_give_no_builds():
+    save = account(5, 1, ["SpeedSet"])
+    found = opt.search(save, "h", STATUS, opt.Request(sets=[["HealthSet"]]))
+    assert found.complete and not found.builds
+    with pytest.raises(ValueError):
+        opt.set_patterns(opt.Request(sets=[["SpeedSet"], ["AttackSet"]]))
+
+
+def test_stats_of_a_build():
+    items = [Item.from_json(d) for d in (
+        gear(1, "Weapon", subs=[("Speed", 10, 3), ("CriticalHitChancePercent", 5, 1)]), gear(2, "Helmet"),
+        gear(3, "Armor"), gear(4, "Necklace", "HealthSet", ("CriticalHitDamagePercent", 70)),
+        gear(5, "Ring", "HealthSet", ("HealthPercent", 65)), gear(6, "Boots", main=("Speed", 45)))]
+    hero = {"stars": 6, "bonusAtkPercent": 12, "aeiAtk": 100, "aeiSpeed": 5, "finalHpMultiplier": 10}
+    got = opt.build_stats(opt.Unit(STATUS, hero), items)
+    assert got["atk"] == 1000 + 120 + 100 + 525
+    assert got["hp"] == round((6000 + 2835 + 3900 + 1200) * 1.2)  # 10% of the hero + 10% set by hand, on the total
+    assert got["def"] == 600 + 310
+    assert got["spd"] == int(110 + 5 + 10 + 45 + 110 * .25)
+    assert (got["cr"], got["cd"], got["eff"], got["res"]) == (20, 220, 0, 30)
+    assert got["ehp"] == int(16722 * (910 / 300 + 1))
+    assert got["mcdmg"] == int(1745 * 2.2)
+    assert got["dmg"] == int(1745 * (1 + .2 * 1.2))
+    assert opt.Unit(STATUS, {"stars": 5}).start.tolist() == [800, 5000, 500, 105, 15, 150, 0, 18]
+
+
+def test_level_85_gear_counts_as_reforged():
+    subs = [("Speed", 9, 3), ("Attack", 80, 2), ("CriticalHitDamagePercent", 24, 5), ("HealthPercent", 6, 1)]
+    raw = gear(1, "Boots", main=("Speed", 40), subs=subs, level=85)
+    item = Item.from_json(raw)
+    assert opt.item_stats(item) == {"Speed": 45 + 11, "Attack": 102, "CriticalHitDamagePercent": 30, "HealthPercent": 7}
+    assert opt.item_stats(item, reforge=False) == {"Speed": 49, "Attack": 80, "CriticalHitDamagePercent": 24, "HealthPercent": 6}
+    for other in ({"level": 88}, {"name": "Gaveleet's Boots"}, {"enhance": 12}):  # can't be reforged
+        assert opt.item_stats(Item.from_json({**raw, **other}))["Attack"] == 80
+
+
+def test_which_gear_may_be_used():
+    items = [gear(1, "Boots"), gear(2, "Boots", equippedById="above"), gear(3, "Boots", equippedById="below"),
+             gear(4, "Boots", locked=True), gear(5, "Boots", equippedById="h", locked=True),
+             gear(6, "Boots", main=("HealthPercent", 65)), gear(7, "Boots", "RageSet"),
+             gear(8, "Boots", subs=[("Speed", 20, 5)], enhance=12), gear(9, "Ring")]
+    save = parse_save({"heroes": [{"id": i, "name": "Aki"} for i in ("above", "h", "below")], "items": items})
+    unit = opt.Unit(STATUS, {})
+
+    def ids(**options):
+        return [int(i.id[1:]) for i in opt.candidates(save, "h", unit, opt.Request(**options))["Boots"]]
+    assert ids() == [1, 3, 5, 6, 7, 8]
+    assert ids(lower_ranked_only=False, locked=True) == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert ids(equipped=False, mains={"Boots": ["Speed"]}, exclude_sets=["RageSet"], min_enhance=15) == [1, 5]
+    assert ids(exclude_heroes=["below", "h"]) == [1, 5, 6, 7, 8]  # never the hero's own
+    assert ids(keep_current=True) == [5]
+    assert ids(priority={"spd": 1}, top=25) == [8, 1]  # 25% of all 8 boots
+    assert ids(sets=[["SpeedSet"], ["HealthSet"]]) == [1, 3, 5, 6, 8]  # no free slots: only those sets
+    assert 7 in ids(sets=[["SpeedSet"]])
+
+
+def test_a_search_saved_in_fribbels():
+    req = opt.Request.from_fribbels({
+        "inputSetsOne": ["SpeedSet"], "inputSetsTwo": ["ImmunitySet", "HealthSet"], "inputSetsThree": [],
+        "inputBootsStat": ["Speed"], "inputRingStat": [], "inputSpdMinLimit": 250, "inputSpdMaxLimit": opt.NO_MAX,
+        "inputCrMinLimit": 0, "inputCrMaxLimit": 105, "inputMinEhpLimit": 100000, "inputMinDmgHLimit": 6000,
+        "inputFilterPriority": 35, "inputSpdPriority": 3, "inputAtkPriority": -1, "inputHpPriority": 0,
+        "inputPredictReforges": True, "inputAllowEquippedItems": True, "inputOrderedHeroPriority": True}, sort="ehp")
+    assert req == opt.Request(
+        sets=[["SpeedSet"], ["ImmunitySet", "HealthSet"]], mains={"Boots": ["Speed"]},
+        limits={"spd": (250, None), "cr": (None, 105), "ehp": (100000, None), "dmgh": (6000, None)},
+        priority={"atk": -1, "spd": 3}, top=35, sort="ehp")
