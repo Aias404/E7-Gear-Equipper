@@ -37,13 +37,17 @@ def read_json(name: str, default=None):
 
 
 def write_json(name: str, data) -> Path:
+    return write_bytes(name, json.dumps(data).encode("utf-8"))
+
+
+def write_bytes(name: str, data: bytes) -> Path:
     """Write atomically, so a crash mid-write never leaves a half file behind."""
     path = data_dir() / name
     with _lock:
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name, suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
             _replace(tmp, path)
         except BaseException:
             try:

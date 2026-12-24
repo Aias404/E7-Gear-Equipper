@@ -37,9 +37,14 @@ def account():
 
 @pytest.fixture
 def app(tmp_path):
-    gamedata.set_hero_data({n: {"code": n[:4], "status": STATUS} for n in ("Tamarinne", "Kise", "Aki")})
     path = tmp_path / "autosave.json"
     path.write_text(json.dumps(account()), encoding="utf-8")
+    yield from running(path)
+
+
+def running(path):
+    """The app on this Fribbels save, as a function that posts to it."""
+    gamedata.set_hero_data({n: {"code": n[:4], "status": STATUS} for n in ("Tamarinne", "Kise", "Aki")})
     srv = server.make_server(path, port=0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 

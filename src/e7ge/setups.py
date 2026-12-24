@@ -7,6 +7,7 @@ app reads it (`apply`); the export writes them into Fribbels, and once his save 
 
 - `setups`: hero ID -> the fields of the hero in the save that a setup decides.
 - `builds`: hero ID -> {the six in-game item IDs in slot order, joined by commas: name, or None = removed}.
+- `heroOrder`: hero IDs, the best rank first (Fribbels' rank is a hero's place in the save).
 """
 
 from __future__ import annotations
@@ -175,9 +176,16 @@ def valid(save: Save, settings: dict) -> tuple[dict, dict]:
     return setups, builds
 
 
+def ranked(heroes: list, order: list) -> list:
+    """The heroes in the order set in this app. Heroes it doesn't have (added since) go last."""
+    place = {h: n for n, h in enumerate(order)}
+    return sorted(heroes, key=lambda h: place.get(h.id, len(place)))
+
+
 def apply(save: Save, settings: dict) -> Save:
-    """`save` with the setups and builds of this app on its heroes. A hero with a setup loses Fribbels'
-    stats, which were for the old one."""
+    """`save` with the ranks, setups and builds of this app on its heroes. A hero with a setup loses
+    Fribbels' stats, which were for the old one."""
+    save = replace(save, heroes=ranked(save.heroes, settings.get("heroOrder") or []))
     setups, builds = settings.get("setups") or {}, settings.get("builds") or {}
     if not setups and not builds:
         return save

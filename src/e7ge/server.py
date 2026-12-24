@@ -13,7 +13,7 @@ import shutil
 import threading
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +22,7 @@ from pathlib import Path
 
 from e7ge import appdata, desktop, fribbels, gamedata, moves, remote, scanner, screen, setups
 from e7ge.overview import build_overview, item_summary
-from e7ge.save import Item, Save, default_save_dir, load_save, parse_save
+from e7ge.save import Item, Save, default_save_dir, default_save_path, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
 
 _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
@@ -32,7 +32,11 @@ _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; 
 _MAX_UPLOAD = 200 * 1024 * 1024
 SEARCH_SECONDS = 10  # the gear optimizer stops here with the best builds so far
 EXPORT_NAME = "e7ge-export.json"  # Export to Fribbels: one file, replaced each time
+SAVE_COPY = "fribbels-save.json"  # the latest Fribbels save read: the plan stays when his own file is gone
 UNDO_FILE = "undo.json"  # heroKey -> {"slots": {slot: in-game ID or None}, "at": time}: the gear before Equip
+
+
+NO_SAVE = Save(path=None, heroes=[], items=[])
 
 
 def _optimizer():
@@ -118,26 +122,35 @@ class AppState:
 
     def set_uploaded_save(self, data: dict, name: str) -> None:
         save = parse_save(data, Path(f"{name} (uploaded)"))
+        with suppress(OSError):
+            appdata.write_json(SAVE_COPY, data)
         with self._lock:
             self._save, self._uploaded, self._save_mtime = save, True, None
 
     def _current_save(self) -> Save | None:
         if self._uploaded:
             return self._save
+        mtime = self.save_path.stat().st_mtime if self.save_path is not None and self.save_path.is_file() else None
+        if self._save is not None and mtime == self._save_mtime:
+            return self._save
         self._save_error = None
-        if self.save_path is None or not self.save_path.is_file():
-            self._save = None
-            if self.save_path is not None:
-                self._save_error = f"Optimizer save not found: {self.save_path}"
-            return None
-        mtime = self.save_path.stat().st_mtime
-        if self._save is None or mtime != self._save_mtime:
+        if mtime is not None:
             try:
-                self._save = load_save(self.save_path)
-                self._save_mtime = mtime
+                raw = self.save_path.read_bytes()
+                self._save, self._save_mtime = parse_save(json.loads(raw), self.save_path), mtime
             except (ValueError, OSError) as e:
                 self._save_error = f"Could not read the optimizer save: {e}"
-                self._save = None
+            else:
+                with suppress(OSError):
+                    appdata.write_bytes(SAVE_COPY, raw)
+                return self._save
+        elif self.save_path not in (None, default_save_path()):  # no save in the usual place: no Fribbels here
+            self._save_error = f"Optimizer save not found: {self.save_path}"
+        try:
+            self._save = load_save(appdata.data_dir() / SAVE_COPY)
+        except (ValueError, OSError):
+            self._save = None
+        self._save_mtime = None  # an unreadable file is read again next time
         return self._save
 
     def save(self) -> Save | None:
@@ -149,13 +162,15 @@ class AppState:
             save = self._current_save()
             error = self._save_error
         settings = self.settings(save)
-        ov = build_overview(save, scanner.load_scan(), settings)
+        ov = build_overview(save or NO_SAVE, scanner.load_scan(), settings)
         ov["saveError"] = error
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
-        ov["moveCount"] = len(settings.get("moves") or [])
-        ov["keepCount"] = sum(len(k["slots"]) for k in settings.get("keeps") or [])
-        ov["setupCount"] = len(settings.get("setups") or {})
-        ov["buildCount"] = sum(map(len, (settings.get("builds") or {}).values()))
+        waiting = settings if save else {}  # for the export; without Fribbels nothing waits for it
+        ov["moveCount"] = len(waiting.get("moves") or [])
+        ov["keepCount"] = sum(len(k["slots"]) for k in waiting.get("keeps") or [])
+        ov["setupCount"] = len(waiting.get("setups") or {})
+        ov["buildCount"] = sum(map(len, (waiting.get("builds") or {}).values()))
+        ov["rankChanged"] = bool(waiting.get("heroOrder"))
         ov["fribbelsExe"] = settings.get("fribbelsExe")
         from e7ge.scanner.auto import game_launch
         ov["game"] = game_launch(settings)
@@ -236,10 +251,13 @@ class AppState:
         return settings
 
     def full_save(self, settings: dict):
-        """The optimizer save plus the heroes, hero setups and saved builds made in this app."""
+        """The optimizer save plus the heroes, ranks, hero setups and saved builds made in this app. Without a
+        save (no Fribbels on this PC) the app's own heroes are the whole plan."""
         save = self.save()
         if save is None:
-            raise ValueError("Load your Fribbels optimizer save first.")
+            if self._save_error:  # there is a plan, so don't start another one without it
+                raise ValueError(self._save_error)
+            save = NO_SAVE
         return setups.apply(moves.add_created(save, moves.valid_created(save, settings.get("createdHeroes") or [])), settings)
 
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
@@ -1143,12 +1161,18 @@ def _make_handler(state: AppState):
                     settings["nicknames"].pop(uid, None)
             if "move" in body:
                 target = self._move(settings, body["move"])
+            if "addHero" in body:
+                target = self._add_heroes(settings, None if body["addHero"].get("all") else str(body["addHero"]["unitId"]))
+            if "removeHero" in body:
+                moves.remove_created(settings, str(body["removeHero"].get("heroId") or ""))
+            if "rank" in body:
+                self._rank(settings, body["rank"])
             if "undoMove" in body:
                 settings["moves"] = moves.undo_move(settings.get("moves") or [], str(body["undoMove"].get("heroId") or ""))
                 # A hero created only to receive a build goes again when that build goes.
                 targets = {e[k] for n, k in (("moves", "targetHeroId"), ("keeps", "heroId")) for e in settings.get(n) or []}
                 targets |= {*(settings.get("setups") or {}), *(settings.get("builds") or {})}
-                kept = [c for c in settings.get("createdHeroes") or [] if c["id"] in targets]
+                kept = [c for c in settings.get("createdHeroes") or [] if c["id"] in targets or c.get("added")]
                 gone = {c["id"] for c in settings.get("createdHeroes") or []} - {c["id"] for c in kept}
                 settings["createdHeroes"] = kept
                 for h in gone:
@@ -1193,34 +1217,79 @@ def _make_handler(state: AppState):
                 state.chibi_changed(settings)
             return target
 
-        def _move(self, settings: dict, move: dict) -> None:
+        def _create(self, settings: dict, unit_id: str | None, name: str = "") -> str:
+            """Add a hero to the plan that Fribbels doesn't have: one from the gear load, or any game hero by name."""
+            if unit_id:
+                scan = scanner.load_scan() or {}
+                unit = next((u for u in scan.get("heroes") or [] if u.get("unitId") == unit_id), None)
+                if unit is None:
+                    raise ValueError("That hero isn't in your latest scan.")
+                name = unit["name"]
+            info = gamedata.lookup(name)
+            if not info:
+                raise ValueError(f"No hero data for '{name}': it couldn't be downloaded, or doesn't have this hero yet.")
+            created = moves.new_hero(name, info, unit_id, [h.id for h in state.full_save(settings).heroes if h.name == name])
+            settings.setdefault("createdHeroes", []).append(created)
+            if unit_id:
+                for h, u in list(settings["links"].items()):
+                    if u == unit_id:
+                        settings["links"][h] = ""
+                settings["links"][created["id"]] = unit_id
+            return created["id"]
+
+        def _add_heroes(self, settings: dict, unit_id: str | None) -> str | None:
+            """Take a hero of the gear load into the plan, with the gear it wears (None: every hero that wears six
+            pieces), so other heroes' builds don't take that gear for free."""
+            heroes = [h for h in state.overview()["heroes"] if h["unitId"] and h["wearing" if unit_id is None else "unitId"] == (unit_id or 6)]
+            if not heroes:
+                raise ValueError("That hero isn't in your latest scan." if unit_id is not None else "No hero wears six pieces.")
+            if unit_id is not None and heroes[0]["heroId"]:
+                return heroes[0]["heroId"]  # pressed twice
+            worn: dict = {}
+            for d in (scanner.load_scan() or {}).get("items") or []:
+                if isinstance(d, dict) and d.get("ingameEquippedId"):
+                    worn.setdefault(str(d["ingameEquippedId"]), []).append(d)
+            plan = moves.planned(state.full_save(settings), settings)
+            target = None
+            for hero in heroes:
+                if hero["heroId"] or (unit_id is None and not gamedata.lookup(hero["name"])):
+                    continue
+                target = self._create(settings, hero["unitId"])
+                created = settings["createdHeroes"][-1]
+                created["added"] = True  # stays when a build moved to it is moved back
+                if keep := moves.keep_worn(plan, created, worn.get(hero["unitId"], [])):
+                    settings["keeps"] = [*(settings.get("keeps") or []), keep]
+            return target
+
+        def _rank(self, settings: dict, rank: dict) -> None:
+            """Move a hero to place `rank` (1 = top) and shift the others, or `reset`: Fribbels' order again."""
+            if rank.get("reset"):
+                settings["heroOrder"] = []
+                return
+            hero_id, place = str(rank["heroId"]), rank["rank"]
+            if type(place) is not int:
+                raise ValueError("A rank is a whole number, 1 for the top.")
+            order = [h.id for h in state.full_save(settings).heroes]
+            if hero_id not in order:
+                raise ValueError("That hero isn't in your plan.")
+            order.remove(hero_id)
+            order.insert(max(place, 1) - 1, hero_id)
+            settings["heroOrder"] = order
+
+        def _move(self, settings: dict, move: dict) -> str:
             """Move a build to an optimizer hero, or to a scanned hero / game hero Fribbels doesn't have yet."""
+            source = str(move.get("fromHeroId") or "")
+            to_hero = str(move.get("toHeroId") or "") or self._create(
+                settings, str(move.get("toUnitId") or "") or None, str(move.get("toNewHeroName") or ""))
             full = state.full_save(settings)
-            to_hero = str(move.get("toHeroId") or "")
-            if not to_hero:
-                unit_id = str(move.get("toUnitId") or "") or None
-                if unit_id:
-                    scan = scanner.load_scan() or {}
-                    unit = next((u for u in scan.get("heroes") or [] if u.get("unitId") == unit_id), None)
-                    if unit is None:
-                        raise ValueError("That hero isn't in your latest scan.")
-                    name = unit["name"]
-                else:
-                    name = str(move.get("toNewHeroName") or "")
-                info = gamedata.lookup(name)
-                if not info:
-                    raise ValueError(f"'{name}' isn't a hero Fribbels knows, so it can't be created there.")
-                created = moves.new_hero(name, info, unit_id, [h.id for h in full.heroes if h.name == name])
-                settings.setdefault("createdHeroes", []).append(created)
-                if unit_id:
-                    for h, u in list(settings["links"].items()):
-                        if u == unit_id:
-                            settings["links"][h] = ""
-                    settings["links"][created["id"]] = unit_id
-                full = state.full_save(settings)
-                to_hero = created["id"]
-            settings["moves"] = moves.make_move(full, moves.valid_moves(full, settings.get("moves") or [], settings.get("keeps") or []),
-                                                str(move.get("fromHeroId") or ""), to_hero)
+            active = moves.valid_moves(full, settings.get("moves") or [], settings.get("keeps") or [])
+            if not any(i.equipped_by_id == source for i in full.items) and not any(m["targetHeroId"] == source for m in active):
+                # All of its build was chosen in this app: the target gets it chosen instead.
+                gear = {i.gear: i.raw for i in moves.planned(full, settings).items if i.equipped_by_id == source}
+                if gear:
+                    moves.add_keep(full, settings, to_hero, gear)
+                    return to_hero
+            settings["moves"] = moves.make_move(full, active, source, to_hero)
             return to_hero
 
         def _keep(self, settings: dict, keep: dict) -> None:
@@ -1275,6 +1344,8 @@ def _make_handler(state: AppState):
             saved.setdefault(hero_id, {})[key] = None if name is None else str(name).strip()[:40] or hero.name
 
         def _export(self) -> None:
+            if state.save() is None:  # loading a file without his gear would wipe Fribbels
+                raise RuntimeError("There's no Fribbels save to add your builds to. Without Fribbels you don't need the export.")
             settings = state.settings()
             save = state.full_save(settings)
             active, keeps = moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
