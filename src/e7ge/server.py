@@ -19,8 +19,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
+from urllib.parse import unquote
 
-from e7ge import appdata, desktop, fribbels, gamedata, moves, remote, scanner, screen, setups
+from e7ge import appdata, desktop, fribbels, gamedata, moves, pictures, remote, scanner, screen, setups
 from e7ge.overview import build_overview, item_summary
 from e7ge.save import Item, Save, default_save_dir, default_save_path, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
@@ -977,7 +978,11 @@ def _make_handler(state: AppState):
                 return
             if path.startswith("/icons/"):
                 parts = path.split("/")
-                if len(parts) == 4 and parts[3].endswith(".png"):
+                if len(parts) == 4 and parts[2] in pictures.KINDS:
+                    if found := pictures.get(parts[2], unquote(parts[3].removesuffix(".png"))):
+                        self._send(*found, cache="max-age=604800")
+                        return
+                elif len(parts) == 4 and parts[3].endswith(".png"):
                     data = gamedata.icon_bytes(parts[2], parts[3][:-4])
                     if data:
                         self._send(data, "image/png", cache="max-age=604800")
