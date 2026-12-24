@@ -922,7 +922,7 @@ function renderEnhance() {
   put($("enhList"), `<div class="progress">${rows.length ? `<b>${count("enhance")}</b> to enhance, <b>${count("try")}</b> to try, <b>${count("stop")}</b> to leave` : ov.scan || ov.savePath ? "No gear below +15 that's worth a look." : "No gear yet: load it on the Sync page."}${busy ? " · Working it out…" : ""}</div>
     ${rows.length ? `<div class="table-wrap"><table class="reforge-table enh-table"><thead><tr><th>Piece</th><th title="Green: the ones the hero in the Good for column uses">Substats</th>
       <th title="The game's Equipment Score now">Score</th><th title="The kind of hero whose stats it has">Good for</th>
-      <th title="The average score at +15 (level 85 gear: reforged), counting only the main stat and substats that hero uses">At +15</th>
+      <th title="The average score at +15 (level 85 gear: reforged), counting only the main stat and substats that hero uses">Useful at +15</th>
       <th title="How likely it reaches your goal">Chance</th><th>Advice</th>
       <th title="Stop at +3, +6, +9 and +12 and count: at least this many of the new rolls must have gone into a green substat (a new green one counts too). Fewer: leave the piece.">Go on with</th></tr></thead><tbody>
       ${shown.map((r) => enhanceHtml(r, result.useful)).join("")}</tbody></table></div>` : ""}

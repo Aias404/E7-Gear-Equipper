@@ -382,13 +382,14 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 /* ---- gear to enhance ---- */
 .enh-table tbody tr:not([data-hero]) { cursor: default; }
 .enh-table .num { font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
-.enh-piece { display: inline-grid; vertical-align: middle; margin-left: 10px; font: 14px/1.35 var(--narrow); }
+.enh-piece { max-width: calc(100% - 50px); display: inline-grid; vertical-align: middle; margin-left: 10px; font: 14px/1.35 var(--narrow); }
 .enh-subs span, .enh-hits span { display: inline-block; margin-right: 12px; white-space: nowrap; font: 14px var(--narrow); }
 .enh-subs span { color: var(--muted); }
 .enh-subs .useful, .enh-hits b { color: var(--ok); }
 .tag.enh-enhance { background: rgba(79,191,127,.16); color: var(--ok); }
 .tag.enh-try { background: rgba(224,178,79,.16); color: var(--warn); }
 .tag.enh-stop { color: var(--muted); }
+.enh-table .rf-cell { min-width: 210px; }
 #enhGoal { vertical-align: middle; width: 200px; }
 #enhGoalOut { display: inline-block; min-width: 28px; font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
 
