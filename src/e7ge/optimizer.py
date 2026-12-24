@@ -99,7 +99,7 @@ class Request:
     exclude_sets: list[str] = field(default_factory=list)
     exclude_heroes: list[str] = field(default_factory=list)  # never take these heroes' gear
     min_enhance: int = 0
-    reforge: bool = True  # count level 85 gear as reforged
+    reforge: bool = True  # count level 85 gear at +15 as reforged
     locked: bool = False  # may take locked gear
     equipped: bool = True  # may take gear planned for other heroes
     lower_ranked_only: bool = True  # but only from heroes below this one in Fribbels' list
@@ -108,10 +108,11 @@ class Request:
 
     @classmethod
     def from_fribbels(cls, q: dict, sort: str = "spd") -> "Request":
-        """A search saved on a hero in Fribbels (`optimizationRequest`)."""
+        """A search saved on a hero in Fribbels (`optimizationRequest`). Not read: his filters on gear score,
+        modifications, CP, skill damage (S1 to S3), upgrades, conversions, score, BS and priority."""
         limits = {}
         for name, (low, high) in FRIBBELS_LIMITS.items():
-            lo, hi = q.get(low) or None, q.get(high)
+            lo, hi = q.get(low) or None, q.get(high) or None  # 0 = left empty
             hi = None if hi is None or hi >= NO_MAX else hi
             if lo is not None or hi is not None:
                 limits[name] = (lo, hi)
@@ -133,8 +134,9 @@ class Request:
 # --- Stats -----------------------------------------------------------------------------------------------
 
 def item_stats(item: Item, reforge: bool = True) -> dict:
-    """Gear stat -> value of the item, main stat included; level 85 gear as it will be once reforged."""
-    after = reforge and reforgeable(item)
+    """Gear stat -> value of the item, main stat included; level 85 gear at +15 as it will be once
+    reforged (below +15 the game can't reforge it, and its next rolls aren't known)."""
+    after = reforge and reforgeable(item) and item.enhance >= 15
     main, value = item.main.get("type"), item.main.get("value") or 0
     out = Counter({main: REFORGED_MAIN.get(main, value) if after else value})
     for s in item.substats:
@@ -431,7 +433,8 @@ class _Search:
         limits = need > -np.inf
         A, b = rows[limits], need[limits]
         gear = [np.pad(g, ((0, 0), (0, 1))) for g in self.gear]
-        spread = np.sqrt(sum((g @ A.T).var(0) for g in gear)) + 1e-9
+        spread = np.sqrt(sum((g @ A.T).var(0) for g in gear))
+        spread[spread < 1e-9] = 1  # the same for all gear: it can't tell builds apart
         goal = self.tangent(self.req.sort, self.bar + 1, centre) if self.bar > 0 else None
         self.aim = self.bar
         self.goal = goal and goal[0]
@@ -537,25 +540,29 @@ class _Search:
         need, stop, lock, failed = np.empty(width, np.float32), ctypes.c_int(0), threading.Lock(), []
 
         def share():
-            need[:] = np.maximum(self.need - self.slack, _NONE)
+            need[:] = self.need - self.slack
 
         def work(part, parts, jobs, pair):
-            picks, picked = np.empty((ROOM, 6), np.int32), np.empty(ROOM, np.int32)
+            try:
+                picks, picked = np.empty((ROOM, 6), np.int32), np.empty(ROOM, np.int32)
 
-            def found(count, *_):
-                try:
-                    with lock:
-                        self.offer(picked[:count].astype(int),
-                                   np.column_stack([n[i] for n, i in zip(numbers, picks[:count].T)]))
-                        share()
-                        stop.value |= int(self.restart())
-                except Exception as e:  # noqa: BLE001 - ctypes would only print it
-                    failed.append(e)
-                    stop.value = 1
-            library.search((_FLOATS * 6)(*(_pointer(i, _FLOATS) for i in items)), width, len(jobs),
-                           _pointer(jobs, _INTS), _pointer(pair, _INTS), _pointer(extra, _FLOATS),
-                           _pointer(need, _FLOATS), ctypes.byref(stop), part, parts,
-                           _pointer(picks, _INTS), _pointer(picked, _INTS), ROOM, _FOUND(found))
+                def found(count, *_):
+                    try:
+                        with lock:
+                            self.offer(picked[:count].astype(int),
+                                       np.column_stack([n[i] for n, i in zip(numbers, picks[:count].T)]))
+                            share()
+                            stop.value |= int(self.restart())
+                    except Exception as e:  # noqa: BLE001 - ctypes would only print it
+                        failed.append(e)
+                        stop.value = 1
+                library.search((_FLOATS * 6)(*(_pointer(i, _FLOATS) for i in items)), width, len(jobs),
+                               _pointer(jobs, _INTS), _pointer(pair, _INTS), _pointer(extra, _FLOATS),
+                               _pointer(need, _FLOATS), ctypes.byref(stop), part, parts,
+                               _pointer(picks, _INTS), _pointer(picked, _INTS), ROOM, _FOUND(found))
+            except Exception as e:  # noqa: BLE001 - raised again once every thread is done
+                failed.append(e)
+                stop.value = 1
 
         share()
         cores = os.cpu_count() or 1

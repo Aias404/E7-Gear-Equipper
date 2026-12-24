@@ -55,7 +55,8 @@ jobs:
           name: E7GearEquipper
           path: dist/E7GearEquipper.exe
 
-      - uses: actions/upload-artifact@v4
+      - name: Keep the compiled inner loop too, for running from source without a compiler
+        uses: actions/upload-artifact@v4
         with:
           name: optimizer-dll
           path: src/e7ge/_optimizer.dll

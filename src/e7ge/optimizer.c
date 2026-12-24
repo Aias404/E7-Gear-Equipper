@@ -10,7 +10,7 @@
 #define API
 #endif
 #define SLOTS 6
-#define WIDTH 32 /* most columns; optimizer.py checks it */
+#define WIDTH 32 /* most columns: 8 stats, a minimum per rating (9) and a maximum per stat (8), the weighted sum */
 
 typedef void (*found_fn)(int count, const int *picks, const int *pair);
 
@@ -49,7 +49,7 @@ API void search(const float *const items[SLOTS], int width, int jobs, const int 
         while (slot >= 0) {
             at[slot] += slot ? 1 : parts;
             if (at[slot] >= lists[2 * slot + 1]) { slot--; continue; }
-            if (slot < 3 && *stop) return;
+            if (slot < 3 && *stop) goto end;
             goal[width - 1] = need[width - 1]; /* the only one that rises */
             const float *item = row[slot] + (size_t)at[slot] * width, *have = sum[slot], *open = rest[slot + 1];
             float *next = sum[slot + 1];
@@ -67,5 +67,6 @@ API void search(const float *const items[SLOTS], int width, int jobs, const int 
             if (++count == room) { found(count, picks, picked_pair); count = 0; }
         }
     }
+end:
     if (count) found(count, picks, picked_pair);
 }

@@ -23,7 +23,7 @@ def reforge(save):
     wrong = checked = 0
     for item in save.items:
         his = item.raw.get("reforgedStats")
-        if not his:
+        if not his or (opt.reforgeable(item) and item.enhance < 15):  # we only reforge gear at +15, he predicts all
             continue
         want = Counter({k: his.get(k) or 0 for k in opt.STAT_OF})
         want[his["mainType"]] += his["mainValue"]

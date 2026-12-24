@@ -122,6 +122,18 @@ def test_two_two_piece_sets_with_two_free_slots_count_what_the_free_slots_comple
     assert any(h["HealthSet"] == 4 for h in held) and all(h["HealthSet"] >= 2 <= h["ImmunitySet"] for h in held)
 
 
+@pytest.mark.parametrize("keep_current", [False, True])
+def test_a_maximum_on_a_stat_that_no_gear_changes(engine, keep_current):
+    """optimizer.c found nothing here: the weight of a stat without any spread was a billion."""
+    items = [gear(n, slot, "HealthSet", subs=[("HealthPercent", 4 + n % 7, 1)], equippedById="h" if n < 6 else None)
+             for n, slot in enumerate(GEAR_SLOTS * 4)]
+    save = parse_save({"heroes": [{"id": "h", "name": "Aki"}], "items": items})
+    req = opt.Request(limits={"spd": (None, 300)}, sort="hp", keep_current=keep_current)
+    found = opt.search(save, "h", STATUS, req, keep=5)
+    assert found.complete and len(found.builds) == (1 if keep_current else 5)
+    assert [b["stats"]["hp"] for b in found.builds] == every_build(save, req)[:5].tolist()
+
+
 def test_the_time_limit_stops_the_search(engine):
     found = opt.search(account(7, 1), "h", STATUS, opt.Request(), seconds=0)
     assert not found.complete
@@ -159,7 +171,7 @@ def test_level_85_gear_counts_as_reforged():
     item = Item.from_json(raw)
     assert opt.item_stats(item) == {"Speed": 45 + 11, "Attack": 102, "CriticalHitDamagePercent": 30, "HealthPercent": 7}
     assert opt.item_stats(item, reforge=False) == {"Speed": 49, "Attack": 80, "CriticalHitDamagePercent": 24, "HealthPercent": 6}
-    for other in ({"level": 88}, {"name": "Gaveleet's Boots"}):  # can't be reforged
+    for other in ({"level": 88}, {"name": "Gaveleet's Boots"}, {"enhance": 12}):  # can't be reforged
         assert opt.item_stats(Item.from_json({**raw, **other}))["Attack"] == 80
 
 
