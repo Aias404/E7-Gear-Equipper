@@ -318,7 +318,8 @@ def read_way(img, reading: dict) -> dict:
             return {**out, "tap": at, "what": what, "why": why}
     if _phrase(lines, "repairresources"):  # the title screen, its "Tap to Start" not read this time: look again
         return {**out, "loading": True}
-    confirm = [line for line in lines if shop._letters(line.text) == "confirm"]  # never "Confirm purchase"
+    # never "Confirm purchase" or a price next to it
+    confirm = [line for line in lines if "".join(c for c in line.text.lower() if c.isalnum()) == "confirm"]
     if _phrase(lines, "checkinreward") and (at := _phrase(confirm, "confirm", left=w / 2)):
         return {**out, "tap": at, "what": "check-in", "why": "Confirm the check-in reward."}
     # OCR reads the label as "Sécrgt Shop" too (live 2026-12-24)
@@ -355,12 +356,12 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
     w = r.get("way") or {}
     if not w.get("lobby"):
         way.lobby = None  # it settles again when it comes back
-        way.quit_seen = way.quit_seen and bool(w.get("quiet"))
+    way.quit_seen = way.quit_seen and bool(w.get("quiet")) and not w.get("lobby")
     if w.get("loading"):
-        way.since, way.quit_seen = now, False
+        way.since = now
         return Step("wait", "The game is loading…")
     if w.get("tap"):
-        way.since, way.quit_seen = now, False
+        way.since = now
         way.taps += 1
         if way.taps > MAX_TAPS:
             return Step("stop", f"Tapped through {MAX_TAPS} title, check-in and popup screens without reaching the "
@@ -373,7 +374,7 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         if now < way.lobby:
             return Step("wait", "In the lobby. Getting to the Secret Shop…")
         if w.get("shopAt"):
-            way.quit_seen, way.lobby, way.unread = False, now + SHOP_WAIT, 0
+            way.lobby, way.unread = now + SHOP_WAIT, 0
             way.shop_clicks += 1
             if way.shop_clicks > SHOP_CLICKS:
                 return Step("stop", f"Clicked the lobby's Secret Shop button {SHOP_CLICKS} times, but the shop "
@@ -382,7 +383,6 @@ def way_step(r: dict, way: Way, now: float) -> Step | None:
         way.unread += 1
         if way.unread > MAX_SAME:
             return Step("stop", "The lobby shows no Secret Shop button the app can read. Stopped.")
-        way.quit_seen = False
         if way.unread == 1:  # OCR misses the label now and then (live 2026-12-24)
             return Step("wait", "In the lobby. Looking for the Secret Shop button…")
         # a popup may cover the button: Esc, never a tap that could land on it
@@ -421,7 +421,7 @@ class ShopRun:
         self._game, self._start_game, self._fit, self._read_way = game, start_game, fit, read_way
         self._way = Way() if game is not None else None
         self._stove = 0  # times STOVE windows were closed
-        self._close_popups = close_popups  # ("" / "x" / "close") -> how many STOVE ads are open (screen.close_stove)
+        self._close_popups = close_popups  # ("" / "x" / "close", handles) -> the open STOVE ads (screen.close_stove)
         self._inp, self.helper = inp, helper
         self._grab, self._read = grab or screen.capture, read or shop.read_shop
         self._save_dir, self._saved, self._rolling = save_dir, 0, []
@@ -598,10 +598,10 @@ class ShopRun:
             raise Stop("A STOVE window over the game doesn't close. Close it yourself, then start again.")
         self._update(message="Closing a STOVE window over the game…")
         self._wait_for_ad(STOVE_OPEN)
-        self._close_popups("x")
+        pressed = self._close_popups("x")
         self._wait_for_ad(1.0)
-        if self._close_popups(""):
-            self._close_popups("close")
+        if left := set(pressed) & set(self._close_popups("")):  # a new ad meanwhile gets its own turn
+            self._close_popups("close", left)
             with self._lock:  # for the log: the lobby may ignore clicks after this
                 self._state["log"].append({"kind": "stove", "why": "The ad's ✕ did nothing: closed its window.",
                                            "t": round(self._clock(), 2)})
