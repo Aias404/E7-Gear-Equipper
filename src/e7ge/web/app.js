@@ -146,8 +146,8 @@ function setOverview(data) {
   state.overview = data;
   const scan = data.scan;
   const when = scan ? whenText(scan.scannedAt) : "";
-  $("scanInfo").innerHTML = scan ? `Gear loaded ${esc(when)}` : `<span class="warn">No gear yet: start Epic Seven</span>`;
-  $("gearStatus").title = scan
+  $("scanInfo").innerHTML = data.saveError ? `<span class="warn">Can't read the Fribbels save</span>` : scan ? `Gear loaded ${esc(when)}` : `<span class="warn">No gear yet: start Epic Seven</span>`;
+  $("gearStatus").title = data.saveError ? `${data.saveError}. Your builds come from the app's last copy, if it has one. Click to pick another file.` : scan
     ? `Your gear and heroes as the app last read them from the game: ${scan.heroCount} heroes and ${scan.itemCount} items. Click to load them again.`
     : "The app hasn't read your gear from the game yet. Start Epic Seven while the app is open.";
   $("gearFacts").innerHTML = scan
@@ -680,7 +680,17 @@ function renderShell() {
     if (a.dataset.tab === "hero") a.href = "#/hero" + (state.selected ? "/" + encodeURIComponent(state.selected) : "");
   }
 }
+let pressed = false, owed = false;
+document.addEventListener("pointerdown", (e) => { pressed = e.button === 0; }, true);
+for (const [target, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
+  target.addEventListener(type, () => {
+    pressed = false;
+    if (owed) setTimeout(render); // after the click itself
+  }, true);
+}
 function render() {
+  owed = pressed; // a button replaced while it is held down would lose its click
+  if (pressed) return;
   renderShell(); renderFilters(); renderList();
   if (!state.overview || state.route.page === "sync") return;
   if (state.route.page === "settings") renderSettings();
@@ -710,6 +720,7 @@ function applyRoute() {
     store("selectedKey", state.selected);
   }
   if (state.route.page === "optimize") state.opt = null; // search again: the plan or the gear may have changed
+  state.setup = state.setupFor = null; // read again: Fribbels may have changed it
   if (state.route.page === "sync") pollScan();
   if (state.many) { state.many.ctl.abort(); state.many.stale = true; } // same here, and the filters
   if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
@@ -1080,8 +1091,13 @@ function renderRanks() {
       ${stats.map((k) => `<td class="rank-stat">${h.stats[k] === undefined || h.stats[k] === null ? "" : optNum(h.stats[k])}</td>`).join("")}
       <td><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
   const shown = all.filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
-  put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
-    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${n}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`);
+  const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
+  if (!at || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
+    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${n}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
+  if (at && !at.isConnected) { // the focus goes with the hero's row
+    const now = document.querySelector(`tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
+    if (now) { now.focus(); if (now.select) now.select(); }
+  }
   renderSetup(hero);
 }
 function pickRank(key) { // stays in place: no new page, so no jump to the top
@@ -1090,16 +1106,19 @@ function pickRank(key) { // stays in place: no new page, so no jump to the top
   history.replaceState(null, "", "#/ranks/" + encodeURIComponent(key));
   render();
 }
-async function setRank(body, heroId) {
-  try { setOverview(await call("/api/settings", { rank: body })); hideMessage(); } catch (err) { showMessage(err.message); $("rankList").shown = null; render(); }
-  const field = heroId && document.querySelector(`[data-rank="${CSS.escape(heroId)}"]`);
-  if (field) field.focus(); // the row moved: go with it
+async function setRank(body) {
+  let data = state.overview;
+  try { data = await call("/api/settings", { rank: body }); hideMessage(); } catch (err) { showMessage(err.message); }
+  if ($("rankList")) $("rankList").shown = null; // the number typed may not be the one it got
+  setOverview(data);
 }
 
 // The picked hero's artifact, imprint, exclusive equipment and extra stats (setups.py). Drawn once per hero, so a
 // redraw never throws away what is being typed.
 function renderSetup(hero) {
-  const box = $("rankPanel"), s = state.setup && state.setup.heroId === hero.heroId ? state.setup : null;
+  const box = $("rankPanel");
+  // `seen`: the overview's setup it was read with. Another one now = changed in Fribbels: read it again.
+  const s = state.setup && state.setup.heroId === hero.heroId && state.setup.seen === JSON.stringify(hero.setup) ? state.setup : null;
   if (!s) loadSetup(hero);
   if (box.dataset.hero !== hero.heroId || box.setup !== s) {
     box.dataset.hero = hero.heroId; box.setup = s;
@@ -1120,15 +1139,17 @@ function renderSetup(hero) {
   }
   if (s) put($("setupOwn"), s.own ? `<span class="muted">Changed in this app.</span> <button type="button" id="optSetupReset" class="link" title="Forget the setup made here${hero.createdHere || !state.overview.savePath ? "" : " and use the one in Fribbels again"}">${hero.createdHere || !state.overview.savePath ? "Clear" : "Back to Fribbels' setup"}</button>` : `<span class="muted">Changes are saved as you make them.</span>`);
 }
+const seenSetup = (data, heroId) => JSON.stringify((data.heroes.find((h) => h.heroId === heroId) || {}).setup);
 async function loadSetup(hero) {
   if (state.setupFor === hero.heroId) return; // on its way
   state.setupFor = hero.heroId;
   try {
+    await state.saving;
     const s = await call("/api/hero-setup", { heroId: hero.heroId });
-    if (state.setupFor === hero.heroId) state.setup = s;
+    if (state.setupFor === hero.heroId) state.setup = { ...s, seen: seenSetup(state.overview, hero.heroId) };
   } catch (err) { showMessage(err.message); return; } // setupFor stays: no asking again on every redraw
   if (state.setupFor === hero.heroId) state.setupFor = null;
-  if (state.route.page === "ranks") renderRanks();
+  if (state.route.page === "ranks") render();
 }
 // One after the other, so the last change made is the last one saved.
 function saveSetup(setup) {
@@ -1137,7 +1158,7 @@ function saveSetup(setup) {
     try {
       const data = await call("/api/settings", { setup: { heroId: s.heroId, ...setup } });
       hideMessage();
-      if (setup.reset) { if (state.setup === s) state.setup = null; } else s.own = true;
+      if (setup.reset) { if (state.setup === s) state.setup = null; } else { s.own = true; s.seen = seenSetup(data, s.heroId); }
       setOverview(data);
     } catch (err) { showMessage(err.message); }
   });
@@ -1954,7 +1975,8 @@ $("detail").addEventListener("change", async (e) => {
   if (e.target.id === "optHero") return go("#/optimize/" + encodeURIComponent(e.target.value));
   if (e.target.dataset && e.target.dataset.rank) {
     const rank = parseInt(e.target.value, 10);
-    if (rank > 0) return setRank({ heroId: e.target.dataset.rank, rank }, e.target.dataset.rank);
+    e.target.defaultValue = e.target.value; // done typing
+    if (rank > 0) return setRank({ heroId: e.target.dataset.rank, rank });
     $("rankList").shown = null;
     return render();
   }
@@ -2285,9 +2307,8 @@ $("gearTxtPick").addEventListener("click", () => $("gearTxtInput").click());
 $("sync").addEventListener("submit", async (e) => {
   e.preventDefault();
   const path = e.target.path.value.trim();
-  if (!path) return;
-  if (e.target.id === "settingsSaveForm") return load("/api/save-path", { path });
-  try { setOverview(await call("/api/fribbels/path", { path })); showNotice("Fribbels location saved."); } catch (err) { showMessage(err.message); }
+  if (e.target.id === "settingsSaveForm") return path && load("/api/save-path", { path });
+  try { setOverview(await call("/api/fribbels/path", { path })); showNotice(path ? "Fribbels location saved." : "Open Fribbels looks in the default install folder."); } catch (err) { showMessage(err.message); }
 });
 $("updateBtn").addEventListener("click", applyUpdate);
 $("scanStart").addEventListener("click", () => scanAction("/api/scan/start"));

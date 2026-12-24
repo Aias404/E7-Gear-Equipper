@@ -502,7 +502,7 @@ class AppState:
                 f"The game is {got['width']} × {got['height']}, too small for the app to read "
                 f"(it needs at least {assist.READ_MIN} wide, {assist.MIN_WIDTH} to be safe), and "
                 + ("it's in full screen, so the app can't resize it. Switch the game to a window"
-                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game screen size "
+                   if got["fullScreen"] else "the app couldn't make it bigger. Check Settings → Game → Game window "
                    "(the size runs set), or drag the game window's corner")
                 + ", then start again.")
         return got
@@ -1062,8 +1062,11 @@ def _make_handler(state: AppState):
                     self._optimize_several(self._body_json())
                 elif path == "/api/fribbels/path":
                     settings = appdata.load_settings()
-                    exe = fribbels.validate_exe(fribbels.clean_path(self._body_json().get("path", "")))
-                    settings["fribbelsExe"] = str(exe)
+                    text = str(self._body_json().get("path") or "").strip()
+                    if text:
+                        settings["fribbelsExe"] = str(fribbels.validate_exe(fribbels.clean_path(text)))
+                    else:  # empty: the default install folder
+                        settings.pop("fribbelsExe", None)
                     appdata.save_settings(settings)
                     self._json(state.overview())
                 elif path == "/api/game/path":

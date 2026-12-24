@@ -182,6 +182,7 @@ def test_move_export_and_open_fribbels(server, tmp_path, monkeypatch):
     assert _post(base, "/api/fribbels/open", {"path": f'"{exe}"'})["started"] == str(exe)  # quotes from 'Copy as path'
     assert appdata.load_settings()["fribbelsExe"] == str(exe)
     assert _post(base, "/api/fribbels/open", {})["started"] == str(exe)  # remembered
+    assert _post(base, "/api/fribbels/path", {"path": ""})["fribbelsExe"] is None  # empty: the default folder again
     assert len(started) == 2
 
 

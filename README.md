@@ -19,7 +19,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 1. **Start the app.** Download `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and double-click it. Nothing to install. If Windows warns about it: **More info → Run anyway**.
 2. **Load your gear.** Keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself.
 3. **Make your builds.** Find a hero a build on the **Optimizer** tab. Or make builds in Fribbels and click **Equip** on them there; the app picks up Fribbels' save within a few seconds.
-4. **Pick a hero** in the app. Heroes with work to do show **"N to equip"**. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
+4. **Pick a hero** in the app. Heroes with work to do show a **gold number**: how many pieces are still to equip. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
 5. **Equip.** Have the game open on any screen (the lobby, the hero list or a Manage Equipment screen). In the app, press **Equip** and let go of the mouse. The app finds the hero with the game's Search, picks each planned piece, checks its stats, presses **Change** and says *Finished: 6 of 6*. (**Guide me** still needs the hero's Manage Equipment screen open.)
 
 **To stop**, press **F12** or move the mouse. **▶ Resume** goes on from where it stopped. **↩ Undo** puts back what the hero wore before.
@@ -90,7 +90,7 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **A hero has no build, or the build is on the wrong hero.** Same fix: pick the right Fribbels hero in that hero's **Optimizer build** list. Pick *no optimizer build* to unlink it.
 
-**A hero doesn't show "N to equip".** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
+**A hero isn't done but shows no gold number.** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
 
 **Do I need Fribbels?** No. The app keeps your plan itself: heroes, builds and hero setup. If you do have a Fribbels save, the app starts from it, and it keeps its own copy in case the file goes away. **Export to Fribbels** is only there for people who want their builds in both.
 
@@ -108,7 +108,7 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 
 **Equip several heroes can't find a hero.** Set Element, Class and Grade back to *All* in the game's hero list filter. The app tries this by itself.
 
-**The app reads the screen wrong.** The app resizes the game window to 1493 × 840 when a run starts (**Settings → Game screen size** sets the size, and **Resize the game** does it right away). 1152 wide or more reads safely; below 1024 a run won't start. In full screen it can't resize the game, so play in a window.
+**The app reads the screen wrong.** The app resizes the game window to 1493 × 840 when a run starts (**Settings → Game → Game window** sets the size, and **Resize the game** does it right away). 1152 wide or more reads safely; below 1024 a run won't start. In full screen it can't resize the game, so play in a window.
 
 **The app won't start, or something else went wrong.** Your data is in `%LOCALAPPDATA%\E7GearEquipper`. The reason the app didn't start is in `app.log` there. Each run keeps the pictures it read in `screens\`. Use **Settings → Game → Screenshot the game** and send it with the run's `screens` folder.
 
