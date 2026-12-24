@@ -1,6 +1,6 @@
 # E7 Gear Equipper
 
-A Windows app for **Epic Seven** (Steam client) that puts the gear [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer) planned onto your heroes, so you don't have to move every piece by hand. It does one hero or a whole list of heroes, or guides you while you click yourself.
+A Windows app for **Epic Seven** (Steam client) that puts the gear planned for your heroes, here or in [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer), onto them, so you don't have to move every piece by hand. It does one hero or a whole list of heroes, or guides you while you click yourself.
 
 > **Warning:** automating the game breaks Epic Seven's terms of service and can get your account banned. Only **Equip**, **↩ Undo** and **Equip several heroes** click in the game. Everything else only reads.
 
@@ -9,7 +9,7 @@ A Windows app for **Epic Seven** (Steam client) that puts the gear [Fribbels' Ep
 ## What you need
 
 - Windows 11, with Epic Seven from Steam, in English, in a window.
-- [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer), for the builds.
+- If you like, [Fribbels' Epic 7 Optimizer](https://github.com/fribbels/Fribbels-Epic-7-Optimizer) for the builds. The app can also find and keep them itself.
 - [Npcap](https://npcap.com/#download), the same driver Fribbels' auto importer uses.
 
 The first time the app reads the game screen, it downloads a small text recognition model (about 21 MB).
@@ -18,7 +18,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 
 1. **Start the app.** Download `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and double-click it. Nothing to install. If Windows warns about it: **More info → Run anyway**.
 2. **Load your gear.** Keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself.
-3. **Make your builds** in Fribbels and click **Equip** on them there. The app picks up Fribbels' save within a few seconds. Or press **Optimize…** on a hero's page and search for a build in the app itself.
+3. **Make your builds.** Press **Optimize…** on a hero's page to find it a build in the app. Or make builds in Fribbels and click **Equip** on them there; the app picks up Fribbels' save within a few seconds.
 4. **Pick a hero** in the app. Heroes with work to do show **"N to equip"**. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
 5. **Equip.** Have the game open on any screen (the lobby, the hero list or a Manage Equipment screen). In the app, press **Equip** and let go of the mouse. The app finds the hero with the game's Search, picks each planned piece, checks its stats, presses **Change** and says *Finished: 6 of 6*. (**Guide me** still needs the hero's Manage Equipment screen open.)
 
@@ -40,7 +40,8 @@ A substat in teal with a ⟳ mark was changed in game with a Modification. Each 
 - **Normal mouse / Animated** (hero page, several heroes page, Settings): how the app's clicks look during a run. *Normal mouse* moves your arrow. *Animated* hides the arrow while the app has the mouse and a little figure walks to each spot and clicks instead: a black stickman, or the hero of an animation pack you installed. Takes effect right away, also in a run that is going. With *Animated* on, **Settings → Mouse during runs** also sets the figure's size, its speed and how long a trip must be before it dashes instead of walking.
 - **Reload gear** (menu): restarts the game to load your gear again after farming, enhancing or selling. Equips done with this app are saved without a reload.
 - **Gear to reforge** (menu): every hero's level 85 gear at +15 that isn't reforged yet, in Fribbels' hero rank order.
-- **Optimize…** (hero page): searches all your gear for the best builds for that hero, like Fribbels' Optimizer tab. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, priorities with Top %. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear and what changes, then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. The hero must be in Fribbels. **Export to Fribbels** saves the build there.
+- **Optimize…** (hero page): searches all your gear for the best builds for that hero, like Fribbels' Optimizer tab. The filters start as your last search for that hero in Fribbels: sets, main stats, minimum and maximum stats, priorities with Top %. Click a column (Speed, Effective HP, …) to find the best builds by it, click a row to see its gear and what changes, then press **Use this build** and **Equip**. Gear planned for other heroes only comes from heroes ranked lower, unless you untick that. A search stops after 10 seconds and says so. **Export to Fribbels** saves the build there.
+  - **Add to plan**: a hero that Fribbels doesn't have (or any hero, without Fribbels) first joins the plan, with the gear it wears now and the lowest rank. Gear worn by heroes outside the plan counts as free, so without Fribbels start with **Add all … heroes that wear six pieces**. **Remove from plan** on the hero's page takes a hero off again.
   - **Hero setup** (top of the page): the hero's artifact with its level, imprint, exclusive equipment and extra stats. It starts as what you filled in in Fribbels and counts in every number, so make it match the game. **Save setup** keeps your changes; **Back to Fribbels' setup** drops them.
   - **Saved builds**: give a build a name and press **Save build** to keep it for later, as many per hero as you like. They show with a ★ at the top of the results, together with the ones you saved in Fribbels, and you can use, rename or remove them there. A saved build doesn't reserve its gear.
   - Both go into Fribbels with the next **Export to Fribbels**.
@@ -90,6 +91,8 @@ The build now shows on that copy, the **not in scan** entry is gone, and **Equip
 **A hero has no build, or the build is on the wrong hero.** Same fix: pick the right Fribbels hero in that hero's **Optimizer build** list. Pick *no optimizer build* to unlink it.
 
 **A hero doesn't show "N to equip".** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
+
+**Do I need Fribbels?** No. The app keeps your plan itself: heroes, builds and hero setup. If you do have a Fribbels save, the app starts from it, and it keeps its own copy in case the file goes away. **Export to Fribbels** is only there for people who want their builds in both.
 
 **My builds don't show.** Check that the app reads the right Fribbels save: **☰ Menu → Settings → Optimizer save**.
 

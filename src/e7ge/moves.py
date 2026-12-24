@@ -82,11 +82,11 @@ def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: 
 def reconcile(save: Save | None, settings: dict) -> bool:
     """Bring the moves and created heroes up to date with Fribbels' save. True if anything changed."""
     from e7ge import setups
-    ours = ("createdHeroes", "moves", "keeps", "setups", "builds")
+    ours = ("createdHeroes", "moves", "keeps", "setups", "builds", "heroOrder")
     if save is None or not any(settings.get(k) for k in ours):
         return False
     before = (settings.get("createdHeroes") or [], settings.get("moves") or [], settings.get("links") or {})
-    old = (settings.get("keeps") or [], settings.get("setups") or {}, settings.get("builds") or {})
+    old = (settings.get("keeps") or [], settings.get("setups") or {}, settings.get("builds") or {}, settings.get("heroOrder") or [])
     adopted: dict = {}
     created, mv, links = adopt_fribbels_copies(save, *before, adopted)
     created = valid_created(save, created)
@@ -94,12 +94,27 @@ def reconcile(save: Save | None, settings: dict) -> bool:
     by_hero = {n: {adopted.get(h, h): v for h, v in d.items()} for n, d in (("setups", old[1]), ("builds", old[2]))}
     full = add_created(save, created)
     mv, keeps = active(full, mv, keeps)
-    new = (keeps, *setups.valid(full, by_hero))
+    order = [adopted.get(h, h) for h in old[3]]
+    if setups.ranked(full.heroes, order) == full.heroes:
+        order = []  # Fribbels has it
+    new = (keeps, *setups.valid(full, by_hero), order)
     if (created, mv, links) == before and new == old:
         return False
     settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
-    settings["keeps"], settings["setups"], settings["builds"] = new
+    settings["keeps"], settings["setups"], settings["builds"], settings["heroOrder"] = new
     return True
+
+
+def remove_created(settings: dict, hero_id: str) -> None:
+    """Take a hero added in this app off the plan again, with everything planned for it."""
+    created = settings.get("createdHeroes") or []
+    if not any(c["id"] == hero_id for c in created):
+        raise ValueError("Only heroes added in this app can be removed here. Remove this one in Fribbels.")
+    settings["createdHeroes"] = [c for c in created if c["id"] != hero_id]
+    settings["moves"] = undo_move(settings.get("moves") or [], hero_id)
+    settings["keeps"] = undo_keep(settings.get("keeps") or [], hero_id)
+    for name in ("setups", "builds", "links"):
+        (settings.get(name) or {}).pop(hero_id, None)
 
 
 def add_created(save: Save, created: list) -> Save:
@@ -238,7 +253,7 @@ def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> 
         raise ValueError("This hero wears nothing in game to keep in those slots.")
     by_ingame = {i.ingame_id: i for i in save.items if i.ingame_id}
     names = {h.id: h.name for h in save.heroes}
-    keeps = [copy.deepcopy(k) for k in keeps]
+    keeps = [_copy(k) for k in keeps]
     entry = next((k for k in keeps if k["heroId"] == hero_id), None)
     if entry is None:
         entry = {"heroId": hero_id, "heroName": hero.name, "slots": {}, "items": {}, "from": {}}
@@ -272,6 +287,22 @@ def make_keep(save: Save, keeps: list, hero_id: str, worn: dict, slots=None) -> 
     return keeps
 
 
+def keep_worn(plan: Save, hero: dict, worn: list) -> dict | None:
+    """The keep that plans what a hero new to the plan wears in game (`worn`: scanned items), except what `plan`
+    (see `planned`) has on other heroes already. None when nothing is left."""
+    taken = {i.ingame_id for i in plan.items if i.equipped_by_id}
+    known = {i.ingame_id for i in plan.items}
+    free = {d["gear"]: d for d in worn if str(d.get("ingameId")) not in taken and d.get("gear") in GEAR_SLOTS}
+    return {"heroId": hero["id"], "heroName": hero["name"], "slots": {s: str(d["ingameId"]) for s, d in free.items()},
+            "items": {g: copy.deepcopy(d) for d in free.values() if (g := str(d["ingameId"])) not in known},
+            "from": {}, "at": time.time()} if free else None
+
+
+def _copy(entry: dict) -> dict:
+    """A keep whose slots can be changed (`_drop_slot`) without touching the original; the items are shared."""
+    return {**entry, **{k: dict(entry[k]) for k in ("slots", "items", "from") if k in entry}}
+
+
 def _drop_slot(entry: dict, slot: str) -> None:
     gid = entry["slots"].pop(slot, None)
     entry.get("from", {}).pop(slot, None)
@@ -283,7 +314,7 @@ def undo_keep(keeps: list, hero_id: str, slot: str | None = None) -> list:
     """Back to the optimizer's piece in `slot` (None = every kept slot of the hero)."""
     out = []
     for k in keeps:
-        k = copy.deepcopy(k)
+        k = _copy(k)
         if k["heroId"] == hero_id:
             for s in [slot] if slot else list(k["slots"]):
                 _drop_slot(k, s)
@@ -326,7 +357,7 @@ def valid_keeps(save: Save, keeps: list) -> list:
     for k in keeps:
         if k.get("heroId") not in hero_ids or not isinstance(k.get("slots"), dict):
             continue
-        k = copy.deepcopy(k)
+        k = _copy(k)
         for slot, gid in list(k["slots"].items()):
             item = by_ingame.get(gid)
             if item is None and gid not in (k.get("items") or {}):

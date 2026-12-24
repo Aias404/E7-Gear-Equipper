@@ -114,6 +114,8 @@ async function call(url, body, headers) {
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
+// what a notice says about the export; nothing without a Fribbels save
+const exportTip = (text) => state.overview.savePath ? text : "";
 function showNotice(html) { $("noticeText").innerHTML = html; $("notice").hidden = false; }
 $("noticeClose").addEventListener("click", () => { $("notice").hidden = true; });
 function showMessage(text) { $("message").textContent = text; $("message").hidden = false; }
@@ -139,7 +141,7 @@ function setOverview(data) {
   $("scanInfo").closest(".source").title = scan
     ? `Your gear and heroes as the app last read them from the game: ${new Date(scan.scannedAt * 1000).toLocaleString()}${scan.source && scan.source !== "scanner" ? `, from ${scan.source}` : ""}. Positions in the gear list come from this.`
     : "The app hasn't read your gear from the game yet. Start Epic Seven while the app is open.";
-  $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath ? data.savePath.split(/[\\/]/).pop() : "none");
+  $("savePath").innerHTML = data.saveError ? `<span class="warn">${esc(data.saveError)}</span>` : esc(data.savePath ? data.savePath.split(/[\\/]/).pop() : data.heroes.some((h) => h.heroId) ? "in this app" : "none");
   $("savePath").closest(".source").title = data.savePath
     ? `The Fribbels optimizer save the builds come from: ${data.savePath}. The app re-reads it by itself when it changes.`
     : "The Fribbels optimizer save the builds come from. The app re-reads it by itself when it changes.";
@@ -338,7 +340,7 @@ function heroTools(hero) {
       .concat(hero.linkOptions.map((o) => `<option value="${esc(o.heroId)}" ${o.heroId === hero.heroId ? "selected" : ""}>${esc(o.name)} (optimizer)</option>`));
     parts.push(`<label title="Which Fribbels hero's build belongs to this hero in game. The app picks it by name; change it if it picked the wrong copy.">Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
   }
-  if (hero.heroId) {
+  if (hero.heroId || hero.unitId) {
     parts.push(`<a class="button" href="#/optimize/${encodeURIComponent(hero.key)}" title="Search all your gear for the best build for this hero, like Fribbels' Optimizer tab, starting with the last search you did there">Optimize…</a>`);
   }
   if (hero.heroId && hero.assigned > 0 && !hero.movedTo) {
@@ -347,6 +349,9 @@ function heroTools(hero) {
   const keep = hero.slots.filter((s) => keepable(hero, s));
   if (keep.length) {
     parts.push(`<button type="button" data-keep-all title="You changed gear in game and want to keep it: every slot where ${esc(hero.displayName)} wears something other than the plan (${esc(keep.map((s) => s.slot.toLowerCase()).join(", "))}) gets the worn piece as its planned piece, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn gear</button>`);
+  }
+  if (hero.createdHere) {
+    parts.push(`<button type="button" id="heroRemove" title="You added this hero to the plan in this app. Takes it off again, with its planned build, setup and saved builds. Nothing changes in the game.">Remove from plan</button>`);
   }
   return parts.length ? `<div class="hero-tools">${parts.join("")}</div>` : "";
 }
@@ -628,9 +633,9 @@ function renderDetail() {
   let note = "";
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
-  if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there.</span><button type="button" data-unkeep="" title="Plan Fribbels' pieces again for every kept slot">Undo</button></div>`;
+  if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app${ov.savePath ? ` instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there` : ""}.</span><button type="button" data-unkeep="" title="Forget these pieces, so Fribbels' plan counts again (or nothing is planned, without one)">Undo</button></div>`;
   if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, link it in that hero's <b>Optimizer build</b> list.</div>`;
-  else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">No optimizer build${ov.savePath ? "" : " (no save loaded)"}: showing what it wears now.</div>`;
+  else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">Nothing planned for this hero: showing what it wears now. Press <b>Optimize…</b> to find it a build.</div>`;
   const planned = hero.slots.filter((s) => s.item).length;
   const progress = !hero.hasBuild || !planned ? ""
     : todo.length === 0 ? `<b>All ${planned}</b> planned pieces are on`
@@ -713,7 +718,7 @@ function renderReforge() {
       <td><button type="button" class="rf-hide" data-rf-hide="${esc(h.key)}" title="${off ? "Put this hero back on the list" : "Leave this hero off the list (for heroes where reforging doesn't matter much). Show hidden brings it back."}">${off ? "Show" : "Hide"}</button></td></tr>`;
   }).join("");
   const more = rows.length - shown.length;
-  const missing = !worn && !ov.savePath ? "No Fribbels save loaded, so there are no planned builds."
+  const missing = !worn && !ov.heroes.some((h) => h.heroId) ? "No planned builds yet."
     : worn && !ov.scan ? "No gear load from the game yet, so this is what Fribbels saw at its last import." : "";
   $("detail").innerHTML = `
     <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Gear to reforge</h1></div>
@@ -751,7 +756,7 @@ function renderFleet() {
       ${portrait(h)} <span class="name">${esc(h.displayName)}</span>
       <span class="muted">${toPut(h)} to equip</span></label></li>`).join("")}</ul>`
     : `<div class="empty-note">${ov.scan
-      ? "Every hero with a full build already wears it. In Fribbels, press <b>Equip</b> on new builds and they show up here."
+      ? "Every hero with a full build already wears it. Find a hero a new build with <b>Optimize…</b> on its page, or press <b>Equip</b> on one in Fribbels, and it shows up here."
       : "Load your gear first: start Epic Seven while the app is open, or use <b>Menu → Load gear</b>."}</div>`;
   const byKey = Object.fromEntries(ov.heroes.map((h) => [h.key, h]));
   const skipped = (ov.incompleteBuilds || []).map((k) => byKey[k]).filter(Boolean);
@@ -979,7 +984,13 @@ const optShown = () => !!($("optForm") && state.opt && selectedHero() && state.o
 function renderOptimize() {
   const hero = selectedHero();
   const head = (h, body) => { $("detail").innerHTML = `<div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button>${h}</div>${body}`; };
-  if (!hero || !hero.heroId) return head("<h1>Optimize</h1>", `<p class="muted">This hero has no Fribbels hero to plan a build for. Add it on Fribbels' Heroes tab first.</p>`);
+  if (!hero) return head("<h1>Optimize</h1>", `<p class="muted">Pick a hero first.</p>`);
+  if (!hero.heroId) {
+    const all = state.overview.heroes.filter((h) => !h.heroId && h.wearing === 6).length;
+    return head(`${portrait(hero)}<h1>Optimize ${esc(hero.displayName)}</h1>`, `<p class="muted">${esc(hero.displayName)} isn't in your plan yet. It joins with the lowest rank and the gear it wears now. Gear worn by heroes outside the plan counts as free, so another hero's build can take it.</p>
+      <div class="page-tools"><button type="button" class="primary" data-add-hero="${esc(hero.unitId)}" title="Plan gear for this hero in the app. Nothing changes in the game or in Fribbels.">Add to plan</button>
+      ${all > 1 ? `<button type="button" data-add-hero="" title="Takes every hero that wears six pieces and isn't in the plan yet into it, so their gear isn't given away for free. Nothing changes in the game or in Fribbels.">Add all ${all} heroes that wear six pieces</button>` : ""}</div>`);
+  }
   if (!state.opt || state.opt.heroId !== hero.heroId) searchBuilds(hero, stored("optimize:" + hero.heroId, null));
   head(`${portrait(hero)}<h1>Optimize ${esc(hero.displayName)}</h1>`, `<form id="optSetup"></form><form id="optForm"></form><section id="optBuilds"></section>`);
   renderSetup();
@@ -1176,7 +1187,7 @@ async function useBuild() {
     hideMessage();
     go("#/hero/" + encodeURIComponent(hero.key));
     setOverview(data);
-    showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> to put it on; <b>Export to Fribbels</b> saves it there.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}`);
+    showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> to put it on${exportTip("; <b>Export to Fribbels</b> saves it there")}.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
 
@@ -1269,7 +1280,7 @@ async function useMany() {
     go("#/several");
     setOverview(data);
     const missing = data.heroes.filter((h) => ids.has(h.heroId) && h.toEquip && !data.toChange.includes(h.key)).map((h) => esc(h.displayName));
-    showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here. <b>Export to Fribbels</b> saves the builds there.${missing.length
+    showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here.${exportTip(" <b>Export to Fribbels</b> saves the builds there.")}${missing.length
       ? ` Not in this list, because the hero or the gear isn't within reach (not in your gear load, not linked, or in storage): ${missing.join(", ")}.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
@@ -1924,6 +1935,13 @@ $("detail").addEventListener("click", (e) => {
     store("fleetOff", [...state.fleetOff]);
     return renderFleet();
   }
+  const add = e.target.closest("button[data-add-hero]");
+  if (add) { add.disabled = true; return load("/api/settings", { addHero: add.dataset.addHero ? { unitId: add.dataset.addHero } : { all: true } }).then(render); }
+  if (e.target.id === "heroRemove") {
+    const hero = selectedHero();
+    if (confirm(`Take ${hero.displayName} off the plan, with its planned build, setup and saved builds?`)) load("/api/settings", { removeHero: { heroId: hero.heroId } });
+    return;
+  }
   const keepBtn = e.target.closest("button[data-keep], button[data-keep-all]");
   if (keepBtn) return keepWorn(keepBtn.dataset.keep ? [keepBtn.dataset.keep] : null);
   const unkeep = e.target.closest("button[data-unkeep]");
@@ -1970,7 +1988,7 @@ async function keepWorn(slots) {
   const now = selectedHero();
   if (!now || !now.slots.some((s) => picked.includes(s.slot) && s.kept)) return; // refused: the message says why
   const from = now.slots.filter((s) => picked.includes(s.slot) && s.keptFrom).map((s) => `the ${s.slot.toLowerCase()} is off ${esc(s.keptFrom)}'s plan`);
-  showNotice(`Kept what ${esc(now.displayName)} wears (${esc(picked.map((s) => s.toLowerCase()).join(", "))}) as its build${from.length ? `; ${from.join(", ")}` : ""}. <b>Export to Fribbels</b> to save it there.`);
+  showNotice(`Kept what ${esc(now.displayName)} wears (${esc(picked.map((s) => s.toLowerCase()).join(", "))}) as its build${from.length ? `; ${from.join(", ")}` : ""}.${exportTip(" <b>Export to Fribbels</b> to save it there.")}`);
 }
 
 // ---- Fribbels: export and open ----
