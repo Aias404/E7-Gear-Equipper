@@ -27,7 +27,7 @@ from e7ge.scanner.capture import CaptureError
 
 _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2",
                   ".webmanifest": "application/manifest+json"}
 _MAX_UPLOAD = 200 * 1024 * 1024
 SEARCH_SECONDS = 10  # the gear optimizer stops here with the best builds so far
