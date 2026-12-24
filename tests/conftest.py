@@ -35,6 +35,7 @@ def isolated_app_data(tmp_path, monkeypatch):
         raise screen.ScreenError("No game in tests.")
     monkeypatch.setattr(screen, "fit_window", no_game)  # never resize the real game window
     gamedata.set_hero_data(dict(HERO_DATA))
+    monkeypatch.setattr(gamedata, "artifact_data", dict)  # nothing downloaded
     yield
     gamedata._heroes = None
 

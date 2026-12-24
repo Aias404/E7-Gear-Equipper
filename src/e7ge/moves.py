@@ -38,12 +38,12 @@ def valid_created(save: Save | None, created: list) -> list:
     return [c for c in created if c.get("id") and c["id"] not in have]
 
 
-def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: dict):
+def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: dict, adopted: dict | None = None):
     """Created heroes that Fribbels got another way become the hero Fribbels has.
 
     If the user adds the hero in Fribbels before exporting, Fribbels has it under its own ID.
     Exporting ours too would make a second copy, so the moves and the link go to Fribbels'
-    hero and ours is dropped. Returns (created, moves, links).
+    hero and ours is dropped. Returns (created, moves, links); `adopted` gets our ID -> Fribbels' ID.
     """
     if not save or not created:
         return created, moves, links
@@ -61,6 +61,8 @@ def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: 
         hero = found[-1]  # the newest one
         taken.add(hero.id)
         created.remove(c)
+        if adopted is not None:
+            adopted[c["id"]] = hero.id
         if c["id"] in links:
             links.pop(c["id"])
         if unit:
@@ -79,16 +81,24 @@ def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: 
 
 def reconcile(save: Save | None, settings: dict) -> bool:
     """Bring the moves and created heroes up to date with Fribbels' save. True if anything changed."""
-    if save is None or not (settings.get("moves") or settings.get("createdHeroes") or settings.get("keeps")):
+    from e7ge import setups
+    ours = ("createdHeroes", "moves", "keeps", "setups", "builds")
+    if save is None or not any(settings.get(k) for k in ours):
         return False
     before = (settings.get("createdHeroes") or [], settings.get("moves") or [], settings.get("links") or {})
-    created, mv, links = adopt_fribbels_copies(save, *before)
+    old = (settings.get("keeps") or [], settings.get("setups") or {}, settings.get("builds") or {})
+    adopted: dict = {}
+    created, mv, links = adopt_fribbels_copies(save, *before, adopted)
     created = valid_created(save, created)
-    mv, keeps = active(add_created(save, created), mv, settings.get("keeps") or [])
-    if (created, mv, links) == before and keeps == (settings.get("keeps") or []):
+    keeps = [{**k, "heroId": adopted.get(k.get("heroId"), k.get("heroId"))} for k in old[0]]
+    by_hero = {n: {adopted.get(h, h): v for h, v in d.items()} for n, d in (("setups", old[1]), ("builds", old[2]))}
+    full = add_created(save, created)
+    mv, keeps = active(full, mv, keeps)
+    new = (keeps, *setups.valid(full, by_hero))
+    if (created, mv, links) == before and new == old:
         return False
     settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
-    settings["keeps"] = keeps
+    settings["keeps"], settings["setups"], settings["builds"] = new
     return True
 
 

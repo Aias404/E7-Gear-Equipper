@@ -362,6 +362,16 @@ button.link:hover { text-decoration: underline; }
 .opt-limits th { color: var(--muted); font-weight: normal; text-align: left; padding: 2px 8px 2px 0; }
 .opt-limits td { padding: 2px 4px 2px 0; }
 .opt-limits input[type=number] { width: 78px; padding: 3px 6px; }
+.opt-setup { margin-bottom: 14px; }
+.opt-setup summary { cursor: pointer; }
+.opt-setup .page-tools { margin-top: 10px; }
+.opt-setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 10px 0; }
+.opt-setup-row .opt-label { display: inline-block; width: auto; }
+.opt-setup-row select { max-width: 260px; padding: 3px 8px; }
+.opt-setup-row input[type=number] { width: 74px; padding: 3px 6px; }
+.opt-gone { margin-bottom: 12px; }
+#optSave { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt-saved .link { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .opt-results { max-height: 380px; overflow: auto; margin-bottom: 16px; }
 .opt-results .reforge-table { overflow: visible; }
 .opt-results .reforge-table th, .opt-results .reforge-table td { padding: 4px 7px; white-space: nowrap; text-align: right; }

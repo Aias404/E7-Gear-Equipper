@@ -18,6 +18,7 @@ from e7ge import appdata
 
 RAW_BASE = "https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/"
 HERODATA_URL = RAW_BASE + "data/cache/herodata.json"
+ARTIFACTS_URL = RAW_BASE + "data/cache/artifactdata.json"
 HERODATA_MAX_AGE = 7 * 24 * 3600
 MISSING_RETRY = 3600  # a hero not in the data: download it again at most this often
 ELEMENT_FILE = {"fire": "fire", "ice": "ice", "wind": "earth", "earth": "earth", "light": "light", "dark": "dark"}
@@ -29,6 +30,8 @@ _lock = threading.Lock()
 _heroes: dict | None = None
 _heroes_loaded_at = 0.0
 _last_forced = 0.0
+_artifacts: dict | None = None
+_artifacts_loaded_at = 0.0
 
 
 def _download(url: str, timeout: float = 20) -> bytes:
@@ -43,6 +46,32 @@ def _cache_dir() -> Path:
     return d
 
 
+def _cached_json(url: str, force: bool = False) -> dict:
+    """The file at `url`, downloaded again once a week or with `force`. {} when offline with no copy."""
+    path = _cache_dir() / url.rsplit("/", 1)[1]
+    if force or not path.is_file() or time.time() - path.stat().st_mtime >= HERODATA_MAX_AGE:
+        try:
+            raw = _download(url)
+            json.loads(raw)
+            path.write_bytes(raw)
+        except (urllib.error.URLError, OSError, ValueError):
+            pass  # keep using an older copy if there is one
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def artifact_data() -> dict:
+    """name -> {role ("" = any class), stats: {attack, health, defense} at level 0}."""
+    global _artifacts, _artifacts_loaded_at
+    with _lock:
+        if _artifacts is None or time.time() - _artifacts_loaded_at >= 3600:
+            _artifacts = {n: v for n, v in _cached_json(ARTIFACTS_URL).items() if isinstance(v, dict)}
+            _artifacts_loaded_at = time.time()
+        return _artifacts
+
+
 def hero_data(force: bool = False) -> dict:
     """name -> {code, element, role, rarity, icon, status}. Empty when offline with no cache.
 
@@ -52,19 +81,7 @@ def hero_data(force: bool = False) -> dict:
     with _lock:
         if not force and _heroes is not None and time.time() - _heroes_loaded_at < 3600:
             return _heroes
-        path = _cache_dir() / "herodata.json"
-        fresh = not force and path.is_file() and time.time() - path.stat().st_mtime < HERODATA_MAX_AGE
-        if not fresh:
-            try:
-                raw = _download(HERODATA_URL)
-                json.loads(raw)
-                path.write_bytes(raw)
-            except (urllib.error.URLError, OSError, ValueError):
-                pass  # keep using an older copy if there is one
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
+        data = _cached_json(HERODATA_URL, force)
         _heroes = {name: _summary(v) for name, v in data.items() if isinstance(v, dict)}
         _heroes_loaded_at = time.time()
         return _heroes
@@ -88,6 +105,8 @@ def _summary(v: dict) -> dict:
         "rarity": v.get("rarity"),
         "icon": icon if icon.startswith(RAW_BASE) else None,
         "status": v.get("calculatedStatus"),  # base stats, for the optimizer
+        "imprint": v.get("self_devotion"),  # {type, grades: {grade: value}}
+        "ee": (next(iter(v.get("ex_equip") or []), None) or {}).get("stat"),  # exclusive equipment: {type, lowest value}
     }
 
 

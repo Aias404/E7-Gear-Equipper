@@ -4,8 +4,9 @@ prints hero names and numbers, never gear.
     py -3.15 tools/optimizer_check.py [autosave.json] [seconds per search]
 
 1. Reforge prediction: our numbers against the `reforgedStats` Fribbels saved on every item.
-2. Stats: every hero with six planned items, against the stats Fribbels saved on the hero.
-3. Speed: every search saved in Fribbels, run by our own engine.
+2. Hero setups: artifact, imprint and exclusive equipment added up, against what Fribbels saved on the hero.
+3. Stats: every hero with six planned items, against the stats Fribbels saved on the hero.
+4. Speed: every search saved in Fribbels, run by our own engine.
 """
 
 import math
@@ -16,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from e7ge import gamedata, optimizer as opt, save as saves  # noqa: E402
+from e7ge import gamedata, optimizer as opt, save as saves, setups  # noqa: E402
 
 
 def reforge(save):
@@ -30,6 +31,26 @@ def reforge(save):
         checked += 1
         wrong += +want != +Counter(opt.item_stats(item))
     print(f"Reforge prediction: {checked - wrong} of {checked} items the same")
+
+
+def hero_setups(save):
+    artifacts, same, checked = gamedata.artifact_data(), 0, 0
+    for hero in save.heroes:
+        info = gamedata.lookup(hero.name)
+        now = setups.describe(hero.raw, info, artifacts)
+        if not info or all(now[k] is None for k in ("artifact", "imprint", "ee")):
+            continue
+        checked += 1
+        try:
+            ours = setups.make_setup(hero.raw, info, artifacts, now)
+        except ValueError as e:
+            print(f"  {hero.name}: {e}")
+            continue
+        off = {k: (v, hero.raw.get(k)) for k, v in ours.items() if not setups._same(k, hero.raw.get(k), v)}
+        same += not off
+        if off:
+            print(f"  {hero.name}: (ours, Fribbels) {off}")
+    print(f"Hero setups: {same} of {checked} the same")
 
 
 def stats(save, status):
@@ -81,6 +102,7 @@ def main():
           f"{'compiled inner loop' if opt.native() else 'numpy only (python packaging/native.py compiles the fast one)'}")
     status = {n: h["status"] for n, h in gamedata.hero_data().items() if h.get("status")}
     reforge(save)
+    hero_setups(save)
     stats(save, status)
     speed(save, status, float(sys.argv[2]) if len(sys.argv) > 2 else 5)
 
