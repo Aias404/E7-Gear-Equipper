@@ -74,7 +74,7 @@ def make_setup(raw: dict, info: dict, artifacts: dict, form: dict) -> dict:
         stats = (artifacts.get(name) or {}).get("stats")
         if not stats:
             raise ValueError(f"No stats for the artifact {name!r}: the artifact data couldn't be downloaded, or doesn't have it yet.")
-        if not isinstance(level, int) or not 0 <= level <= ARTIFACT_MAX:
+        if type(level) is not int or not 0 <= level <= ARTIFACT_MAX:
             raise ValueError(f"The artifact's level must be 0 to {ARTIFACT_MAX}.")
         for stat, field in (("attack", "Atk"), ("health", "Hp"), ("defense", "Def")):
             given[field] = round((stats.get(stat) or 0) * (1 + 12 * level / ARTIFACT_MAX), 1)  # 13 times as much at +30
@@ -125,22 +125,34 @@ def builds_of(raw: dict) -> list:
     return [b for b in raw.get("builds") or [] if isinstance(b, dict)]
 
 
-def _keys(save: Save, raw: dict) -> list:
-    """The key of each build saved on the hero in Fribbels (None: a piece is gone, or was entered by hand)."""
+def modded(build: dict) -> bool:
+    """Saved in Fribbels with substat modifications: the app doesn't count those, so it leaves the build alone."""
+    return any(build.get("mods") or [])
+
+
+def keys(save: Save, raw: dict) -> list:
+    """The key of each of `builds_of(raw)`. None = not one the app can change: modded, or a piece is gone from
+    the save or was entered by hand."""
     by_id = {i.id: i for i in save.items}
-    return [build_key({i.gear: i.ingame_id for n in b.get("items") or [] if (i := by_id.get(n))}) for b in builds_of(raw)]
+    return [None if modded(b) else build_key({i.gear: i.ingame_id for n in b.get("items") or [] if (i := by_id.get(n))})
+            for b in builds_of(raw)]
+
+
+def item_ids(save: Save, key: str) -> list:
+    """The save's IDs of a build's gear; gear only the scan has gets the ID the export adds it with."""
+    by_ingame = {i.ingame_id: i.id for i in save.items if i.ingame_id}
+    return [by_ingame.get(g) or new_item_id(g) for g in key.split(",")]
 
 
 def _with_builds(save: Save, raw: dict, changes: dict) -> list:
-    out, keys = [], _keys(save, raw)
-    for build, key in zip(builds_of(raw), keys):
+    out, have = [], keys(save, raw)
+    for build, key in zip(builds_of(raw), have):
         if key not in changes:
             out.append(build)
         elif changes[key] is not None:
             out.append({**build, "name": changes[key]})
-    by_ingame = {i.ingame_id: i.id for i in save.items if i.ingame_id}
-    return out + [{"name": name, "items": [by_ingame.get(g) or new_item_id(g) for g in key.split(",")]}
-                  for key, name in changes.items() if name is not None and key not in keys]
+    return out + [{"name": name, "items": item_ids(save, key)}
+                  for key, name in changes.items() if name is not None and key not in have]
 
 
 # --- over the save ---
@@ -155,7 +167,7 @@ def valid(save: Save, settings: dict) -> tuple[dict, dict]:
         if h not in heroes:
             continue
         have = {}
-        for key, build in zip(_keys(save, heroes[h]), builds_of(heroes[h])):
+        for key, build in zip(keys(save, heroes[h]), builds_of(heroes[h])):
             have.setdefault(key, set()).add(build.get("name"))
         left = {k: name for k, name in changes.items() if have.get(k, set()) != ({name} if name is not None else set())}
         if left:

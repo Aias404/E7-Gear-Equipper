@@ -36,3 +36,17 @@ def test_unknown_hero_retries_at_most_once_an_hour(monkeypatch):
     assert gamedata.lookup("Nobody") == {}
     assert gamedata.lookup("Nobody") == {}
     assert len(calls) == 2  # the first load, then one forced retry
+
+
+def test_artifact_data_is_asked_for_once_when_offline(monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fresh_gamedata", gamedata.__file__)  # conftest replaced the real one
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    calls = []
+
+    def offline(url, timeout=20):
+        calls.append(url)
+        raise OSError("offline")
+    monkeypatch.setattr(fresh, "_download", offline)
+    assert fresh.artifact_data() == {} == fresh.artifact_data() and len(calls) == 1

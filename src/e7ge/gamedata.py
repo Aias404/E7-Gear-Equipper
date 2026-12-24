@@ -30,6 +30,8 @@ _lock = threading.Lock()
 _heroes: dict | None = None
 _heroes_loaded_at = 0.0
 _last_forced = 0.0
+_artifacts: dict | None = None
+_artifacts_loaded_at = 0.0
 
 
 def _download(url: str, timeout: float = 20) -> bytes:
@@ -62,7 +64,12 @@ def _cached_json(url: str, force: bool = False) -> dict:
 
 def artifact_data() -> dict:
     """name -> {role ("" = any class), stats: {attack, health, defense} at level 0}."""
-    return {n: v for n, v in _cached_json(ARTIFACTS_URL).items() if isinstance(v, dict)}
+    global _artifacts, _artifacts_loaded_at
+    with _lock:
+        if _artifacts is None or time.time() - _artifacts_loaded_at >= 3600:
+            _artifacts = {n: v for n, v in _cached_json(ARTIFACTS_URL).items() if isinstance(v, dict)}
+            _artifacts_loaded_at = time.time()
+        return _artifacts
 
 
 def hero_data(force: bool = False) -> dict:

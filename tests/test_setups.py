@@ -73,9 +73,9 @@ def test_fribbels_setup_again(kise):
 
 
 @pytest.mark.parametrize("change, message", [
-    ({"artifact": "New"}, "No stats"), ({"level": 31}, "0 to 30"), ({"level": None}, "0 to 30"), ({"imprint": 99}, "can't have 99"),
+    ({"artifact": "New"}, "No stats"), ({"level": 31}, "0 to 30"), ({"level": None}, "0 to 30"), ({"level": True}, "0 to 30"), ({"imprint": 99}, "can't have 99"),
     ({"ee": 4}, "exclusive"), ({"extra": {"bonusAtk": 1.5}}, "whole number"), ({"extra": {"bonusCr": -1}}, "from 0 up"),
-    ({"extra": {"id": 1}}, "Extra stats"), ({"heroId": "nobody"}, "isn't in")])
+    ({"extra": {"id": 1}}, "Extra stats"), ({"extra": [1]}, "Reload"), ({"heroId": "nobody"}, "isn't in")])
 def test_a_setup_that_cannot_be(kise, change, message):
     code, got = kise("/api/settings", {"setup": {**FORM, **change}})
     assert code == 422 and message in got["error"] and not appdata.load_settings().get("setups")
@@ -137,13 +137,13 @@ def test_a_saved_build_with_new_gear_brings_the_gear_into_fribbels(kise):
     assert len(added) == 1 and added[0]["equippedById"] is None and added[0]["id"] in raw["builds"][0]["items"]
 
 
-def test_a_saved_build_with_gear_that_is_gone_is_counted_not_lost(kise):
+def test_a_saved_build_with_gear_that_is_gone_is_named_not_lost(kise):
     data = account()
     data["heroes"][1]["builds"] = [{"name": "Old", "items": ["gone", "2", "3", "4", "5", "6"]}]
     kise.path.write_text(json.dumps(data), encoding="utf-8")
     kise.state.set_save_path(kise.path)
     got = kise.optimize()
-    assert got["saved"] == [] and got["savedGone"] == 1
+    assert got["saved"] == [] and got["savedGone"] == [{"name": "Old", "key": None}]
     build = gear_of(got, got["current"]["items"])
     kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": build, "name": "New"}})
     assert [b["name"] for b in next(h for h in kise.export()["heroes"] if h["id"] == "kise")["builds"]] == ["Old", "New"]
@@ -162,3 +162,45 @@ def test_what_was_set_on_a_created_hero_follows_it_into_fribbels():
     assert moves.reconcile(parse_save(data), settings)
     assert settings["createdHeroes"] == [] and settings["keeps"][0]["heroId"] == "kise-2"
     assert settings["setups"] == {"kise-2": {"bonusAtk": 5}} and settings["builds"] == {"kise-2": {key: "Mine"}}
+
+
+def test_a_build_with_modifications_is_left_alone(kise):
+    """Fribbels keeps it apart from a plain build of the same six pieces."""
+    data = account()
+    mine = [i["id"] for i in data["items"] if i["equippedById"] == "kise"]
+    modded = {"name": "Modded", "items": mine, "mods": [None, {"index": 1}, None, None, None, None]}
+    data["heroes"][1]["builds"] = [{"name": "Plain", "items": mine, "mods": [None] * 6}, modded]
+    kise.path.write_text(json.dumps(data), encoding="utf-8")
+    kise.state.set_save_path(kise.path)
+    got = kise.optimize()
+    assert [b["name"] for b in got["saved"]] == ["Plain"] and got["savedGone"] == [{"name": "Modded", "key": None}]
+    kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": gear_of(got, got["current"]["items"]), "name": None}})
+    assert next(h for h in kise.export()["heroes"] if h["id"] == "kise")["builds"] == [modded]
+
+
+def test_a_saved_build_whose_new_gear_was_sold_can_be_removed(kise):
+    data = account()
+    ring = gear(0, "Ring", "HealthSet", ingameId="555")
+    scan = {"items": [*({**i, "id": i["ingameId"]} for i in data["items"]), ring], "heroes": []}
+    appdata.write_json(appdata.SCAN_FILE, scan)
+    got = kise.optimize()
+    kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": {**gear_of(got, got["current"]["items"]), "Ring": "555"}, "name": "Sold"}})
+    appdata.write_json(appdata.SCAN_FILE, {**scan, "items": scan["items"][:-1]})
+    gone = kise.optimize()["savedGone"]
+    assert [b["name"] for b in gone] == ["Sold"]
+    code, ov = kise("/api/settings", {"saveBuild": {"heroId": "kise", "key": gone[0]["key"], "name": None}})
+    assert code == 200 and ov["buildCount"] == 0 and kise.optimize()["savedGone"] == []
+
+
+def test_undoing_a_move_keeps_a_created_hero_that_has_a_setup(kise):
+    new = {"id": "new", "name": "Aki", "unitId": None, "at": 1, "knownIds": ["aki"], "raw": {"id": None, "name": "Aki", "stars": 6, "equipment": {}}}
+    appdata.save_settings({**appdata.load_settings(), "createdHeroes": [new]})
+    kise("/api/settings", {"setup": {**FORM, "heroId": "new"}})
+    code, ov = kise("/api/settings", {"undoMove": {"heroId": "tama"}})
+    assert code == 200 and ov["setupCount"] == 1 and hero(ov, "new")
+
+
+@pytest.mark.parametrize("body", [{"setup": []}, {"setup": None}, {"saveBuild": []}, {"saveBuild": {"heroId": "kise", "gear": [1]}}])
+def test_a_badly_shaped_change_gets_an_answer(kise, body):
+    code, got = kise("/api/settings", body)
+    assert code == 422 and "Reload" in got["error"]

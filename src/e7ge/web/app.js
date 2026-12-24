@@ -959,7 +959,9 @@ async function searchBuilds(hero, form) {
   }
   o.busy = false;
   if (state.route.page !== "optimize") return;
-  if (form) { renderSetup(); renderBuilds(); } else renderOptimize(); // the form came with the answer
+  renderSetup();
+  if (!form) renderFilterForm(); // it came with the answer
+  renderBuilds();
 }
 
 const optShown = () => !!($("optForm") && state.opt && selectedHero() && state.opt.heroId === selectedHero().heroId);
@@ -1007,12 +1009,16 @@ function renderSetup() {
       ${s.own ? `<button type="button" id="optSetupReset" title="Forget the setup made here and use the one in Fribbels again">Back to Fribbels' setup</button><span class="muted">Changed in this app.</span>` : ""}</div></details>`;
 }
 
+// With the filters as they are, if the page still shows this hero.
+function searchAgain(hero) {
+  if (state.route.page === "optimize" && state.opt && state.opt.heroId === hero.heroId) searchBuilds(hero, state.opt.form);
+}
 async function saveSetup(setup) {
   const hero = selectedHero();
   try {
     setOverview(await call("/api/settings", { setup: { heroId: hero.heroId, ...setup } }));
     hideMessage();
-    searchBuilds(hero, state.opt.form);
+    searchAgain(hero);
   } catch (err) { showMessage(err.message); }
 }
 function submitSetup(form) {
@@ -1080,13 +1086,15 @@ function renderBuilds() {
   if (!r) { box.innerHTML = problem; return; }
   const builds = r.builds || [];
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
-  const gone = r.savedGone ? ` <span title="They stay in Fribbels until you remove them there.">${r.savedGone} saved build${r.savedGone > 1 ? "s use" : " uses"} gear that isn't in your gear load.</span>` : "";
-  const late = o.error || r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
+  const gone = !r.savedGone.length ? "" : `<div class="opt-pick opt-gone" title="They use gear that isn't in your gear load, or substat modifications, which the app doesn't count. Without a ✕: change it in Fribbels."><span class="muted">Saved builds that can't be used here:</span>
+    ${r.savedGone.map((b, n) => b.key ? `<button type="button" class="opt-chip" data-opt-gone="${n}" title="Remove ${esc(b.name)}">${esc(b.name)} ✕</button>` : `<span>${esc(b.name)}</span>`).join("")}</div>`;
+  const waiting = o.busy && !r.candidates; // the search before this one gave an error
+  const late = o.error || waiting || r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
   const sort = o.form.sort;
-  const found = o.error ? problem : builds.length
-    ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${out}${gone} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
-    : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}${gone}</div>`;
-  if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found; return; }
+  const found = waiting ? `<p class="muted">Searching…</p>` : o.error ? problem : builds.length
+    ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${out} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
+    : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
+  if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
   const cells = (stats) => OPT_COLUMNS.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
   const setIcons = (ids) => { const count = {}; // full sets only, like the game counts them
     for (const id of ids) { const i = r.items[id]; if (i.setKey) (count[i.set] = count[i.set] || { n: 0, key: i.setKey }).n++; }
@@ -1094,7 +1102,7 @@ function renderBuilds() {
   const taken = (b) => b.items.filter((id) => { const w = r.items[id].ownerId; return w && w !== selectedHero().heroId; }).length;
   const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items)}</td>${cells(b.stats)}<td>${taken(b) || ""}</td></tr>`;
   if (!pickedBuild()) o.pick = builds.length ? "0" : r.current ? "now" : "s0";
-  box.innerHTML = `${late}${found}
+  box.innerHTML = `${late}${found}${gone}
     <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${OPT_COLUMNS.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th></tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear below.`, "opt-current") : ""}</thead>
       <tbody>${r.saved.map((b, n) => row("s" + n, b, "★ " + b.name, "A build you saved. Click to show its gear below.", "opt-saved")).join("")}
@@ -1132,16 +1140,24 @@ function renderBuild() {
 
 // `name` null = remove it from the saved builds.
 async function saveBuild(name) {
-  const hero = selectedHero(), o = state.opt, r = o.result, b = pickedBuild();
+  const hero = selectedHero(), o = state.opt, r = o.result, b = pickedBuild(), busy = o.busy, at = savedLike(b);
   try {
     const data = await call("/api/settings", { saveBuild: { heroId: hero.heroId, gear: buildGear(b), name } });
     hideMessage();
-    const at = savedLike(b), entry = { ...b, name: (name || "").trim() || hero.name };
+    setOverview(data);
+    const entry = { ...b, name: (name || "").trim() || hero.name };
     if (name === null) r.saved.splice(at, 1);
     else if (at < 0) r.saved.push(entry); else r.saved[at] = entry;
     if (name === null && o.pick[0] === "s") o.pick = "now"; // its row is gone
-    setOverview(data);
-    if (state.opt === o) renderBuilds();
+    if (busy || state.opt !== o) searchAgain(hero); else renderBuilds(); // a search under way may not know this change
+  } catch (err) { showMessage(err.message); }
+}
+async function removeGone(key) {
+  const hero = selectedHero();
+  try {
+    setOverview(await call("/api/settings", { saveBuild: { heroId: hero.heroId, key, name: null } }));
+    hideMessage();
+    searchAgain(hero);
   } catch (err) { showMessage(err.message); }
 }
 
@@ -1179,6 +1195,7 @@ function optChange(el) {
 function optClick(t) {
   if (t.id === "optUse") return useBuild();
   if (t.id === "optUnsave") return saveBuild(null);
+  if (t.dataset.optGone) return removeGone(state.opt.result.savedGone[t.dataset.optGone].key);
   if (t.id === "optSetupReset") return saveSetup({ reset: true });
   if (t.id === "optReset") {
     localStorage.removeItem("e7ge:optimize:" + selectedHero().heroId);
@@ -1757,7 +1774,7 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "shopResume" ? resumeShop()
       : resumeFleet());
   }
-  const opt = e.target.closest("#optUse, #optUnsave, #optSetupReset, #optReset, [data-opt-del], [data-opt-sort], [data-opt-pick]");
+  const opt = e.target.closest("#optUse, #optUnsave, #optSetupReset, #optReset, [data-opt-gone], [data-opt-del], [data-opt-sort], [data-opt-pick]");
   if (opt) return optClick(opt);
   if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
   const mouse = e.target.closest("button[data-mouse]");

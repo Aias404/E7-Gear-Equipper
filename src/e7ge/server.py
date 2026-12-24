@@ -250,8 +250,14 @@ class AppState:
         by_id = {i.id: i for i in gear.items}
         planned = {i.gear: i for i in gear.items if i.equipped_by_id == hero_id}
         now = [planned[s] for s in opt.GEAR_SLOTS if s in planned]
-        saved = setups.builds_of(hero.raw)
-        builds = [(b, items) for b in saved if len(items := [by_id[n] for n in b.get("items") or [] if n in by_id]) == 6]
+        own = {tuple(setups.item_ids(plan, k)): k for k in (settings.get("builds") or {}).get(hero_id, {})}
+        builds, unusable = [], []  # his builds with substat modifications, or with gear that's gone
+        for b, key in zip(setups.builds_of(hero.raw), setups.keys(plan, hero.raw)):
+            items = [by_id[n] for n in b.get("items") or [] if n in by_id]
+            if len(items) == 6 and not setups.modded(b):
+                builds.append((b, items))
+            else:
+                unusable.append({"name": b.get("name") or hero.name, "key": key or own.get(tuple(b.get("items") or []))})
         shown = {i.id: i for i in [*now, *(i for _, items in builds for i in items)]}
 
         def described(items):
@@ -259,7 +265,7 @@ class AppState:
         out.update(
             saved=[{"name": b.get("name") or hero.name, "items": [i.id for i in items], "stats": opt.build_stats(unit, items, reforge)}
                    for b, items in builds],
-            savedGone=len(saved) - len(builds), items=described(shown),
+            savedGone=unusable, items=described(shown),
             current={"items": [i.id for i in now], "stats": opt.build_stats(unit, now, reforge)} if now else None)
         try:
             req = opt.Request.from_page(form)
@@ -921,6 +927,9 @@ def _make_handler(state: AppState):
                 elif path == "/api/settings":
                     try:
                         target = self._update_settings(self._body_json())
+                    except (AttributeError, TypeError):
+                        self._error("That change didn't arrive whole. Reload the page.", HTTPStatus.UNPROCESSABLE_ENTITY)
+                        return
                     except ValueError as e:  # a move or keep that can't be done: say why, plainly
                         self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
                         return
@@ -1038,6 +1047,7 @@ def _make_handler(state: AppState):
                 settings["moves"] = moves.undo_move(settings.get("moves") or [], str(body["undoMove"].get("heroId") or ""))
                 # A hero created only to receive a build goes again when that build goes.
                 targets = {e[k] for n, k in (("moves", "targetHeroId"), ("keeps", "heroId")) for e in settings.get(n) or []}
+                targets |= {*(settings.get("setups") or {}), *(settings.get("builds") or {})}
                 kept = [c for c in settings.get("createdHeroes") or [] if c["id"] in targets]
                 gone = {c["id"] for c in settings.get("createdHeroes") or []} - {c["id"] for c in kept}
                 settings["createdHeroes"] = kept
@@ -1146,13 +1156,13 @@ def _make_handler(state: AppState):
 
         def _save_build(self, settings: dict, build: dict) -> None:
             """Save a build of six pieces (`gear`: slot -> in-game item ID) on a hero, rename it, or remove
-            it (`name` null)."""
+            it (`name` null; `key` instead of `gear` for one whose gear is gone)."""
             hero_id, gear = str(build.get("heroId") or ""), build.get("gear")
             full = state.full_save(settings)
             hero = next((h for h in full.heroes if h.id == hero_id), None)
             if hero is None:
                 raise ValueError("That hero isn't in your Fribbels optimizer.")
-            key = setups.build_key({s: str(d["ingameId"]) for s, d in self._chosen(full, scanner.load_scan() or {}, gear or {}).items()})
+            key = str(build["key"]) if build.get("key") and build.get("name") is None else setups.build_key({s: str(d["ingameId"]) for s, d in self._chosen(full, scanner.load_scan() or {}, gear or {}).items()})
             if key is None:
                 raise ValueError("Only a build with six pieces can be saved.")
             name = build.get("name")
