@@ -120,7 +120,7 @@ def spare_units(units: list[dict]) -> set:
     return {u["unitId"] for u in units if by_name[u["name"]] > 1 and u["name"] in levelled and unlevelled(u)}
 
 
-def _link_heroes(units: list[dict], save: Save | None, links: dict) -> dict:
+def _link_heroes(units: list[dict], save: Save | None, links: dict, votes: dict) -> dict:
     """optimizer hero ID -> unit ID."""
     if not save:
         return {}
@@ -130,7 +130,6 @@ def _link_heroes(units: list[dict], save: Save | None, links: dict) -> dict:
     for u in units:
         if u["unitId"] not in spare:  # left out of automatic linking; a run never equips it
             by_name[u["name"]].append(u["unitId"])
-    votes = _vote_units(save)
     result: dict[str, str] = {}
     taken: set[str] = set()
     hero_ids = {h.id for h in save.heroes}
@@ -142,9 +141,12 @@ def _link_heroes(units: list[dict], save: Save | None, links: dict) -> dict:
     candidates = {h.id: [u for u in by_name.get(h.name, []) if u not in taken] for h in open_heroes}
     # Several scanned heroes with this name: use the optimizer's own import data to tell them apart.
     ambiguous = {h: set(c) for h, c in candidates.items() if len(c) > 1}
-    for h, u in _greedy_match({h: votes.get(h, Counter()) for h in ambiguous}, ambiguous).items():
-        result[h] = u
-        taken.add(u)
+    # Then, for heroes without a plan there, by the gear planned here.
+    for source in (votes, {h: v for h, v in _vote_units(save).items() if h not in votes}):
+        allowed = {h: c - taken for h, c in ambiguous.items() if h not in result}
+        for h, u in _greedy_match({h: source.get(h, Counter()) for h in allowed}, allowed).items():
+            result[h] = u
+            taken.add(u)
     for h in open_heroes:
         if h.id in result:
             continue
@@ -197,6 +199,9 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     move_info = {}
     kept_info = {}
     created_ids = set()
+    # The votes on which copy a hero is go by Fribbels' plan, without moves and keeps: gear taken from other heroes
+    # says nothing about that.
+    votes = _vote_units(save)
     if save:
         created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
         created_ids = {c["id"] for c in created}
@@ -219,10 +224,10 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
 
     opt_heroes: list[Hero] = list(save.heroes) if save else []
     if scan:
-        hero_to_unit = _link_heroes(units, save, links)
+        hero_to_unit = _link_heroes(units, save, links, votes)
     else:
         # No scan: units are only known through the optimizer's own import data.
-        hero_to_unit = _greedy_match(_vote_units(save))
+        hero_to_unit = _greedy_match(votes)
     unit_to_hero = {u: h for h, u in hero_to_unit.items()}
     # Fribbels' hero "rank" is the hero's place in his Heroes list (Set rank moves it), which is
     # the order of heroes in the save. 1 = top.
@@ -338,6 +343,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             if hero else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             "hasBuild": hero is not None,
+            "searched": bool(hero and hero.raw.get("optimizationRequest")),  # Fribbels has filters for the optimizer
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "linkOptions": link_options,
             "createdHere": e["heroId"] in created_ids,

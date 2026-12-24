@@ -12,8 +12,9 @@ import socket
 import shutil
 import threading
 import time
+import traceback
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -32,6 +33,30 @@ _MAX_UPLOAD = 200 * 1024 * 1024
 SEARCH_SECONDS = 10  # the gear optimizer stops here with the best builds so far
 EXPORT_NAME = "e7ge-export.json"  # Export to Fribbels: one file, replaced each time
 UNDO_FILE = "undo.json"  # heroKey -> {"slots": {slot: in-game ID or None}, "at": time}: the gear before Equip
+
+
+def _optimizer():
+    try:
+        from e7ge import optimizer
+    except ImportError as e:
+        raise RuntimeError("The optimizer needs numpy. Install it in PowerShell with: py -3.15 -m pip install numpy") from e
+    return optimizer
+
+
+def _base_stats(hero) -> dict:
+    status = gamedata.lookup(hero.name).get("status")
+    if not status:
+        raise ValueError(f"No base stats for {hero.name}: the hero data couldn't be downloaded, or doesn't have this hero yet.")
+    return status
+
+
+def _by_owner(items: list[Item]) -> dict:
+    """hero ID -> the gear planned for it."""
+    out: dict = {}
+    for i in items:
+        if i.equipped_by_id:
+            out.setdefault(i.equipped_by_id, []).append(i)
+    return out
 
 
 class AppState:
@@ -221,31 +246,20 @@ class AppState:
     def optimize(self, hero_id: str, form: dict | None) -> dict:
         """Search the best builds for one optimizer hero, in the plan as the app shows it. `form`: the page's
         filters; None = the hero's last search in Fribbels (or no filters), sent back as `form`."""
-        try:
-            from e7ge import optimizer as opt
-        except ImportError as e:
-            raise RuntimeError("The optimizer needs numpy. Install it in PowerShell with: py -3.15 -m pip install numpy") from e
+        opt = _optimizer()
         settings = self.settings()
-        full = self.full_save(settings)
-        active_moves, active_keeps = moves.active(full, settings.get("moves") or [], settings.get("keeps") or [])
-        plan = moves.apply_keeps(moves.apply_moves(full, active_moves), active_keeps)
+        plan = moves.planned(self.full_save(settings), settings)
         gear, left_out = moves.current_gear(plan, scanner.load_scan())
         hero = next((h for h in gear.heroes if h.id == hero_id), None)
         if hero is None:
             raise ValueError("That hero isn't in your Fribbels optimizer.")
-        info = gamedata.lookup(hero.name)
-        status = info.get("status")
-        if not status:
-            raise ValueError(f"No base stats for {hero.name}: the hero data couldn't be downloaded, or doesn't have this hero yet.")
-        asked = hero.raw.get("optimizationRequest") or {}
+        info, status = gamedata.lookup(hero.name), _base_stats(hero)
+        asked = opt.Request.last_in_fribbels(hero.raw)
         unit = opt.Unit(status, hero.raw)
-        out = {"fromFribbels": bool(asked),
+        out = {"fromFribbels": asked is not None,
                "setup": {**setups.describe(hero.raw, info, gamedata.artifact_data()), "own": hero_id in (settings.get("setups") or {})}}
         if form is None:
-            req = opt.Request.from_fribbels(asked) if asked else opt.Request()
-            if req.priority and max(req.priority.values()) > 0:
-                req.sort = max(req.priority, key=req.priority.get)
-            out["form"] = form = asdict(req)
+            out["form"] = form = asdict(asked or opt.Request())
         reforge = bool(form.get("reforge", True)) if isinstance(form, dict) else True
         by_id = {i.id: i for i in gear.items}
         planned = {i.gear: i for i in gear.items if i.equipped_by_id == hero_id}
@@ -281,6 +295,66 @@ class AppState:
                 "itemCount": len(gear.items), "leftOut": left_out,
                 "builds": [{"items": [i.id for i in b["items"]], "stats": b["stats"]} for b in found.builds],
                 "items": described(shown)}
+
+    def optimize_several(self, forms: dict):
+        """Search the best build for each hero in `forms` (hero ID -> the page's filters, None = the hero's last
+        search in Fribbels), the best rank in Fribbels' Heroes list first. What one hero gets, or keeps when nothing
+        fits, is out of reach for the next. Yields each hero's answer when its search ends, then who else loses gear.
+        Changes nothing: the page sends the builds as `keeps` once the user wants them."""
+        opt = _optimizer()
+        settings = self.settings()
+        full = self.full_save(settings)
+        plan = moves.planned(full, settings)
+        gear, _ = moves.current_gear(plan, scanner.load_scan())
+        heroes = [h for h in gear.heroes if h.id in forms]  # the save's order is Fribbels' rank
+        if not heroes:
+            raise ValueError("Tick at least one hero.")
+        before = _by_owner(gear.items)
+        done, chosen = [], set()
+        for hero in heroes:
+            out = {"heroId": hero.id}
+            try:
+                status, form = _base_stats(hero), forms[hero.id]
+                if form is None:
+                    if not (last := opt.Request.last_in_fribbels(hero.raw)):
+                        raise ValueError("No filters yet. Search once on this hero's Optimize page.")
+                    form = asdict(last)
+                req = opt.Request.from_page(form)
+                out.update(form=form)
+                unit, own = opt.Unit(status, hero.raw), _by_owner(gear.items).get(hero.id, [])
+                if hero.id in before:
+                    out["now"] = opt.build_stats(unit, before[hero.id], req.reforge)
+                req.exclude_heroes = [*req.exclude_heroes, *done]
+                found = opt.search(gear, hero.id, status, req, seconds=SEARCH_SECONDS)
+                # Of equally good builds the planned one, else one that takes nothing from other heroes, else the one
+                # that takes the fewest pieces (of the 100 found: often many more are equally good).
+                kept = opt.search(Save(None, gear.heroes, own), hero.id, status, req).builds
+                free = [i for p in opt.candidates(gear, hero.id, unit, req).values() for i in p if i.equipped_by_id in (None, hero.id)]
+                free = opt.search(Save(None, gear.heroes, free), hero.id, status, replace(req, top=100), keep=1,
+                                  seconds=SEARCH_SECONDS).builds
+                pick = max(kept + free + found.builds, default=None, key=lambda b: (
+                    b["stats"][req.sort], -sum(i.equipped_by_id not in (None, hero.id) for i in b["items"])))
+                if pick is None:
+                    raise ValueError(f"Nothing found within {SEARCH_SECONDS} seconds." if not found.complete else
+                                     "No build fits the filters" + (" with the gear left." if done else "."))
+            except ValueError as e:
+                yield {**out, "error": str(e)}
+                done.append(hero.id)
+                continue
+            items = pick["items"]
+            same = pick in kept
+            if not same:
+                moves.add_keep(full, settings, hero.id, {i.gear: i.raw for i in items})
+                owner = {i.id: i.equipped_by_id for i in moves.planned(full, settings).items}
+                gear = Save(None, gear.heroes, [i if owner.get(i.id) == i.equipped_by_id else
+                                                replace(i, equipped_by_id=owner.get(i.id)) for i in gear.items])
+            done.append(hero.id)
+            chosen.add(hero.id)
+            yield {**out, "stats": pick["stats"], "complete": found.complete, "same": same,
+                   "items": [{**item_summary(i), "storage": i.storage} for i in items]}
+        after = _by_owner(gear.items)
+        yield {"losers": [{"heroId": h, "left": len(after.get(h, []))} for h, items in before.items()
+                          if h not in chosen and len(after.get(h, [])) < len(items)]}
 
     def hero_context(self, hero_key: str | None):
         """The hero's plan and the latest scan, for reading the gear list (see reader/assist.py)."""
@@ -929,7 +1003,7 @@ def _make_handler(state: AppState):
                 elif path == "/api/settings":
                     try:
                         target = self._update_settings(self._body_json())
-                    except (AttributeError, TypeError):
+                    except (AttributeError, KeyError, TypeError):
                         self._error("That change didn't arrive whole. Reload the page.", HTTPStatus.UNPROCESSABLE_ENTITY)
                         return
                     except ValueError as e:  # a move or keep that can't be done: say why, plainly
@@ -944,6 +1018,8 @@ def _make_handler(state: AppState):
                         self._json(state.optimize(str(body.get("heroId") or ""), body.get("form")))
                     except ValueError as e:
                         self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                elif path == "/api/optimize/several":
+                    self._optimize_several(self._body_json())
                 elif path == "/api/fribbels/path":
                     settings = appdata.load_settings()
                     exe = fribbels.validate_exe(fribbels.clean_path(self._body_json().get("path", "")))
@@ -1031,6 +1107,28 @@ def _make_handler(state: AppState):
             except (ValueError, UnicodeDecodeError) as e:
                 self._error(f"Could not read that file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
 
+        def _optimize_several(self, body: dict) -> None:
+            """One line of JSON per hero as its search ends. The page's Stop closes the connection, which ends it."""
+            forms = body.get("forms")
+            answers = state.optimize_several(forms if isinstance(forms, dict) else {})
+            try:
+                answer = next(answers)
+            except ValueError as e:
+                self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                while answer:
+                    self.wfile.write(json.dumps(answer).encode() + b"\n")
+                    answer = next(answers, None)
+            except ConnectionError:
+                pass  # stopped
+            except (RuntimeError, ValueError):
+                traceback.print_exc()  # the page misses the last line and says so
+
         def _update_settings(self, body: dict):
             settings = state.settings()
             target = None
@@ -1057,6 +1155,13 @@ def _make_handler(state: AppState):
                     settings["links"].pop(h, None)
             if "keep" in body:
                 self._keep(settings, body["keep"])
+            if "keeps" in body:  # the builds of `optimize_several`, in its order: all of them or none
+                full, scan = state.full_save(settings), scanner.load_scan() or {}
+                for keep in body["keeps"]:
+                    hero_id, gear = str(keep["heroId"]), self._chosen(full, scan, keep["gear"])
+                    now = {i.ingame_id for i in moves.planned(full, settings).items if i.equipped_by_id == hero_id}
+                    if now != {str(d["ingameId"]) for d in gear.values()}:
+                        moves.add_keep(full, settings, hero_id, gear)
             if "undoKeep" in body:
                 settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], str(body["undoKeep"].get("heroId") or ""),
                                                     body["undoKeep"].get("slot") or None)
@@ -1131,10 +1236,8 @@ def _make_handler(state: AppState):
             else:
                 worn = {d.get("gear"): d for d in scan.get("items") or []
                         if isinstance(d, dict) and str(d.get("ingameEquippedId") or "") == unit_id}
-            active_moves, active_keeps = moves.active(full, settings.get("moves") or [], settings.get("keeps") or [])
             slots = keep.get("slots")
-            settings["keeps"] = moves.make_keep(moves.apply_moves(full, active_moves), active_keeps,
-                                                hero_id, worn, list(slots) if slots else None)
+            moves.add_keep(full, settings, hero_id, worn, list(slots) if slots else None)
 
         @staticmethod
         def _chosen(full, scan: dict, gear: dict) -> dict:

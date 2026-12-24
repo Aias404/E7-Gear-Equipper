@@ -48,6 +48,8 @@ const state = {
   fleet: null, // equipping several heroes: { running, seq, st }
   fleetOff: new Set(stored("fleetOff", [])), // heroes unticked on the "Equip several heroes" page
   opt: null, // the Optimize page: { heroId, form, result, setup, busy, error, pick, fromFribbels, own }
+  many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
+  manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
   shop: null, // refreshing the Secret Shop: { running, seq, st }
   shopWant: new Set(stored("shopWant", ["covenant", "mystic"])), // items ticked on the shop page
   shopBudget: stored("shopBudget", 90), // skystones to spend per run
@@ -646,6 +648,7 @@ function render() {
   if (!state.overview) return;
   if (state.route.page === "settings") renderSettings();
   else if (state.route.page === "several") renderFleet();
+  else if (state.route.page === "optimize-several") renderMany();
   else if (state.route.page === "reforge") renderReforge();
   else if (state.route.page === "shop") renderShop();
   else if (state.route.page === "move") renderMove();
@@ -653,9 +656,9 @@ function render() {
   else renderDetail();
 }
 
-// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/optimize/<key>, #/settings, #/several) ----
+// ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/optimize/<key>, #/settings, #/several, …) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|optimize|settings|several|reforge|shop)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|optimize-several|optimize|settings|several|reforge|shop)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
@@ -666,6 +669,7 @@ function applyRoute() {
     store("selectedKey", state.selected);
   }
   if (state.route.page === "optimize") state.opt = null; // search again: the plan or the gear may have changed
+  if (state.many) { state.many.ctl.abort(); state.many.stale = true; } // same here, and the filters
   if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
   if (state.route.page === "several" && !(state.fleet && state.fleet.running)) {
     state.fleet = state.fleet || { running: false, seq: 0, st: null };
@@ -936,6 +940,12 @@ const MAINS = { Necklace: ["CriticalHitChancePercent", "CriticalHitDamagePercent
   Ring: [...SHARE, "EffectivenessPercent", "EffectResistancePercent", ...FLAT], Boots: ["Speed", ...SHARE, ...FLAT] };
 const setName = (key) => key.replace(/Set$/, "");
 const heroLabel = (id) => (state.overview.optimizerHeroes.find((h) => h.heroId === id) || {}).label || "a hero that's gone";
+function setIcons(items) { // full sets only, like the game counts them
+  const count = {};
+  for (const i of items) if (i.setKey) (count[i.set] = count[i.set] || { n: 0, key: i.setKey }).n++;
+  return Object.entries(count).flatMap(([name, c]) => Array(Math.floor(c.n / (SETS_4.includes(name) ? 4 : 2))).fill(icon("set", c.key, name + " set"))).join("");
+}
+const optDiff = (d) => d ? ` <span class="${d > 0 ? "up" : "down"}">${d > 0 ? "+" : "−"}${optNum(Math.abs(d))}</span>` : "";
 const optNum = (v) => Number(v).toLocaleString("en-US");
 
 // The search runs as the page opens (most take under a tenth of a second) and again on Search, Reset or a column.
@@ -1096,11 +1106,8 @@ function renderBuilds() {
     : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
   if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
   const cells = (stats) => OPT_COLUMNS.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
-  const setIcons = (ids) => { const count = {}; // full sets only, like the game counts them
-    for (const id of ids) { const i = r.items[id]; if (i.setKey) (count[i.set] = count[i.set] || { n: 0, key: i.setKey }).n++; }
-    return Object.entries(count).flatMap(([name, c]) => Array(Math.floor(c.n / (SETS_4.includes(name) ? 4 : 2))).fill(icon("set", c.key, name + " set"))).join(""); };
   const taken = (b) => b.items.filter((id) => { const w = r.items[id].ownerId; return w && w !== selectedHero().heroId; }).length;
-  const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items)}</td>${cells(b.stats)}<td>${taken(b) || ""}</td></tr>`;
+  const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td></tr>`;
   if (!pickedBuild()) o.pick = builds.length ? "0" : r.current ? "now" : "s0";
   box.innerHTML = `${late}${found}${gone}
     <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${OPT_COLUMNS.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th></tr>
@@ -1126,7 +1133,7 @@ function renderBuild() {
   const planned = pick === "now" || (now && now.items.length === 6 && b.items.every((id) => now.items.includes(id)));
   const saved = r.saved[savedLike(b)];
   const stats = OPT_COLUMNS.map(([k, label, tip]) => { const d = now ? b.stats[k] - now.stats[k] : 0;
-    return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${label}</span> <b>${optNum(b.stats[k])}</b>${d ? ` <span class="${d > 0 ? "up" : "down"}">${d > 0 ? "+" : "−"}${optNum(Math.abs(d))}</span>` : ""}</span>`; }).join("");
+    return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${label}</span> <b>${optNum(b.stats[k])}</b>${optDiff(d)}</span>`; }).join("");
   const cards = b.items.map((id) => { const i = r.items[id];
     const note = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>` : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">${esc(heroLabel(i.ownerId))}'s</span>` : "";
     return `<section class="slot ${rankClass(i.rank)}"><div class="slot-head"><span class="slot-name">${icon("gear", i.gear.toLowerCase(), i.gear)}${esc(i.gear)}</span><span>${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span> ` : ""}${note}</span></div>${itemBlock(i, null)}</section>`; }).join("");
@@ -1170,6 +1177,100 @@ async function useBuild() {
     go("#/hero/" + encodeURIComponent(hero.key));
     setOverview(data);
     showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> to put it on; <b>Export to Fribbels</b> saves it there.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}`);
+  } catch (err) { showMessage(err.message); }
+}
+
+// ---- the best build for several heroes, by rank (server.py: optimize_several) ----
+const manyForm = (h) => stored("optimize:" + h.heroId, null); // the last search on the hero's Optimize page
+const manyHeroes = () => state.overview.heroes.filter((h) => h.heroId && (h.searched || manyForm(h))).sort((a, b) => a.rank - b.rank);
+
+function renderMany() {
+  const m = state.many, heroes = manyHeroes(), on = heroes.filter((h) => state.manyOn.has(h.heroId));
+  const busy = m && m.busy, usable = m && m.losers && !m.stale && m.rows.some((r) => r.stats);
+  const row = (r) => {
+    const hero = state.overview.heroes.find((h) => h.heroId === r.heroId), sort = r.form && r.form.sort;
+    const name = `<td><a href="#/optimize/${encodeURIComponent(hero ? hero.key : "")}" title="Open this hero's Optimize page, to change its filters or pick another build">${esc(heroLabel(r.heroId))}</a></td>`;
+    const by = `<td>${r.form ? `<select data-many-sort="${esc(r.heroId)}" ${busy ? "disabled" : ""} aria-label="Best by" title="What the best build is picked by. After a change, search again.">
+      ${OPT_COLUMNS.map(([k]) => `<option value="${k}" ${k === sort ? "selected" : ""}>${esc(OPT_LABEL[k])}</option>`).join("")}</select>` : ""}</td>`;
+    if (r.error) return `<tr>${name}${by}<td colspan="${OPT_STATS.length + 3}" class="many-note"><span class="down">${esc(r.error)}</span></td></tr>`;
+    const stored = r.items.filter((i) => i.storage).length;
+    const note = [r.same ? "planned already" : "", stored ? `${stored} in storage` : "", r.complete ? "" : "stopped early, there may be better"].filter(Boolean).join(", ");
+    return `<tr>${name}${by}<td class="by" title="${r.now ? `Planned now: ${optNum(r.now[sort])}` : "No gear planned now"}">${optNum(r.stats[sort])}${r.now ? optDiff(r.stats[sort] - r.now[sort]) : ""}</td>
+      <td>${setIcons(r.items)}</td>${OPT_STATS.map(([k]) => `<td>${optNum(r.stats[k])}</td>`).join("")}<td class="many-note muted">${note}</td></tr>`; };
+  const losers = m && m.losers && m.losers.length ? `<div class="note-box">Loses planned gear to these builds: ${m.losers.map((l) => `${esc(heroLabel(l.heroId))} (${l.left} piece${l.left === 1 ? "" : "s"} left)`).join(", ")}.${m.losers.some((l) => !m.rows.some((r) => r.heroId === l.heroId)) ? " Tick the others too to find them new builds." : ""}</div>` : "";
+  const results = !m ? "" : `
+    ${m.error ? `<div class="read-msg bad">${esc(m.error)}</div>` : ""}
+    ${busy ? `<p class="muted">Searching… ${m.rows.length} of ${m.total} heroes done.</p>` : ""}
+    ${m.stale && m.rows.length ? `<p class="muted">Something may have changed since this search. Search again to use the builds.</p>` : ""}
+    ${m.rows.length ? `<div id="manyTable" class="table-wrap opt-results"><table class="reforge-table many"><thead><tr><th>Hero</th><th>Best by</th><th title="The stat it was picked by, and the difference with the build planned now">Result</th><th>Sets</th>
+      ${OPT_STATS.map(([, label, tip]) => `<th title="${esc(tip)}">${label}</th>`).join("")}<th></th></tr></thead><tbody>${m.rows.map(row).join("")}</tbody></table></div>` : ""}${losers}`;
+  const none = state.overview.heroes.filter((h) => h.heroId && !h.searched && !manyForm(h));
+  const at = $("manyTable") && $("manyTable").scrollTop; // the page redraws every few seconds
+  $("detail").innerHTML = `
+    <div class="page-head"><button type="button" data-back title="Back to the previous page">← Back</button><h1>Optimize several heroes</h1></div>
+    <p class="muted">Finds the best build for each ticked hero, starting with the highest in Fribbels' Heroes list. Gear that one hero gets is left alone by the next. The filters are the last search on the hero's Optimize page, or else in Fribbels.</p>
+    <div class="page-tools">
+      ${busy ? `<button type="button" id="manyStop" class="primary" title="Stop searching. Nothing has changed yet.">■ Stop</button>`
+        : `<button type="button" id="manySearch" class="${usable ? "" : "primary"}" ${on.length ? "" : "disabled"} title="${on.length ? "Search a build for each ticked hero. Nothing changes until you press Use these builds." : "Tick at least one hero first"}">Search (${on.length})</button>`}
+      <button type="button" id="manyUse" class="${usable ? "primary" : ""}" ${usable ? "" : "disabled"} title="Make these the heroes' planned builds in the app, and go to Equip several heroes with them ticked. Nothing changes in the game until you press Start there, and nothing in Fribbels until you export.">Use these builds</button>
+      <button type="button" id="manyAll" ${busy || !heroes.length ? "disabled" : ""} title="Tick every hero in the list">Tick all</button>
+      <button type="button" id="manyNone" ${busy || !on.length ? "disabled" : ""} title="Untick everyone">Untick all</button>
+    </div>${results}
+    ${heroes.length ? `<ul class="fleet-list">${heroes.map((h) => `<li><label><input type="checkbox" data-many="${esc(h.heroId)}" ${state.manyOn.has(h.heroId) ? "checked" : ""} ${busy ? "disabled" : ""}>
+      ${portrait(h)} <span class="name">${esc(h.displayName)}</span> <span class="muted" title="Place in Fribbels' Heroes list">#${h.rank}</span></label></li>`).join("")}</ul>`
+      : `<div class="empty-note">No hero has filters yet. Search once on a hero's page with <b>Optimize…</b>, or in Fribbels.</div>`}
+    ${heroes.length && none.length ? `<p class="note" title="Search once on their page with Optimize…, and they show up here">Without filters, left out: ${none.map((h) => esc(h.displayName)).join(", ")}</p>` : ""}`;
+  if (at && $("manyTable")) $("manyTable").scrollTop = at;
+}
+function tickMany(ids) {
+  state.manyOn = new Set(ids);
+  store("manyOn", [...state.manyOn]);
+  renderMany();
+}
+
+// The answer comes one line per hero, so the page fills up as the searches end.
+async function searchMany() {
+  const forms = Object.fromEntries(manyHeroes().filter((h) => state.manyOn.has(h.heroId)).map((h) => [h.heroId, manyForm(h)]));
+  const m = state.many = { rows: [], total: Object.keys(forms).length, busy: true, stale: false, losers: null, error: null, ctl: new AbortController() };
+  renderMany();
+  const take = (line) => { const r = JSON.parse(line); if (r.losers) m.losers = r.losers; else m.rows.push(r); };
+  try {
+    const res = await fetch("/api/optimize/several", { method: "POST", body: JSON.stringify({ forms }), headers: { "Content-Type": "application/json" }, signal: m.ctl.signal });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Request failed (${res.status})`);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (let rest = "", part; !(part = await reader.read()).done;) {
+      const lines = (rest + part.value).split("\n");
+      rest = lines.pop();
+      lines.forEach(take);
+      if (state.many === m && state.route.page === "optimize-several") renderMany();
+    }
+    if (!m.losers) throw new Error("The search broke off. Search again.");
+  } catch (err) { m.error = m.ctl.signal.aborted ? "Stopped. Search again to use the builds." : err.message; }
+  m.busy = false;
+  if (state.many === m && state.route.page === "optimize-several") renderMany();
+}
+function sortMany(heroId, sort) {
+  const r = state.many.rows.find((x) => x.heroId === heroId);
+  store("optimize:" + heroId, r.form = { ...r.form, sort });
+  state.many.stale = true;
+  renderMany();
+  document.querySelector(`[data-many-sort="${CSS.escape(heroId)}"]`).focus();
+}
+async function useMany() {
+  const found = state.many.rows.filter((r) => r.stats), ids = new Set(found.map((r) => r.heroId));
+  const fresh = found.filter((r) => !r.same).length;
+  const keeps = found.map((r) => ({ heroId: r.heroId, gear: Object.fromEntries(r.items.map((i) => [i.gear, i.ingameId])) }));
+  try {
+    const data = await call("/api/settings", { keeps });
+    hideMessage();
+    state.many = null;
+    state.fleetOff = new Set(data.heroes.filter((h) => data.toChange.includes(h.key) && !ids.has(h.heroId)).map((h) => h.key));
+    store("fleetOff", [...state.fleetOff]);
+    go("#/several");
+    setOverview(data);
+    const missing = data.heroes.filter((h) => ids.has(h.heroId) && h.toEquip && !data.toChange.includes(h.key)).map((h) => esc(h.displayName));
+    showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here. <b>Export to Fribbels</b> saves the builds there.${missing.length
+      ? ` Not in this list, because the hero or the gear isn't within reach (not in your gear load, not linked, or in storage): ${missing.join(", ")}.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
 
@@ -1737,6 +1838,11 @@ $("detail").addEventListener("change", async (e) => {
     store("shopBudget", state.shopBudget);
     return renderShop();
   }
+  if (e.target.matches("input[data-many]")) {
+    const id = e.target.dataset.many;
+    return tickMany(e.target.checked ? [...state.manyOn, id] : [...state.manyOn].filter((x) => x !== id));
+  }
+  if (e.target.dataset && e.target.dataset.manySort) return sortMany(e.target.dataset.manySort, e.target.value);
   if (e.target.matches("input[data-fleet]")) {
     if (e.target.checked) state.fleetOff.delete(e.target.dataset.fleet); else state.fleetOff.add(e.target.dataset.fleet);
     store("fleetOff", [...state.fleetOff]);
@@ -1805,6 +1911,11 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "rfAll") { state.reforgeLimit = Infinity; return renderReforge(); }
   const rh = e.target.closest("tr[data-hero]");
   if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
+  if (e.target.id === "manySearch") return searchMany();
+  if (e.target.id === "manyStop") return state.many.ctl.abort();
+  if (e.target.id === "manyUse") return useMany();
+  if (e.target.id === "manyAll") return tickMany(manyHeroes().map((h) => h.heroId));
+  if (e.target.id === "manyNone") return tickMany([]);
   if (e.target.id === "fleetStop") return stopFleet();
   if (e.target.id === "shopStop") return stopShop();
   if (e.target.id === "remoteToggle") return toggleRemote(!!e.target.dataset.on);
@@ -2048,6 +2159,7 @@ $("menu").addEventListener("click", (e) => {
     settings: () => go("#/settings"),
     checkUpdate,
     several: () => go("#/several"),
+    optimizeSeveral: () => go("#/optimize-several"),
     shop: () => go("#/shop"),
     reforge: () => go("#/reforge"),
   })[b.dataset.action]();

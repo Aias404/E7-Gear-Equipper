@@ -17,9 +17,11 @@
     </div>
     <button id="updateBtn" type="button" class="update-btn" hidden></button>
     <div class="menu-wrap">
-      <button id="menuBtn" type="button" class="primary" aria-haspopup="true" aria-expanded="false" title="Loading gear, equipping several heroes, Fribbels and settings">☰ Menu <span id="menuBadge" class="menu-badge" hidden></span></button>
+      <button id="menuBtn" type="button" class="primary" aria-haspopup="true" aria-expanded="false" title="Loading gear, optimizing and equipping several heroes, Fribbels and settings">☰ Menu <span id="menuBadge" class="menu-badge" hidden></span></button>
       <div id="menu" class="menu" role="menu" hidden>
         <div class="menu-head">Equip</div>
+        <button type="button" role="menuitem" data-action="optimizeSeveral" title="Searches the best build for a list of heroes in one go, the highest rank first, without giving two heroes the same gear. Then hands the list to Equip several heroes.">
+          <span class="mi">Optimize several heroes…</span></button>
         <button type="button" role="menuitem" data-action="several" title="Pick heroes and let the app go from hero to hero in the game, equipping each one's planned gear. F12 or moving the mouse stops it.">
           <span class="mi">Equip several heroes…</span></button>
         <div class="menu-head">Gear</div>
