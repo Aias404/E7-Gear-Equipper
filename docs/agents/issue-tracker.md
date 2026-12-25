@@ -14,7 +14,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
-In Claude's cloud sessions `gh issue` and `gh pr` are refused (HTTP 403, no GraphQL): use the REST form there, e.g. `gh api repos/{owner}/{repo}/issues -f title=... -f body=...`, `gh api 'repos/{owner}/{repo}/issues?state=open'` (also lists pull requests: skip entries with `pull_request`), `gh api -X PATCH repos/{owner}/{repo}/issues/<n> -f state=closed`.
+In Claude's cloud sessions `gh issue`, `gh pr`, `gh label` and `gh repo view` are refused (HTTP 403, no GraphQL): use the REST form there, e.g. `gh api 'repos/{owner}/{repo}' --jq .full_name`, `gh api repos/{owner}/{repo}/issues -f title=... -f body=...`, `gh api 'repos/{owner}/{repo}/issues?state=open'` (also lists pull requests: skip entries with `pull_request`), `gh api -X PATCH repos/{owner}/{repo}/issues/<n> -f state=closed`.
 
 This repo is public, so every issue is too: no real gear data, saves, game captures, or names and paths from the owner's PC.
 
