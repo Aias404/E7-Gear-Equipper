@@ -415,7 +415,7 @@ class AppState:
                 unit, own = opt.Unit(status, hero.raw), _by_owner(gear.items).get(hero.id, [])
                 if hero.id in before:
                     out["now"] = opt.build_stats(unit, before[hero.id], req.reforge)
-                req.exclude_heroes = [*req.exclude_heroes, *done]
+                req.exclude_heroes, req.then = [*req.exclude_heroes, *done], []  # equal builds: see below, not by an earlier sort
                 found = opt.search(gear, hero.id, status, req, seconds=SEARCH_SECONDS)
                 # Of equally good builds the planned one, else one that takes nothing from other heroes, else the one
                 # that takes the fewest pieces (of the 100 found: often many more are equally good), else the one with

@@ -53,7 +53,7 @@ def account(per_slot, seed, sets=SET_NAMES):
 
 def every_build(save, req):
     """The scores of every build that fits, best first, worked out without the search's code for sets and sums. With
-    modifications: the best score of every six items."""
+    modifications: the best score of every six items. A score is one number, or [sort, *then] when there is a `then`."""
     unit = opt.Unit(STATUS, save.heroes[0].raw)
     pool = opt.candidates(save, "h", unit, req)
     six = {s: [i.id for i in pool[s]] for s in GEAR_SLOTS}
@@ -79,15 +79,17 @@ def every_build(save, req):
         value = opt.measure(name, total.T.__getitem__, factor, unit.skills)
         ok &= (value >= (lo or 0)) & (value <= (hi or 1e12))
     score = opt.measure(req.sort, total.T.__getitem__, factor, unit.skills)
+    if req.then:
+        score = np.column_stack([score, *(opt.measure(n, total.T.__getitem__, factor, unit.skills) for n in req.then)])
     if req.mods:
         ok &= sum((k >= len(six[s])).astype(int) for s, k in zip(GEAR_SLOTS, index.T)) <= req.mods
         same = sum(np.array([six[s].index(i.id) for i in pool[s]])[k] * 10 ** n
                    for n, (s, k) in enumerate(zip(GEAR_SLOTS, index.T)))
         best = {}
         for build, points in zip(same[ok].tolist(), score[ok].tolist()):
-            best[build] = max(points, best.get(build, 0))
-        return np.sort(np.array(list(best.values())))[::-1]
-    return np.sort(score[ok])[::-1]
+            best[build] = max(points, best.get(build, points))
+        return np.array(sorted(best.values(), reverse=True))
+    return np.array(sorted(score[ok].tolist(), reverse=True))
 
 
 TWO = [s for s in SET_NAMES if s not in opt.FOUR_PIECE]
@@ -156,6 +158,24 @@ def test_with_modifications_too(seed, engine, monkeypatch):
             less = stats({k: v for k, v in b["mods"].items() if k != n})
             assert less[req.sort] < b["stats"][req.sort] or any(
                 less[k] < (lo or 0) or less[k] > (hi or 1e12) for k, (lo, hi) in limits.items())
+
+
+@pytest.mark.parametrize("mods", [0, 2])
+@pytest.mark.parametrize("seed", range(20))
+def test_equal_builds_are_picked_by_the_earlier_sorts(seed, mods, engine, monkeypatch):
+    """Also which of the equal ones are in the list at all, when there is no room for each of them."""
+    monkeypatch.setattr(opt, "SEEDS", (2,))
+    r = random.Random(seed)
+    sort, *then = r.choice([["spd", "eff", "cr"], ["eff", "spd"], ["res", "cd", "ehp"], ["cr", "spd", "s1"], ["spd", "cp"]])
+    req = opt.Request(sort=sort, then=then, mods=mods, gem="high", mod_to=["EffectivenessPercent", "Speed"],
+                      limits=r.choice([{}, {"hp": (9000, None)}, {sort: (None, 130)}]))
+    save = account(2 if mods else 6, seed, ["HealthSet", "SpeedSet", "PenetrationSet"])
+    everything = every_build(save, req)
+    room = min(25, len(everything))
+    found = opt.search(save, "h", STATUS, req, keep=25)
+    assert found.complete
+    assert [[b["stats"][k] for k in (sort, *then)] for b in found.builds] == everything[:room].tolist()
+    assert len({tuple(i.id for i in b["items"]) for b in found.builds}) == room
 
 
 def test_which_modifications_an_item_can_get():
