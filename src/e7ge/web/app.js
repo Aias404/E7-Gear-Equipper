@@ -16,7 +16,7 @@ const BADGE_TIP = {
   in_storage: "This item is in storage. Move it to your inventory in game first, then load your gear again.",
   not_scanned: "This item has no in-game ID (entered by hand or from screenshots), so the app can't find it. Re-import your gear into Fribbels.",
   missing: "Fribbels has this item, but your latest gear load doesn't: sold, extracted, or in storage?",
-  empty: "Fribbels' build has no item for this slot.",
+  empty: "The planned build has no item for this slot.",
 };
 const BADGE = {
   equipped: "Equipped", on_other_hero: "On another hero", in_inventory: "In inventory",
@@ -55,7 +55,7 @@ const state = {
   rankSort: { by: "rank", up: true }, // a stat sorts highest first (up: false) until its column is clicked again
   rankOrder: null, // hero IDs as just ranked, until that is saved: a refresh meanwhile still has the old order
   rankCols: stored("rankCols", ["setup", ...OPT_STATS.map(([k]) => k)]), // the columns shown there
-  rankDrag: null, // the hero being dragged to another rank: { key, over: the row under it, after }
+  rankDrag: null, // the hero being dragged to another rank: { key, over: the row it goes next to, after, x, y }
   opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, id, cancelled, drawn }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
   manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
@@ -1428,6 +1428,7 @@ document.addEventListener("dragstart", (e) => {
   const row = e.target;
   if (!row.matches || !row.matches("tr[data-rank-hero]")) return; // text out of a number field, for one
   state.rankDrag = { key: row.dataset.rankHero };
+  requestAnimationFrame(scrollRankDrag);
   e.dataTransfer.effectAllowed = "move";
   e.dataTransfer.setDragImage(row.querySelector(".hero-card"), 20, 24);
   row.classList.add("dragged");
@@ -1436,15 +1437,49 @@ document.addEventListener("dragstart", (e) => {
 for (const type of ["dragenter", "dragover", "drop"]) document.addEventListener(type, (e) => {
   const drag = state.rankDrag;
   if (!drag) return;
-  const row = e.target.closest && e.target.closest("tr[data-rank-hero]");
+  drag.x = e.clientX; drag.y = e.clientY;
+  aimRankDrag(drag);
+  if (drag.over) e.preventDefault();
+});
+// The rows in view: under the headings (and the top bar), above the sideways scrollbar.
+function rankView() {
+  const list = $("rankList"), box = list.getBoundingClientRect();
+  return { list, top: Math.max(list.querySelector("th").getBoundingClientRect().bottom, document.querySelector(".topbar").getBoundingClientRect().bottom),
+    bottom: Math.min(box.top + list.clientHeight, innerHeight) };
+}
+// Marks the row it would go next to. Above or below the list that's the first or last row in view.
+function aimRankDrag(drag) {
+  const { top, bottom } = rankView(), y = Math.min(Math.max(drag.y, top + 1), bottom - 1);
+  const at = document.elementFromPoint(drag.x, y), row = at && at.closest("tr[data-rank-hero]");
   if (drag.over) drag.over.classList.remove("drop-above", "drop-below");
   drag.over = row;
   if (!row) return;
-  e.preventDefault();
   const box = row.getBoundingClientRect();
-  drag.after = e.clientY > box.top + box.height / 2;
+  drag.after = y > box.top + box.height / 2;
   row.classList.add(drag.after ? "drop-below" : "drop-above");
-});
+}
+// Held near the top or bottom of the list, or past it, the list scrolls: faster further out.
+function scrollRankDrag(now) {
+  const drag = state.rankDrag;
+  if (!drag) return;
+  requestAnimationFrame(scrollRankDrag);
+  const passed = Math.min(now - (drag.now || now), 50);
+  drag.now = now;
+  const { list, top, bottom } = rankView(), edge = Math.min(30, (bottom - top) / 4); // half a row: pausing on the outer row in view doesn't scroll it away
+  const out = !drag.over ? 0 : drag.y < top + edge ? drag.y - top - edge : Math.max(0, drag.y - bottom + edge);
+  if (!out) { drag.since = null; drag.rest = 0; return; }
+  drag.since ??= now;
+  if (now - drag.since < 200) return; // only passing by, or let go right there
+  drag.rest += Math.max(-3000, Math.min(3000, out * 25)) * passed / 1000;
+  const px = Math.trunc(drag.rest); // a part of a pixel would be lost
+  if (!px) return;
+  drag.rest -= px;
+  const was = list.scrollTop;
+  list.scrollTop += px;
+  // In a small window (part of) the list is off the screen: then the page scrolls, down no further than the list goes.
+  if (list.scrollTop === was) scrollBy(0, Math.min(px, Math.max(0, list.getBoundingClientRect().bottom - innerHeight)));
+  aimRankDrag(drag);
+}
 document.addEventListener("drop", (e) => {
   const { key, over, after } = state.rankDrag || {};
   if (!over) return;
@@ -1654,6 +1689,13 @@ function pieceCard(i, swap, hero) {
     <div class="piece-foot">${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span>` : ""}${(on ? !i.ownerId || on.heroId !== i.ownerId : loaded && !owner && !i.storage) ? `<span title="${old ? "In nobody's build. The hero wears it in the game until you equip something else there." : "In the game, by your latest gear load"}">${wears}</span>` : ""}${owner}</div></section>`;
 }
 
+// Keeps the place of a slot the planned build has nothing for, or only a piece the search left out.
+function noPieceCard(name, hero) {
+  const slot = hero.slots.find((s) => s.slot === name), why = slot && ["missing", "not_scanned"].includes(slot.status) ? slot.status : "empty";
+  return `<section class="piece none"><div class="piece-head"><span class="tile none">${icon("gear", name.toLowerCase(), "")}</span><div><b>${name}</b><span>None</span></div></div>
+    <div class="piece-foot"><span title="${esc(BADGE_TIP[why])}">${BADGE[why]}</span></div></section>`;
+}
+
 function renderBuild() {
   const { result: r, pick, form, busy } = state.opt, hero = selectedHero(), b = pickedBuild();
   document.querySelectorAll("[data-opt-pick]").forEach((row) => row.classList.toggle("on", row.dataset.optPick === pick));
@@ -1666,7 +1708,8 @@ function renderBuild() {
       <button type="button" id="optUse" class="primary" ${planned || busy ? "disabled" : ""} title="${planned ? "This is the build the hero has planned already" : `Make this ${esc(hero.displayName)}'s planned build in the app. Nothing changes in the game until you press Equip, and nothing in Fribbels until you export.`}">${planned ? "Planned already" : "Use this build"}</button>
       ${b.items.length < 6 ? "" : `<button type="button" id="optSave" class="${saved ? "on" : ""}" aria-pressed="${!!saved}" title="${saved ? `Saved as &quot;${esc(saved.name)}&quot;. Press to take it off the saved builds. The gear and the plan don't change.` : `Mark this build with a star, so you see it when a search finds it again. It doesn't reserve the gear${swapCount(b) ? ", and it's saved without the modifications" : ""}. Export to Fribbels saves it there too.`}">${saved ? "★ Saved" : "☆ Save"}</button>`}
       <div class="hero-stats">${stats}</div></div>
-    <div class="pieces">${b.items.map((id) => pieceCard(r.items[id], (b.mods || {})[id], hero)).join("")}</div>`;
+    <div class="pieces">${SLOT_NAMES.map((name) => { const id = b.items.find((i) => r.items[i].gear === name);
+      return id ? pieceCard(r.items[id], (b.mods || {})[id], hero) : noPieceCard(name, hero); }).join("")}</div>`;
 }
 
 // Saves the shown build, or takes it off the saved ones.
