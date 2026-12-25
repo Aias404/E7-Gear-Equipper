@@ -52,6 +52,9 @@ const state = {
   setup: null, // the hero setup on the Rank and setup page, and what can be chosen (server.py: hero_setup)
   saving: Promise.resolve(), // the last change made there
   rankSearch: "",
+  rankSort: { by: "rank", up: true }, // a stat sorts highest first (up: false) until its column is clicked again
+  rankOrder: null, // hero IDs as just ranked, until that is saved: a refresh meanwhile still has the old order
+  rankDrag: null, // the hero being dragged to another rank: { key, over: the row under it, after }
   opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, own, filter }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
   manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
@@ -154,6 +157,7 @@ async function load(url = "/api/overview", body, headers) {
 function setOverview(data) {
   const before = state.overview && state.overview.heroes.find((h) => h.key === state.selected);
   state.overview = data;
+  if (state.rankOrder) for (const h of data.heroes) if (h.heroId) { h.savedRank ??= h.rank; h.rank = state.rankOrder.indexOf(h.heroId) + 1; }
   const scan = data.scan;
   const when = scan ? whenText(scan.scannedAt) : "";
   $("scanInfo").innerHTML = data.saveError ? `<span class="warn">Can't read the Fribbels save</span>` : scan ? `Gear loaded ${esc(when)}` : `<span class="warn">No gear yet: start Epic Seven</span>`;
@@ -808,6 +812,7 @@ function parseRoute() {
 function applyRoute() {
   if (location.hash !== noticeAt) $("notice").hidden = true;
   state.route = parseRoute();
+  state.rankDrag = null; // a row that's gone never tells that its drag ended
   if (state.route.key && KEY_PAGES.includes(state.route.page)) {
     state.selected = state.route.key;
     store("selectedKey", state.selected);
@@ -1194,7 +1199,15 @@ function optBand(hero) {
 const rankAdd = (outside, six) => !outside.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan. They join with the lowest rank and the gear they wear now. Until then their gear counts as free.">
   <option value="">Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
   ${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</select>`;
+const RANK_STATS = [["Atk", "atk"], ["HP", "hp"], ["Def", "def"], ["Spd", "spd"], ["CC", "cr"], ["CD", "cd"], ["Eff", "eff"], ["Res", "res"]];
+function sortedRanks() {
+  const { by, up } = state.rankSort, heroes = rankHeroes();
+  if (by === "rank") return heroes;
+  const known = heroes.filter((h) => h.stats[by] != null); // heroes without the stat go last both ways
+  return [...known.sort((a, b) => (a.stats[by] - b.stats[by]) * (up ? 1 : -1)), ...heroes.filter((h) => h.stats[by] == null)];
+}
 function renderRanks() {
+  if (state.rankDrag) return; // the row in the hand stays; the drop draws the list again
   const all = rankHeroes(), hero = all.find((h) => h.key === state.selected) || all[0], q = state.rankSearch.toLowerCase();
   const outside = outsidePlan(), six = outside.filter((h) => h.wearing === 6).length;
   if (!all.length) {
@@ -1208,20 +1221,20 @@ function renderRanks() {
   }
   put($("rankAdd"), rankAdd(outside, six));
   put($("rankReset"), state.overview.rankChanged ? `<button type="button" id="rankUndo" title="Forget the ranks changed here and use the order of Fribbels' Heroes tab again">Back to Fribbels' order</button>` : "");
-  const stats = ["atk", "hp", "def", "spd", "cr", "cd", "eff", "res"];
+  const { by, up } = state.rankSort, byRank = by === "rank";
   const row = (h) => { const [artifact, rest] = setupLines(h.setup);
-    return `<tr data-rank-hero="${esc(h.key)}" class="${h === hero ? "on" : ""}">
-      <td><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
-      <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<button type="button" class="link name" title="Show ${esc(h.displayName)}'s setup on the right">${esc(h.displayName)}</button></span></td>
+    return `<tr data-rank-hero="${esc(h.key)}" class="${h === hero ? "on" : ""}" ${byRank ? `draggable="true"` : ""}>
+      <td class="rank-place"><span class="grip" title="Drag ${esc(h.displayName)} to another place"></span><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
+      <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<button type="button" class="link name" title="Click for ${esc(h.displayName)}'s setup on the right, double-click to find a build">${esc(h.displayName)}</button></span></td>
       <td class="rank-setup" title="${esc([artifact, rest].filter(Boolean).join(", "))}">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>
-      ${stats.map((k) => `<td class="rank-stat">${h.stats[k] === undefined || h.stats[k] === null ? "" : optNum(h.stats[k])}</td>`).join("")}
-      <td><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
-  const shown = all.filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
+      ${RANK_STATS.map(([, k]) => `<td class="rank-stat ${k === by ? "by" : ""}">${h.stats[k] == null ? "" : optNum(h.stats[k])}</td>`).join("")}
+      <td class="rank-go"><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
+  const shown = sortedRanks().filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
-  if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th title="1 gets its gear first. Changing one moves the others along.">Rank</th><th>Hero</th><th>Setup</th>
-    ${["Atk", "HP", "Def", "Spd", "CC", "CD", "Eff", "Res"].map((n) => `<th class="rank-stat">${statName(n)}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
+  if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th aria-sort="${byRank ? "ascending" : "none"}"><button type="button" class="link" data-rank-sort="rank" title="${byRank ? "1 gets its gear first. Drag a hero or type another number: the others move along." : "Sort by rank again. Then you can drag heroes to another place."}">Rank</button></th><th>Hero</th><th class="rank-setup">Setup</th>
+    ${RANK_STATS.map(([n, k]) => `<th class="rank-stat" aria-sort="${k !== by ? "none" : up ? "ascending" : "descending"}"><button type="button" class="link" data-rank-sort="${k}" title="${k !== by ? `Sort by ${n}, highest first` : up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${statName(n)}</button></th>`).join("")}<th class="rank-go"></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
   if (at && !at.isConnected) { // the focus goes with the hero's row
-    const now = document.querySelector(`tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
+    const now = document.querySelector(at.dataset.rankSort ? `[data-rank-sort=${at.dataset.rankSort}]` : `tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
     if (now) { now.focus(); if (now.select) now.select(); }
   }
   renderSetup(hero);
@@ -1232,11 +1245,61 @@ function pickRank(key) { // stays in place: no new page, so no jump to the top
   history.replaceState(null, "", "#/ranks/" + encodeURIComponent(key));
   render();
 }
-async function setRank(body) {
-  let data = state.overview;
-  try { data = await call("/api/settings", { rank: body }); hideMessage(); } catch (err) { showMessage(err.message); }
-  if ($("rankList")) $("rankList").shown = null; // the number typed may not be the one it got
-  setOverview(data);
+function setRank(body) { // in line with saveSetup, so a search waits for it too
+  const mine = state.rankSave = {};
+  state.saving = state.saving.then(async () => {
+    let data = null;
+    try { data = await call("/api/settings", { rank: body }); hideMessage(); } catch (err) { showMessage(err.message); }
+    if (state.rankSave !== mine) return; // the list already shows a newer change
+    state.rankOrder = null;
+    if (!data) for (const h of state.overview.heroes) h.rank = h.savedRank ?? h.rank;
+    setOverview(data || state.overview);
+  });
+}
+function moveRank(hero, before) { // before: the hero that comes right after it, none = last
+  const order = rankHeroes().filter((h) => h !== hero), at = before ? order.indexOf(before) : order.length;
+  order.splice(at, 0, hero);
+  if (at + 1 === hero.rank) return render();
+  state.rankOrder = order.map((h) => h.heroId);
+  setOverview(state.overview); // shown right away, then saved
+  setRank({ heroId: hero.heroId, rank: at + 1 });
+}
+
+// ---- dragging a hero to another rank ----
+document.addEventListener("dragstart", (e) => {
+  const row = e.target;
+  if (!row.matches || !row.matches("tr[data-rank-hero]")) return; // text out of a number field, for one
+  state.rankDrag = { key: row.dataset.rankHero };
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setDragImage(row.querySelector(".hero-card"), 20, 24);
+  row.classList.add("dragged");
+});
+// Also on dragenter and drop itself: a quick drop comes before the next dragover, which would lose it or put it a row off.
+for (const type of ["dragenter", "dragover", "drop"]) document.addEventListener(type, (e) => {
+  const drag = state.rankDrag;
+  if (!drag) return;
+  const row = e.target.closest && e.target.closest("tr[data-rank-hero]");
+  if (drag.over) drag.over.classList.remove("drop-above", "drop-below");
+  drag.over = row;
+  if (!row) return;
+  e.preventDefault();
+  const box = row.getBoundingClientRect();
+  drag.after = e.clientY > box.top + box.height / 2;
+  row.classList.add(drag.after ? "drop-below" : "drop-above");
+});
+document.addEventListener("drop", (e) => {
+  const { key, over, after } = state.rankDrag || {};
+  if (!over) return;
+  endRankDrag();
+  const all = rankHeroes(), hero = all.find((h) => h.key === key), others = all.filter((h) => h !== hero);
+  const at = others.findIndex((h) => h.key === over.dataset.rankHero);
+  if (hero && at >= 0) moveRank(hero, others[at + (after ? 1 : 0)]); // not on itself, nor gone meanwhile
+});
+document.addEventListener("dragend", () => { if (state.rankDrag) endRankDrag(); }); // let go somewhere else, or Esc
+function endRankDrag() {
+  state.rankDrag = null;
+  for (const row of document.querySelectorAll("tr[data-rank-hero]")) row.classList.remove("dragged", "drop-above", "drop-below");
+  render();
 }
 
 // The picked hero's artifact, imprint, exclusive equipment and extra stats (setups.py). Drawn once per hero, so a
@@ -1475,6 +1538,7 @@ async function searchMany() {
   renderMany();
   const take = (line) => { const r = JSON.parse(line); if (r.losers) m.losers = r.losers; else m.rows.push(r); };
   try {
+    await state.saving; // a rank or setup changed just now counts
     const res = await fetch("/api/optimize/several", { method: "POST", body: JSON.stringify({ forms }), headers: { "Content-Type": "application/json" }, signal: m.ctl.signal });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Request failed (${res.status})`);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -2091,9 +2155,10 @@ $("detail").addEventListener("change", async (e) => {
   if (e.target.dataset && e.target.dataset.rank) {
     const rank = parseInt(e.target.value, 10);
     e.target.defaultValue = e.target.value; // done typing
-    if (rank > 0) return setRank({ heroId: e.target.dataset.rank, rank });
-    $("rankList").shown = null;
-    return render();
+    $("rankList").shown = null; // the number typed may not be the one it gets
+    await new Promise((done) => setTimeout(done)); // Tab moves the focus after this: then the redraw takes it along
+    const all = rankHeroes(), moved = all.find((h) => h.heroId === e.target.dataset.rank);
+    return rank > 0 && moved ? moveRank(moved, all.filter((h) => h !== moved)[rank - 1]) : render();
   }
   if (e.target.dataset && e.target.dataset.chibi) return saveChibi({ [e.target.dataset.chibi]: Number(e.target.value) });
   if (e.target.id === "chibiImpact") return saveChibi({ impact: e.target.checked });
@@ -2154,7 +2219,13 @@ $("detail").addEventListener("click", (e) => {
   if (rankGo) return go("#/optimize/" + encodeURIComponent(rankGo.dataset.rankGo));
   if (e.target.id === "rankUndo") return setRank({ reset: true });
   const rankRow = e.target.closest("tr[data-rank-hero]");
-  if (rankRow && !e.target.matches("input")) return pickRank(rankRow.dataset.rankHero);
+  if (rankRow && !e.target.matches("input")) return e.detail === 2 ? go("#/optimize/" + encodeURIComponent(rankRow.dataset.rankHero)) : pickRank(rankRow.dataset.rankHero);
+  const rankSort = e.target.closest("button[data-rank-sort]");
+  if (rankSort) {
+    const by = rankSort.dataset.rankSort;
+    state.rankSort = { by, up: by === "rank" || (by === state.rankSort.by && !state.rankSort.up) };
+    return renderRanks();
+  }
   const opt = e.target.closest("#optUse, #optUnsave, #optSetupReset, #optReset, #optFilter, [data-opt-gone], [data-opt-del], [data-opt-sort], [data-opt-pick]");
   if (opt) return optClick(opt);
   if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
