@@ -83,6 +83,19 @@ def test_import_gear_txt_nickname_and_link(server, save_dict):
     assert next(h for h in ov["heroes"] if h["unitId"] == "1001")["heroId"] == "hero-ruele"
 
 
+def test_two_copies_swap_their_builds(server, save_dict):
+    """Move build, from one copy of a hero to another that has a build too."""
+    base, save_file = server
+    save = save_dict | {"heroes": save_dict["heroes"] + [{"id": i, "name": "Aki", "equipment": {}} for i in ("a", "b")]}
+    save_file.write_text(json.dumps(save), encoding="utf-8")
+    _post(base, "/api/scan/import", {"items": [i for i in save_dict["items"] if i.get("ingameId")],
+                                     "heroes": [{"id": "2001", "name": "Aki"}, {"id": "2002", "name": "Aki"}]})
+    link = lambda **kw: {h["unitId"]: h["heroId"] for h in _post(base, "/api/settings", {"link": kw})["heroes"] if h["name"] == "Aki"}
+    link(unitId="2001", heroId="a")
+    assert link(unitId="2002", heroId="b") == {"2001": "a", "2002": "b"}
+    assert link(unitId="2002", heroId="a", previousHeroId="b", previousUnitId="2001") == {"2001": "b", "2002": "a"}
+
+
 def test_scan_start_without_scapy_explains(server, monkeypatch):
     base, _ = server
     from e7ge.scanner import capture

@@ -200,8 +200,14 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
   .hero-id:has(> .banner-pic) { padding-left: 0; min-height: 0; }
   .hero-id > .banner-pic + .portrait-wrap + .hero-title { flex-basis: 100%; min-height: 92px; padding-left: 232px; }
 }
+@container (min-width: 481px) and (max-width: 759.9px) { /* the Gear page has no stats here: what's on fits next to the name */
+  .hero-id:not(:has(> .hero-stats)) > .banner-pic + .portrait-wrap + .hero-title { flex-basis: calc(100% - 180px); }
+}
 .hero-title { flex: 1 1 200px; min-width: 0; }
 .hero-title h1 { font-size: 32px; }
+.rename { margin-left: 8px; padding: 6px; min-height: 0; line-height: 0; vertical-align: middle; background: none; border-color: transparent; color: var(--muted); }
+.rename svg { width: 17px; height: 17px; } .rename:hover { color: var(--accent); }
+#nicknameInput { font: 600 26px/1.2 var(--narrow); width: min(100%, 340px); }
 .hero-meta { color: color-mix(in srgb, var(--text) 72%, transparent); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .hero-head .hero-stats { display: grid; grid-template-columns: repeat(4, auto); gap: 2px 18px; margin: 0; }
 .hero-head .stat { display: flex; justify-content: space-between; gap: 10px; }
@@ -213,9 +219,6 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .hero-stats .k { white-space: nowrap; color: color-mix(in srgb, var(--text) 62%, transparent); }
 .hero-stats b { font-weight: 600; }
 .hero-stats .up { color: var(--ok); } .hero-stats .down { color: var(--bad); }
-.hero-details { display: flex; gap: 10px 24px; flex-wrap: wrap; }
-.hero-details label { display: flex; gap: 8px; align-items: center; color: var(--muted); }
-.hero-details select { max-width: 260px; }
 
 /* ---- behind the Gear page: a place in the game, with the hero standing in it ---- */
 #stage { position: fixed; z-index: -1; inset: var(--top) 0 0; overflow: hidden; pointer-events: none; }
@@ -229,12 +232,12 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .on-stage { --figure: clamp(270px, 25vw, 520px); }
 .on-stage .mouse-mode { background: var(--panel); border-radius: 6px; }
 .on-stage .sidebar { background: rgb(15 19 32 / .8); }
-.on-stage :is(.slot, .note-box, .move-note, .empty-note, .equip-now) { background: color-mix(in srgb, var(--panel) 93%, transparent); }
+.on-stage :is(.slot, .stat-sheet, .note-box, .move-note, .empty-note, .equip-now) { background: color-mix(in srgb, var(--panel) 93%, transparent); }
 @media (min-width: 1101px) {
   .with-figure #main { padding-right: var(--figure); }
   .with-figure .hero-head { background: none; }
   .with-figure .hero-id.hero-id { padding-left: 0; min-height: 0; }
-  .with-figure .hero-id > .hero-title.hero-title.hero-title { flex-basis: 100%; min-height: 0; padding-left: 0; }
+  .with-figure .hero-id > .hero-title.hero-title.hero-title { flex-basis: 200px; min-height: 0; padding-left: 0; }
   .with-figure .hero-title h1 { font-size: 40px; }
   .with-figure .hero-id > :is(.banner-pic, .portrait-wrap) { display: none; }
 }
@@ -275,6 +278,30 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .rank { color: color-mix(in srgb, var(--rank) 82%, white); }
 .slots { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, auto); grid-auto-flow: column; gap: 10px; max-width: 1200px; }
 .slot { background: var(--panel); border-radius: 6px; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; container-type: inline-size; }
+
+/* Gear page: the final stats first, the six pieces as short rows beside them */
+.build { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 14px; align-items: start; max-width: 1200px; }
+.build:has(> .stat-sheet) > .slots { display: flex; flex-direction: column; gap: 7px; }
+.stat-sheet { margin: 0; padding: 8px 20px 10px; border-radius: 6px; background: var(--panel); font-family: var(--narrow); }
+.stat-sheet > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; }
+.stat-sheet > div + div { border-top: 1px solid var(--border); }
+.stat-sheet dt { display: flex; align-items: center; font-size: 18px; font-weight: 500; color: color-mix(in srgb, var(--text) 80%, transparent); }
+.stat-sheet .stat-pic { width: 22px; height: 22px; margin-right: 10px; opacity: 1; }
+.stat-sheet dd { margin: 0; font-size: 32px; font-weight: 600; line-height: 1.2; font-feature-settings: "tnum"; }
+.stat-sheet small { font-size: 21px; font-weight: 500; color: var(--muted); }
+.build .slot { display: block; padding: 7px 12px; }
+.build :is(summary, .bare) { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.build summary { cursor: pointer; list-style: none; } .build summary::-webkit-details-marker { display: none; }
+.build summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 2px 0 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.build [open] > summary::after { margin-top: 4px; transform: rotate(225deg); } .build summary:hover::after { border-color: var(--accent); }
+.build .badge :is(.portrait-wrap, .portrait) { width: 34px; height: 34px; }
+.build .tile { width: 38px; height: 38px; } .build .tile img.icon { width: 22px; height: 22px; } .build .tile b { font-size: 11px; line-height: 12px; }
+.tile.none { background: none; border: 1px dashed var(--border); }
+.slot-text { flex: 1; min-width: 0; } .slot-text .slot-name { font-weight: 500; font-size: 14px; } .slot-text .item-main { font-size: 17px; }
+.build .badge { text-align: right; }
+.build .badge > span { display: flex; }
+@container (max-width: 300px) { .slot-text .slot-name > img { display: none; } }
+.slot[open] > :not(summary) { margin-top: 8px; }
 .slot.done > :not(.slot-foot) { opacity: .5; }
 .slot-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .slot-name { font: 600 15px var(--narrow); color: var(--muted); display: flex; align-items: center; gap: 6px; }
@@ -284,9 +311,6 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .badge.in_inventory { color: var(--info); }
 .badge.in_storage, .badge.not_scanned, .badge.missing { color: var(--warn); }
 .badge.empty, .badge.current { color: var(--muted); }
-/* picture, name, where to find it; the substats get the whole width below */
-.slot-body { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px; align-items: start; }
-.slot-body .item { display: contents; }
 .item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; }
 .item-title { font-weight: 600; }
 .item-main { font: 600 18px/1.25 var(--narrow); color: var(--text); }
@@ -294,7 +318,7 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .subs li.modified { color: var(--mod); }
 .subs li.sort-stat { color: var(--accent); font-weight: 600; }
 .mod-icon { width: 12px; height: 12px; margin-left: 4px; vertical-align: -1px; color: var(--mod); }
-.find { grid-area: 1 / 3; display: flex; gap: 12px; align-items: flex-start; max-width: 230px; padding-left: 14px; border-left: 1px solid var(--border); }
+.find { display: flex; gap: 12px; align-items: flex-start; padding-top: 8px; border-top: 1px solid var(--border); }
 .find b { color: var(--accent); }
 .find .note b { color: var(--text); }
 .mini-grid { display: inline-grid; gap: 2px; flex: none; margin-top: 4px; }
@@ -307,10 +331,6 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .swap-note { color: var(--mod); }
 .subs li s { color: var(--muted); }
 .done-toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-@container (max-width: 400px) {
-  .slot-body { grid-template-columns: auto minmax(0, 1fr); }
-  .find { grid-area: auto / 1 / auto / -1; max-width: none; padding: 8px 0 0; border-left: none; border-top: 1px solid var(--border); }
-}
 .tag { font-size: 12px; border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; font-weight: 600; background: var(--panel-2); color: var(--muted); }
 .tag.reforge, .tag.new { background: rgba(224,178,79,.16); color: var(--warn); }
 .tag.build { background: rgba(228,106,106,.14); color: var(--bad); }
