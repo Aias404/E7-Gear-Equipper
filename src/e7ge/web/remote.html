@@ -8,20 +8,21 @@
 <link rel="manifest" href="remote.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<!-- The phone page (remote.py), opened through Tailscale: only equipping heroes and the shop refresh, so nothing
-     else of the app's web files can be loaded here. -->
+<!-- The phone page (remote.py), opened through Tailscale: equipping heroes, finding a build and the shop refresh. Of
+     the app's other web files only shared.js can be loaded here. -->
 <style>
   :root { --bg: #0f1320; --panel: #171c2c; --panel-2: #20263a; --border: #2c344d; --text: #e8e9f1; --muted: #98a0b8;
-    --accent: #deb055; --ok: #4fbf7f; --bad: #e46a6a; }
+    --accent: #deb055; --ok: #4fbf7f; --bad: #e46a6a; --mod: #4fd1c5;
+    --fire: #f08a6a; --ice: #7cc4f5; --earth: #8fcf7a; --light: #f1d27a; --dark: #c49af2; color-scheme: dark; accent-color: var(--accent); }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.4 system-ui, sans-serif; }
-  main { max-width: 480px; margin: 0 auto; display: grid; gap: 16px;
+  main { max-width: 480px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
     padding: calc(20px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom)); }
   h1 { font-size: 22px; margin: 0; color: var(--accent); }
-  form, section.tab { display: grid; gap: 16px; }
-  nav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  nav button { min-height: 48px; }
+  form, section.tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  nav button { min-height: 48px; padding: 4px; font-size: 14px; }
   nav button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   fieldset { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); margin: 0; padding: 4px 16px; }
   label { display: flex; align-items: center; gap: 12px; min-height: 52px; }
@@ -48,6 +49,55 @@
   label small { white-space: nowrap; }
   .muted { color: var(--muted); font-size: 15px; margin: 0; }
   #error { color: var(--bad); margin: 0; }
+  /* find a build */
+  input[type=search], select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    min-height: 44px; padding: 6px 10px; min-width: 0; }
+  #findHero { width: 100%; }
+  .el-fire { --el: var(--fire); } .el-ice { --el: var(--ice); } .el-earth { --el: var(--earth); } .el-light { --el: var(--light); } .el-dark { --el: var(--dark); }
+  #picker { display: grid; gap: 14px; } #heroCards { display: grid; gap: 8px; }
+  #heroCards button { display: flex; align-items: center; gap: 12px; padding: 6px 12px; line-height: 1.2; } #heroCards small { margin-left: auto; white-space: nowrap; }
+  .portrait-wrap { position: relative; flex: none; width: 44px; height: 44px; } .portrait { width: 44px; height: 44px; border-radius: 8px; } .portrait-wrap > img { position: absolute; inset: 0; }
+  .portrait.initials { display: inline-flex; align-items: center; justify-content: center; font-weight: 600; color: var(--el, var(--muted)); border: 1px solid var(--border); }
+  .card { position: relative; isolation: isolate; overflow: hidden; text-align: left; background: color-mix(in srgb, var(--el, var(--muted)) 20%, var(--panel)); }
+  .banner { position: absolute; z-index: -1; right: 0; top: 0; height: 100%; mask-image: linear-gradient(90deg, transparent, #000 60%); }
+  .card b { text-shadow: 0 0 3px var(--bg), 0 1px 5px var(--bg), 0 0 10px var(--bg); overflow-wrap: anywhere; }
+  .card small { font-weight: 400; font-size: 14px; text-shadow: 0 0 3px var(--bg), 0 0 6px var(--bg); }
+  #heroHead { display: flex; align-items: center; gap: 12px; border-radius: 12px; padding: 10px 12px; min-height: 76px; border: 1px solid var(--border); }
+  #heroHead h2 { margin: 0; font-size: 20px; line-height: 1.2; } #heroHead div { width: 48%; }
+  #heroHead button { width: 48px; min-height: 48px; font-size: 22px; flex: none; }
+  #heroPage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  details { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+  summary { padding: 14px 16px; font-weight: 600; } summary small { display: block; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+  #filterForm { padding: 0 16px 16px; }
+  .opt-grid, .opt-col, .opt-checks { display: grid; gap: 12px; min-width: 0; }
+  .opt-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .opt-label { width: 100%; color: var(--muted); font-size: 15px; margin-bottom: -6px; }
+  .opt-pick > select { flex: 1 1 130px; }
+  .opt-chip { width: auto; min-height: 44px; padding: 4px 12px; border-color: var(--accent); font-weight: 400; }
+  .opt-forced { display: flex; gap: 6px; }
+  .opt-checks label + label, .opt-pick label { border: 0; } .opt-checks label { min-height: 44px; }
+  .opt-limits { border-collapse: collapse; width: 100%; } .opt-limits th { text-align: left; font-weight: 400; color: var(--muted); font-size: 15px; padding: 3px 4px 3px 0; }
+  .opt-limits td { padding: 3px 4px 3px 0; } .opt-limits input[type=number] { width: 72px; padding: 9px 6px; margin: 0; }
+  .opt-slide { display: flex; align-items: center; gap: 6px; } .opt-slide input { width: 100%; min-width: 70px; height: 40px; margin: 0; } .opt-slide output { width: 30px; font-size: 15px; }
+  .opt-slide .zero { accent-color: var(--muted); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; position: sticky; bottom: 12px; }
+  .sort { min-height: 0; } .sort select { flex: 1; }
+  .icon { width: 24px; height: 24px; vertical-align: middle; }
+  .up { color: var(--ok); } .down { color: var(--bad); }
+  #builds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .scroll { overflow: auto; max-height: 340px; scroll-padding-top: 36px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+  .scroll table { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; min-width: 100%; } .scroll :is(th, td) { padding: 6px 9px; text-align: right; white-space: nowrap; }
+  .scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); color: var(--muted); font-weight: 400; }
+  .scroll tr > :first-child { position: sticky; left: 0; text-align: left; } .scroll td:first-child { background: var(--panel); } .scroll thead th:first-child { z-index: 2; }
+  .scroll tbody tr { cursor: pointer; } .scroll td button { width: 44px; min-height: 32px; border: 0; background: none; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; } .scroll td button.saved { width: 100px; }
+  .scroll tr.on td { background: var(--panel-2); } .scroll tr.on td:first-child { box-shadow: inset 3px 0 var(--accent); } .scroll .by { color: var(--accent); font-weight: 600; }
+  .build { border: 1px solid var(--accent); border-radius: 12px; background: var(--panel); padding: 12px 14px 14px; display: grid; gap: 12px; }
+  .top { display: flex; align-items: center; gap: 8px; } .top b { overflow-wrap: anywhere; min-width: 0; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; font-variant-numeric: tabular-nums; font-size: 16px; }
+  .stats span > * { display: block; line-height: 1.25; } .stats small { color: var(--muted); font-size: 13px; } .stats :is(.up, .down) { font-size: 13px; }
+  .piece { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 15px; }
+  .piece > * { min-width: 0; } .piece .wide { grid-column: 1 / -1; } .piece small { color: var(--muted); font-size: 14px; } .mod { color: var(--mod); }
+  .piece b { font-size: 16px; } .piece .taken { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -55,6 +105,7 @@
   <h1>E7 Gear Equipper</h1>
   <nav aria-label="What to do">
     <button type="button" data-tab="fleet" aria-pressed="false">Equip heroes</button>
+    <button type="button" data-tab="build" aria-pressed="false">Find a build</button>
     <button type="button" data-tab="shop" aria-pressed="false">Secret Shop</button>
   </nav>
   <p id="error" role="alert" hidden></p>
@@ -68,6 +119,24 @@
       <button type="submit" id="fleetStart" class="primary" hidden></button>
       <button type="button" id="fleetStop" class="stop" hidden>Stop</button>
     </form>
+  </section>
+  <section class="tab" id="buildTab" hidden>
+    <div id="picker">
+      <input type="search" id="findHero" placeholder="Find a hero" aria-label="Find a hero">
+      <p class="muted" id="pickNote" hidden></p>
+      <div id="heroCards"></div>
+    </div>
+    <div id="heroPage" hidden>
+      <header id="heroHead" class="card"></header>
+      <section class="run ok" id="used" role="status" hidden></section>
+      <details id="filters" hidden>
+        <summary>Filters <small id="filterText"></small></summary>
+        <form id="filterForm"><div id="filterFields"></div>
+          <div class="two"><button type="button" id="filterReset">Clear filters</button><button type="submit" class="primary">Search</button></div></form>
+      </details>
+      <label class="sort" id="sortRow" hidden>Best by <select id="sort"></select></label>
+      <div id="builds"></div>
+    </div>
   </section>
   <section class="tab" id="shopTab" hidden>
   <section class="run" id="run" role="status" hidden><p id="message"></p><p id="counts"></p></section>
@@ -83,8 +152,9 @@
     <button type="button" id="stop" class="stop" hidden>Stop</button>
   </form>
   </section>
-  <p class="muted">The PC must be on, awake and unlocked. Moving its mouse stops the run.</p>
+  <p class="muted" id="foot"></p>
 </main>
+<script src="shared.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const NAMES = { covenant: "Covenant Bookmarks", mystic: "Mystic Medals", friendship: "Friendship Points" };
@@ -92,7 +162,8 @@ const num = (v) => Number(v || 0).toLocaleString("en-US");
 const boxes = [...document.querySelectorAll("input[name=want]")];
 let sending = false, turn = 0; // turn: an answer asked for before the latest press is old news
 const sts = { fleet: null, shop: null }; // the latest status of each kind of run
-let tab = localStorage.getItem("tab") === "shop" ? "shop" : "fleet";
+const TABS = ["fleet", "build", "shop"];
+let tab = location.hash ? "build" : TABS.includes(localStorage.getItem("tab")) ? localStorage.getItem("tab") : "fleet";
 let stale = true; // the hero list may have changed: load it when no run goes
 let heroes = null; // { loaded, heroes: [{ key, name, toEquip }] }: who has gear to change
 const off = new Set(JSON.parse(localStorage.getItem("equipOff") || "[]")); // heroes unticked
@@ -117,12 +188,14 @@ function showError(text, from = "press") {
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; }; // read aloud once
 
 function render() {
-  for (const t of ["fleet", "shop"]) {
+  for (const t of TABS) {
     $(`${t}Tab`).hidden = t !== tab;
     document.querySelector(`[data-tab=${t}]`).setAttribute("aria-pressed", t === tab);
   }
   document.querySelectorAll("[data-tab]").forEach((b) => { b.disabled = sending; });
-  if (tab === "fleet") renderFleet(); else renderShop();
+  $("foot").textContent = tab === "build" ? "The search runs on the PC. Nothing changes in the game until you equip."
+    : "The PC must be on, awake and unlocked. Moving its mouse stops the run.";
+  if (tab === "fleet") renderFleet(); else if (tab === "shop") renderShop(); else renderBuildTab();
 }
 const MARK = { done: "✓", partly: "◐", failed: "✗", stopped: "■", going: "…", equipping: "…", queued: "·" };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -182,6 +255,7 @@ function renderShop() {
   $("run").className = `run ${running ? "" : st.state === "finished" ? "ok" : "bad"}`;
 }
 async function refresh(kind = tab) {
+  if (kind === "build") return all || loadAll();
   const mine = turn;
   try {
     const got = await call(`/api/${kind}/status`);
@@ -242,11 +316,196 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
   localStorage.setItem("tab", tab);
   showError("");
   render();
-  refresh();
+  if (tab === "build") loadAll(); else refresh(); // a run may have changed who wears what
 }));
 
+// ---- find a build (optimizer.py; the filters are the same as in the app window: shared.js) ----
+const statName = (label) => label; // shared.js: without the game's picture here
+const heroLabel = (id) => (all.heroes.find((h) => h.heroId === id) || {}).displayName || "a hero that's gone";
+let all = null; // { loaded, heroes }: every hero, with the rank in the plan and the in-game IDs of the gear it wears
+let opt = null; // the hero being looked at: { hero, form, result, busy, error, pick }
+const formKey = (hero) => "optimize:" + hero.heroId;
+const storedForm = (hero) => JSON.parse(localStorage.getItem(formKey(hero)) || "null");
+const banner = (hero) => hero.iconCode ? `<img class="banner" src="/icons/banner/${encodeURIComponent(hero.iconCode)}.png" alt="" loading="lazy" onerror="this.remove()">` : "";
+const openHero = () => all && all.heroes.find((h) => h.heroId && h.heroId === decodeURIComponent(location.hash.slice(1)));
+
+async function loadAll() {
+  try { all = await call("/api/optimize/heroes"); } catch (e) { return showError(e.message, "poll"); }
+  if ($("error").dataset.from === "poll") showError("");
+  render();
+  if (!openHero() || !opt || !opt.result) return;
+  opt.hero = openHero();
+  if (!opt.busy) renderBuilds(); // who wears what
+}
+function renderBuildTab() {
+  const hero = openHero();
+  $("picker").hidden = !!hero || !all;
+  $("heroPage").hidden = !hero;
+  if (!all) return;
+  if (!hero) return renderPicker();
+  if (!opt || opt.hero.heroId !== hero.heroId) search(hero, storedForm(hero));
+}
+function renderPicker() {
+  const q = $("findHero").value.trim().toLowerCase();
+  const plan = all.heroes.filter((h) => h.heroId).sort((a, b) => a.rank - b.rank);
+  const shown = plan.filter((h) => h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
+  $("pickNote").hidden = !!shown.length;
+  $("pickNote").textContent = plan.length ? "No hero with that name in your plan." : "No heroes in your plan yet. Add them on the PC under Optimizer.";
+  $("heroCards").innerHTML = shown.map((h) => `<button type="button" class="card el-${esc(h.element)}" data-hero="${esc(h.heroId)}">${portrait(h)}<b>${esc(h.displayName)}</b><small>Rank ${h.rank}</small></button>`).join("");
+}
+// `form` null: the hero's last search in Fribbels, or no filters.
+async function search(hero, form) {
+  const same = opt && opt.hero.heroId === hero.heroId;
+  const o = opt = { hero, form, busy: true, error: "", pick: null, result: same ? opt.result : null };
+  if (!same) { $("used").hidden = true; $("filters").open = false; }
+  if (form) localStorage.setItem(formKey(hero), JSON.stringify(form));
+  drawForm();
+  renderBuilds();
+  try {
+    const r = await call("/api/optimize", { heroId: hero.heroId, form });
+    if (opt !== o) return; // a newer search
+    Object.assign(o, { form: form || r.form, result: r, error: r.error || "", pick: null }); // a row tapped meanwhile would be another build
+    if ($("error").dataset.from === "poll") showError("");
+  } catch (e) {
+    if (opt !== o) return;
+    Object.assign(o, { result: null, error: e.message });
+  }
+  o.busy = false;
+  if (!form) drawForm(); // it came with the answer
+  renderBuilds();
+}
+function drawForm() {
+  const { hero, form: f } = opt;
+  $("heroHead").className = `card el-${esc(hero.element)}`;
+  $("heroHead").innerHTML = `<button type="button" id="back" aria-label="Back to the heroes">‹</button><div><h2>${esc(hero.displayName)}</h2><small>Rank ${hero.rank}</small></div>${banner(hero)}`;
+  $("filters").hidden = $("sortRow").hidden = !f;
+  if (!f) return;
+  $("filterFields").innerHTML = filterForm(f, hero);
+  $("filterText").textContent = filterText(f);
+  $("sort").innerHTML = OPT_COLUMNS.filter(optFits(hero)).map(([k]) => `<option value="${k}" ${k === f.sort ? "selected" : ""}>${esc(OPT_LABEL[k])}</option>`).join("");
+}
+// The filters in a line, so they can stay folded.
+function filterText(f) {
+  const short = Object.fromEntries(OPT_COLUMNS), names = (list, name) => list.map(name).join(" or ");
+  return [...f.sets.filter((s) => s.length).map((s) => names(s, setName)),
+    ...Object.entries(f.mains).filter(([, m]) => m.length).map(([slot, m]) => `${slot} ${names(m, (k) => MAIN_LABEL[k])}`),
+    ...Object.entries(f.limits).flatMap(([k, [lo, hi]]) => [lo === null ? "" : `${short[k]} ${optNum(lo)}+`, hi === null ? "" : `${short[k]} up to ${optNum(hi)}`]),
+    Object.keys(f.forced || {}).length ? `substats ${names(Object.keys(f.forced), (k) => MAIN_LABEL[k])}` : "",
+    f.top < 100 ? `top ${f.top}%` : "", f.mods ? `${f.mods} to modify` : ""].filter(Boolean).join(", ") || "None: any gear counts";
+}
+const takenFrom = (b) => [...new Set(b.items.map((id) => opt.result.items[id].ownerId).filter((id) => id && id !== opt.hero.heroId))].map(heroLabel);
+const isPlanned = (b) => { const now = opt.result.current; return b === now || (!swapCount(b) && !!now && now.items.length === 6 && b.items.every((id) => now.items.includes(id))); };
+function statCells(b, columns = OPT_STATS) { // with the difference to what's planned now
+  const now = opt.result.current;
+  return columns.map(([k, label]) => `<span><small>${label}</small>${optNum(b.stats[k])}${now && b !== now ? optDiff(b.stats[k] - now.stats[k]) : ""}</span>`).join("");
+}
+function pieces(b) {
+  return b.items.map((id) => {
+    const i = opt.result.items[id], swap = (b.mods || {})[id];
+    const wearer = all.loaded && i.ingameId && all.heroes.find((h) => h.worn.includes(i.ingameId));
+    const owner = i.ownerId === opt.hero.heroId ? "planned now" : i.ownerId ? `<span class="taken">planned for ${esc(heroLabel(i.ownerId))}</span>` : "";
+    const where = i.storage ? "in storage" : wearer ? `worn by ${esc(wearer.displayName)}` : all.loaded ? "nobody wears it" : "";
+    return `<div class="piece"><b>${icon("set", i.setKey, i.set + " set")} ${esc(i.main)}</b><span>+${i.enhance} <small title="Equipment Score">${i.reforgedScore || i.score}</small></span>
+      <span class="wide">${i.substats.map((s) => swap && s.type === swap.from ? `<span class="mod"><s>${esc(s.text)}</s> ${esc(swap.text)}</span>` : esc(s.text)).join(" · ")}</span>
+      <small class="wide">${[esc(i.gear), owner, where].filter(Boolean).join(" · ")}</small></div>`;
+  }).join("");
+}
+function useBlock(b) {
+  const from = takenFrom(b), planned = isPlanned(b); // not while searching: the answer puts another build in its place
+  return `${from.length ? `<p class="muted">Takes gear from ${esc(from.join(", "))}.</p>` : ""}
+    <button type="button" class="primary" id="use" ${planned || opt.busy ? "disabled" : ""}>${opt.busy ? "Searching…" : planned ? "Planned already" : "Use this build"}</button>
+    <p class="run bad" id="useError" role="alert" hidden></p>`;
+}
+function renderBuilds() {
+  const o = opt, r = o.result, box = $("builds");
+  const problem = o.error ? `<p class="run bad" role="alert">${esc(o.error)}</p>` : "";
+  if (!r || !o.form) { // Reset: the filters come with the answer
+    box.innerHTML = o.busy ? `<p class="muted" role="status">Searching…</p>` : `${problem}${o.form ? "" : `<button type="button" id="again">Try again</button>`}`;
+    return;
+  }
+  const old = box.querySelector(".scroll"), at = old ? [old.scrollLeft, old.scrollTop] : [0, 0];
+  $("filterReset").textContent = r.fromFribbels ? "Fribbels' search" : "Clear filters";
+  const builds = r.builds || [], list = o.list = [...(r.current ? [[`Planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6)` : ""}`, r.current]] : []), ...r.saved.map((b) => ["★ " + b.name, b]), ...builds.map((b, n) => [`Build ${n + 1}`, b])];
+  const note = o.busy ? "Searching…" : o.error ? "" : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
+    : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${r.complete ? "" : ` Stopped after ${Math.round(r.seconds)} seconds, so there may be better ones: raise a minimum or lower the top %.`}`;
+  box.innerHTML = `${problem}${note ? `<p class="muted" role="status">${note}${r.savedGone.length ? ` ${r.savedGone.length} saved build${r.savedGone.length === 1 ? "" : "s"} can't be used here: see the PC.` : ""}</p>` : ""}${buildTable(list)}`;
+  if (o.drawn === r) $("builds").querySelector(".scroll")?.scrollTo(...at);
+  o.drawn = r;
+}
+async function useBuild(b) {
+  const { hero, result: r, form } = opt, from = takenFrom(b), swaps = swapCount(b), button = $("use");
+  button.disabled = true;
+  $("useError").hidden = true;
+  try {
+    await call("/api/optimize/use", { heroId: hero.heroId, gear: buildGear(b, r.items), mods: buildMods(b, Object.values(r.items)) });
+  } catch (e) { // said next to the button: the top of the page can be far away
+    if (!button.isConnected) return showError(e.message); // another row was tapped meanwhile
+    button.disabled = false;
+    $("useError").hidden = false;
+    $("useError").textContent = e.message;
+    return;
+  }
+  stale = true; // the heroes to equip
+  if (!opt || opt.hero.heroId !== hero.heroId) return;
+  $("used").innerHTML = `<p>This is ${esc(hero.displayName)}'s build now.${from.length ? ` It takes gear from ${esc(from.join(", "))}.` : ""}${swaps
+    ? ` It counts on a modification of ${swaps} substat${swaps === 1 ? "" : "s"}. Do that in game and load your gear again before you equip.` : ""}</p>
+    ${swaps ? "" : hero.unitId ? `<p><button type="button" class="primary" id="equipNow">Open game and equip</button></p>` : "<p>It isn't in your gear load, so the app can't equip it.</p>"}`;
+  $("used").hidden = false;
+  $("used").scrollIntoView({ block: "center" });
+  search(hero, form); // what is planned changed
+}
+// Every build as a row, the one picked (the best at first) under the table.
+function buildTable(list) {
+  if (!list.length) return "";
+  const { result: r, form: { sort }, hero } = opt, best = list.findIndex(([title]) => title === "Build 1");
+  const pick = opt.pick ??= Math.max(best, 0), [title, b] = list[pick], swaps = swapCount(b), items = (x) => x.items.map((id) => r.items[id]);
+  const first = ([k]) => k === sort, cols = [...OPT_COLUMNS.filter(first), ...OPT_COLUMNS.filter(optFits(hero)).filter((c) => !first(c))];
+  const mods = list.some(([, x]) => swapCount(x)), short = (t) => t.startsWith("Planned now") ? "Now" : t.replace(/^Build /, "");
+  return `<div class="scroll"><table><thead><tr><th>Build</th>${cols.map((c) => `<th class="${first(c) ? "by" : ""}">${c[1]}</th>`).join("")}${mods ? "<th>Modify</th>" : ""}</tr></thead><tbody>${list.map(([t, x], n) =>
+    `<tr data-pick="${n}" class="${n === pick ? "on" : ""}"><td><button type="button" class="${t.startsWith("★") ? "saved" : ""}" aria-label="${esc(t)}" aria-pressed="${n === pick}">${esc(short(t))}</button> ${setIcons(items(x))}</td>${cols.map((c) =>
+      `<td class="${first(c) ? "by" : ""}">${optNum(x.stats[c[0]])}</td>`).join("")}${mods ? `<td class="mod">${swapCount(x) || ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+    <section class="build"><div class="top"><b>${esc(title)}</b>${setIcons(items(b))}</div>
+      <div class="stats">${OPT_STATS.some(first) ? "" : statCells(b, OPT_RATINGS.filter(first))}${statCells(b)}</div>
+      ${swaps ? `<small class="mod">Counts on ${swaps} substat modification${swaps === 1 ? "" : "s"}</small>` : ""}${useBlock(b)}${pieces(b)}</section>`;
+}
+$("builds").addEventListener("click", (e) => {
+  if (e.target.id === "use") return useBuild(opt.list[opt.pick][1]);
+  if (e.target.id === "again") return search(opt.hero, storedForm(opt.hero));
+  const row = e.target.closest("[data-pick]");
+  if (!row) return;
+  opt.pick = Number(row.dataset.pick);
+  renderBuilds();
+  document.querySelector(`[data-pick="${opt.pick}"] button`).focus({ preventScroll: true });
+});
+$("findHero").addEventListener("input", renderPicker);
+$("heroCards").addEventListener("click", (e) => { const c = e.target.closest("[data-hero]"); if (c) location.hash = encodeURIComponent(c.dataset.hero); });
+window.addEventListener("hashchange", () => {
+  if (openHero()) { tab = "build"; scrollTo(0, 0); }
+  showError("");
+  render();
+});
+$("heroHead").addEventListener("click", (e) => { if (e.target.id === "back") location.hash = ""; });
+$("filterForm").addEventListener("change", (e) => {
+  const focus = changeForm(opt.form, e.target);
+  if (focus) { drawForm(); document.querySelector(focus).focus(); } else $("filterText").textContent = filterText(opt.form);
+});
+$("filterForm").addEventListener("input", (e) => { if (e.target.type !== "range") return;
+  e.target.nextElementSibling.value = e.target.value;
+  e.target.classList.toggle("zero", !Number(e.target.value));
+});
+$("filterForm").addEventListener("click", (e) => { const chip = e.target.closest("[data-opt-del]"); if (chip) { removeFilter(opt.form, chip); drawForm(); } });
+$("filterForm").addEventListener("submit", (e) => { e.preventDefault(); $("filters").open = false; $("sortRow").scrollIntoView(); search(opt.hero, opt.form); });
+$("filterReset").addEventListener("click", () => { localStorage.removeItem(formKey(opt.hero)); search(opt.hero, null); });
+$("sort").addEventListener("change", (e) => { opt.form.sort = e.target.value; search(opt.hero, opt.form); });
+$("used").addEventListener("click", (e) => {
+  if (e.target.id !== "equipNow" || sending) return;
+  $("used").hidden = true;
+  tab = "fleet";
+  send("/api/fleet/start", { heroKeys: [opt.hero.key], openGame: true });
+});
+
 (async function poll() {
-  await Promise.all([refresh("fleet"), refresh("shop")]);
+  await Promise.all([refresh("fleet"), refresh("shop"), ...(tab === "build" ? [refresh()] : [])]);
   const going = ["fleet", "shop"].find((t) => sts[t] && sts[t].running); // open on the run that's going
   if (going) { tab = going; render(); }
   for (;;) {
@@ -257,7 +516,7 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden || sending) return;
   stale = true; // builds may have changed on the PC
-  await refresh();
+  if (tab === "build") await loadAll(); else await refresh();
 });
 </script>
 </body>

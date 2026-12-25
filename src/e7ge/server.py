@@ -362,6 +362,13 @@ class AppState:
                 "builds": [{"items": [i.id for i in b["items"]], "stats": b["stats"], "mods": _swaps_text(b)} for b in found.builds],
                 "items": described(shown)}
 
+    def optimize_heroes(self) -> dict:
+        """What the phone page needs of the overview to find a build: who can be picked, and who wears what."""
+        ov = self.overview()
+        return {"loaded": bool(ov["scan"]), "heroes": [
+            {**{k: h[k] for k in ("key", "heroId", "unitId", "name", "displayName", "rank", "element", "iconCode", "skills")},
+             "worn": [s["current"]["ingameId"] for s in h["slots"] if s["current"]]} for h in ov["heroes"]]}
+
     def optimize_several(self, forms: dict):
         """Search the best build for each hero in `forms` (hero ID -> the page's filters, None = the hero's last
         search in Fribbels), the best rank in Fribbels' Heroes list first. What one hero gets, or keeps when nothing
@@ -908,6 +915,9 @@ def _make_handler(state: AppState):
             self._send(json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8", status)
 
         def _error(self, message, status=HTTPStatus.BAD_REQUEST):
+            if self.remote and state.save_path:  # no paths to the phone; an OSError shows the path as repr does
+                for path in (str(state.save_path), repr(str(state.save_path))[1:-1]):
+                    message = message.replace(path, state.save_path.name)
             self._json({"error": message}, status)
 
         def _body_json(self):
@@ -979,6 +989,9 @@ def _make_handler(state: AppState):
                 return
             if path == "/api/fleet/heroes":
                 self._json(state.fleet_heroes())
+                return
+            if path == "/api/optimize/heroes":
+                self._json(state.optimize_heroes())
                 return
             if path == "/api/shop/status":
                 self._json(state.shop_status())
@@ -1100,6 +1113,17 @@ def _make_handler(state: AppState):
                         self._error("The goal must be a whole number from 0 to 200.", HTTPStatus.UNPROCESSABLE_ENTITY)
                     else:
                         self._json(state.enhance(goal))
+                elif path == "/api/optimize/use":  # the phone's way to a `keep`: nothing else of the settings
+                    body = self._body_json()
+                    try:
+                        self._update_settings({"keep": {"heroId": body["heroId"], "gear": body["gear"], "mods": body.get("mods")}})
+                    except (AttributeError, KeyError, TypeError):
+                        self._error("That build didn't arrive whole. Reload the page.", HTTPStatus.UNPROCESSABLE_ENTITY)
+                        return
+                    except ValueError as e:
+                        self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                        return
+                    self._json({})
                 elif path == "/api/optimize/several":
                     self._optimize_several(self._body_json())
                 elif path == "/api/fribbels/path":

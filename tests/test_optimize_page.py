@@ -278,7 +278,7 @@ def test_undoing_a_move_keeps_a_created_hero_that_has_a_chosen_build(app):
 
 
 def test_the_page_offers_every_set():
-    page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    page = (Path(server.__file__).parent / "web" / "shared.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
     assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE
 
