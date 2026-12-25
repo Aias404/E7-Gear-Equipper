@@ -709,7 +709,7 @@ function renderShell() {
 // ---- behind a hero's page: a place in the game, with the hero standing in it (rig.js) ----
 const roomy = matchMedia("(min-width: 1101px)"); // narrower: no room for the hero, so the page's top shows the banner
 roomy.addEventListener("change", () => renderStage());
-let onStage = null; // the hero code the figure is for
+let onStage = null, figures = 0; // the hero code the figure is for, and how many were asked for
 function renderStage() {
   const hero = state.route.page === "hero" && state.overview ? selectedHero() : null, stage = $("stage");
   if (hero && !stage.childElementCount) stage.innerHTML = picture("scene", "hero");
@@ -719,7 +719,7 @@ function renderStage() {
   if (code !== onStage) { onStage = code; showFigure(code); }
 }
 async function showFigure(code) {
-  const stage = $("stage");
+  const stage = $("stage"), mine = ++figures; // back on the same hero is a new one: the first must not come too
   for (const old of stage.querySelectorAll("canvas, .art-pic")) {
     old.remove();
     if (old.getContext) old.getContext("webgl")?.getExtension("WEBGL_lose_context")?.loseContext(); // a page gets only a few
@@ -727,18 +727,19 @@ async function showFigure(code) {
   document.body.classList.toggle("with-figure", !!code); // it gets its room before it's there: nothing jumps
   if (!code) return;
   await new Promise((done) => setTimeout(done, 150)); // clicking through the list doesn't load everyone
-  if (code !== onStage) return;
+  if (mine !== figures) return;
   try {
     const skin = new Image();
     skin.src = `/icons/skin/${code}.png`;
     const [rig] = await Promise.all([fetch(`/icons/rig/${code}.png`).then((r) => (r.ok ? r.json() : Promise.reject(new Error("no rig")))), skin.decode()]);
-    if (code !== onStage) return;
+    if (mine !== figures) return;
     const canvas = document.createElement("canvas"), play = playRig(canvas, rig, skin);
+    play.draw(0); // a rig that can't be drawn: the still drawing
     canvas.addEventListener("webglcontextlost", () => { if (canvas.isConnected) onStage = null; }); // the next redraw starts it again
     stage.append(canvas);
     animate(canvas, play);
   } catch {
-    if (code !== onStage) return;
+    if (mine !== figures) return;
     const art = picture("art", code); // standing still
     stage.insertAdjacentHTML("beforeend", art);
     document.body.classList.toggle("with-figure", !!art);
