@@ -99,6 +99,23 @@ def test_a_build_that_counts_on_modifications(app):
     assert app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {"999": {"from": "Speed", "to": "Health"}}}})[0] == 422
 
 
+def test_build_score_of_the_planned_gear(app):
+    form = app("/api/optimize", {"heroId": "kise", "form": None, "search": False})[1]["form"]
+    form.update(sort="bs", limits={})
+    got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+    # Health counts in full, speed for 2/3: 4 of the one and 3 (6 points) of the other on each piece, and the main stats.
+    assert got["current"]["stats"]["bs"] == 6 * (4 + 4) + 26 * 2 + 26 * 2 // 3
+    assert got["builds"][0]["stats"]["bs"] > got["current"]["stats"]["bs"]
+    # Rank and setup works the same number out from these.
+    ov = app("/api/settings", {})[1]
+    score = hero(ov, "kise")["buildScore"]
+    assert score["priority"] == {"hp": 3, "spd": 2}
+    assert int(score["points"]["hp"] + score["points"]["spd"] * 2 / 3) == got["current"]["stats"]["bs"]
+    assert hero(ov, "aki")["buildScore"]["priority"] == {}
+    form["priority"] = {}
+    assert "priority" in app("/api/optimize", {"heroId": "kise", "form": form})[1]["error"]
+
+
 def test_planned_modifications_stay_with_the_build_they_were_chosen_for(app):
     def to_modify(ov):
         return {(h["heroId"], s["item"]["ingameId"]) for h in ov["heroes"] for s in h["slots"] if s.get("swap")}

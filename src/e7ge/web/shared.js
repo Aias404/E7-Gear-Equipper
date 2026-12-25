@@ -30,7 +30,8 @@ const OPT_RATINGS = [["ehp", "EHP", "Effective HP: health × (defense ÷ 300 + 1
   ["mcdmgps", "MaxCrit/s", "Damage when every hit crits × speed ÷ 1000"], ["dmgh", "HP dmg", "For damage from health: health ÷ 10 × crit damage"],
   ["dmgd", "Def dmg", "For damage from defense: defense × crit damage"],
   ...[1, 2, 3].map((n) => [`s${n}`, `S${n}`, `Skill ${n} damage: one crit with the skill fully enhanced on a target with 1,500 defense, damage sets included. Buffs, elements, soulburn and artifacts aren't counted. A skill that can't crit counts as a normal hit`]),
-  ["cp", "CP", "Combat power: from the stats alone. The game adds a share for skill levels, artifact and exclusive equipment, the same for every build"]];
+  ["cp", "CP", "Combat power: from the stats alone. The game adds a share for skill levels, artifact and exclusive equipment, the same for every build"],
+  ["bs", "BS", "Build score: the Equipment Scores of the gear, counting only what this hero uses. A stat with the highest priority counts in full, one with half that priority for half, one at 0 not at all, and one below 0 is taken off. Set bonuses aren't counted"]];
 const OPT_COLUMNS = [...OPT_STATS, ...OPT_RATINGS];
 const optFits = (hero) => ([k]) => !/^s\d$/.test(k) || !hero || hero.skills.includes(k); // no column for a skill without damage
 const OPT_LABEL = Object.fromEntries(OPT_COLUMNS.map(([k, , tip]) => [k, tip.split(":")[0]]));
@@ -108,9 +109,9 @@ function filterParts(f, hero, pick = optPicker) {
       </div>`,
     modify,
     without: without.length ? `<div class="opt-pick"><span class="opt-label">Without</span>${without.join("")}</div>` : "",
-    stats: table(OPT_STATS, (s) => `<td>${slide(`priority.${s[0]}`, f.priority[s[0]] || 0, `How much ${s[2]} counts when the gear is ranked for the top %. 0 = nothing, below 0 = unwanted.`, -1, 3, 0.1)}</td>`,
-      `<th title="How much each substat is worth when the gear is ranked for Top %. 0 = nothing, negative = unwanted.">Priority</th>`,
-      `<tr><th scope="row" colspan="3" title="Only the best part of each slot's gear is searched, ranked by the priorities above. At 100 all gear is searched and the priorities make no difference.">Search the top % by priority</th><td>${slide("top", f.top, "Top % of each slot's gear to search", 1, 100, 1)}</td></tr>`),
+    stats: table(OPT_STATS, (s) => `<td>${slide(`priority.${s[0]}`, f.priority[s[0]] || 0, `How much ${s[2]} counts in the build score (BS) and when the gear is ranked for the top %. 0 = nothing, below 0 = unwanted.`, -1, 3, 0.1)}</td>`,
+      `<th title="How much each stat counts in the build score (BS) and when the gear is ranked for Top %. 0 = nothing, negative = unwanted.">Priority</th>`,
+      `<tr><th scope="row" colspan="3" title="Only the best part of each slot's gear is searched, ranked by the priorities above. At 100 all gear is searched and the priorities only make the build score (BS).">Search the top % by priority</th><td>${slide("top", f.top, "Top % of each slot's gear to search", 1, 100, 1)}</td></tr>`),
     ratings: table(OPT_RATINGS.filter(optFits(hero))),
   };
 }

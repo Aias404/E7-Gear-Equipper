@@ -59,7 +59,7 @@ def test_a_setup_changes_the_stats_and_goes_into_fribbels(kise):
     assert hero(ov, "kise")["setup"].items() <= kise.setup().items() and hero(ov, "kise")["setup"]["artifact"] == "Sword"
     assert hero(ov, "kise")["ownStats"] and hero(ov, "kise")["stats"]["spd"] == now["spd"]  # the hero page too
     rated = hero(ov, "kise")["ratings"]  # the columns under Rank and setup, from the whole stats: a crit chance of 17.5 counts as 17
-    assert set(rated) == set(now) - set(opt.STATS) - {k for k in opt.SKILLS if k not in opt.Unit(STATUS, {}).skills}
+    assert set(rated) == set(now) - set(opt.SUMS) - {k for k in opt.SKILLS if k not in opt.Unit(STATUS, {}).skills}
     assert all(0 <= now[k] - v <= 1 + now[k] * .01 for k, v in rated.items()), (rated, now)
 
     out = kise.export()

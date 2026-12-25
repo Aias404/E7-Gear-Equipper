@@ -215,6 +215,20 @@ def _ratings(hero: Hero, info: dict, stats: dict, items: list[Item]) -> dict:
     return optimizer.ratings(stats, Counter(i.set for i in items), optimizer.Unit(info["status"], hero.raw).skills)
 
 
+def _build_score(stats: dict, hero: Hero, items: list[Item]) -> dict:
+    """What the page needs for the planned gear's build score (optimizer.py: `Unit`), counted as reforged: its Equipment
+    Score per hero stat (`points`), and the priorities of the hero's last search in Fribbels. The page knows newer ones."""
+    if not stats.get("hp") or not items:
+        return {}
+    try:
+        from e7ge import optimizer
+    except ImportError:  # no numpy
+        return {}
+    last = optimizer.Request.last_in_fribbels(hero.raw)
+    points = sum(map(optimizer.stat_points, items)).tolist()
+    return {"points": dict(zip(optimizer.STATS, points)), "priority": last.priority if last else {}}
+
+
 def _worn_stats(hero: Hero, info: dict, worn: list[Item], planned: list[Item]) -> dict:
     """The stats with the gear the hero wears now, to compare with the planned build's. Fribbels' stats can count
     gear as reforged without saying so: then the worn gear counts as reforged too, or the reforging would show up
@@ -371,6 +385,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "iconCode": info.get("code") if info.get("icon") else None,
             "stats": stats,
             "ratings": _ratings(hero, info, stats, list(targets[hero.id].values())) if hero else {},
+            "buildScore": _build_score(stats, hero, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]) if hero else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             # Only while something planned isn't on yet.
             "wornStats": _worn_stats(hero, info, list(worn[uid].values()), list(targets[hero.id].values()))

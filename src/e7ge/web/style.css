@@ -568,7 +568,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 #optBuilds > .opt-results { flex: 1 1 0; min-height: 190px; max-height: none; margin: 0; }
 #optBuilds .reforge-table :is(th, td) { padding: 3px 6px; }
 @media (max-width: 1640px) { /* every column fits from about 1360 px on */
-  #optBuilds .reforge-table :is(th, td) { padding: 3px; font-size: 14px; }
+  #optBuilds .reforge-table :is(th, td) { padding: 3px 2.5px; font-size: 14px; }
   #optBuilds th .stat-pic { display: none; }
 }
 #optBuilds th .stat-pic { margin-right: 3px; }
