@@ -117,6 +117,15 @@ def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):
     assert json.loads(ask(base, "/api/optimize", PHONE, {"heroId": "a", "form": None})[1]) == {"heroId": "a", "form": None}
 
 
+def test_errors_on_the_phone_show_no_path(server, allowed_phone):
+    base, state = server
+    state.save_path.unlink()  # and there's no copy yet
+    for path, body in (("/api/optimize", {"heroId": "a"}), ("/api/optimize/use", {"heroId": "a", "gear": {"Ring": "1"}})):
+        status, answer = ask(base, path, PHONE, body)
+        assert status == 422 and json.loads(answer)["error"] == f"Optimizer save not found: {state.save_path.name}"
+    assert str(state.save_path) in json.loads(ask(base, "/api/optimize", body={"heroId": "a"})[1])["error"]
+
+
 def test_using_a_build_changes_only_the_plan(server, allowed_phone):
     base, state = server
     item = next(i for i in state.save().items if i.ingame_id)

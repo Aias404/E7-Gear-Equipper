@@ -915,6 +915,9 @@ def _make_handler(state: AppState):
             self._send(json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8", status)
 
         def _error(self, message, status=HTTPStatus.BAD_REQUEST):
+            if self.remote and state.save_path:  # no paths to the phone; an OSError shows the path as repr does
+                for path in (str(state.save_path), repr(str(state.save_path))[1:-1]):
+                    message = message.replace(path, state.save_path.name)
             self._json({"error": message}, status)
 
         def _body_json(self):

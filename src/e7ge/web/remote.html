@@ -127,7 +127,7 @@
       <details id="filters" hidden>
         <summary>Filters <small id="filterText"></small></summary>
         <form id="filterForm"><div id="filterFields"></div>
-          <div class="two"><button type="button" id="filterReset"></button><button type="submit" class="primary">Search</button></div></form>
+          <div class="two"><button type="button" id="filterReset">Clear filters</button><button type="submit" class="primary">Search</button></div></form>
       </details>
       <label class="sort" id="sortRow" hidden>Best by <select id="sort"></select></label>
       <div id="builds"></div>
@@ -359,7 +359,8 @@ async function search(hero, form) {
   try {
     const r = await call("/api/optimize", { heroId: hero.heroId, form });
     if (opt !== o) return; // a newer search
-    Object.assign(o, { form: form || r.form, result: r, error: r.error || "" });
+    Object.assign(o, { form: form || r.form, result: r, error: r.error || "", pick: null }); // a card opened meanwhile would show another build
+    if ($("error").dataset.from === "poll") showError("");
   } catch (e) {
     if (opt !== o) return;
     Object.assign(o, { result: null, error: e.message });
@@ -407,7 +408,8 @@ function pieces(b) {
 function useBlock(b) {
   const from = takenFrom(b), planned = isPlanned(b);
   return `${from.length ? `<p class="muted">Takes gear from ${esc(from.join(", "))}.</p>` : ""}
-    <button type="button" class="primary" id="use" ${planned ? "disabled" : ""}>${planned ? "Planned already" : "Use this build"}</button>`;
+    <button type="button" class="primary" id="use" ${planned ? "disabled" : ""}>${planned ? "Planned already" : "Use this build"}</button>
+    <p class="run bad" id="useError" role="alert" hidden></p>`;
 }
 function renderBuilds() {
   const o = opt, r = o.result, box = $("builds");
@@ -416,6 +418,7 @@ function renderBuilds() {
     box.innerHTML = o.busy ? `<p class="muted" role="status">Searching…</p>` : `${problem}${o.form ? "" : `<button type="button" id="again">Try again</button>`}`;
     return;
   }
+  $("filterReset").textContent = r.fromFribbels ? "Fribbels' search" : "Clear filters";
   const builds = r.builds || [], list = o.list = [...(r.current ? [[`Planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6)` : ""}`, r.current]] : []), ...r.saved.map((b) => ["★ " + b.name, b]), ...builds.map((b, n) => [`Build ${n + 1}`, b])];
   const note = o.busy ? "Searching…" : o.error ? "" : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
     : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${r.complete ? "" : ` Stopped after ${Math.round(r.seconds)} seconds, so there may be better ones: raise a minimum or lower the top %.`}`;
@@ -424,10 +427,16 @@ function renderBuilds() {
 async function useBuild(b) {
   const { hero, result: r, form } = opt, from = takenFrom(b), swaps = swapCount(b);
   $("use").disabled = true;
-  showError("");
+  $("useError").hidden = true;
   try {
     await call("/api/optimize/use", { heroId: hero.heroId, gear: buildGear(b, r.items), mods: buildMods(b, Object.values(r.items)) });
-  } catch (e) { showError(e.message, e.offline ? "poll" : "press"); if ($("use")) $("use").disabled = false; return; }
+  } catch (e) { // said next to the button: the top of the page can be far away
+    if (!$("use")) return showError(e.message);
+    $("use").disabled = false;
+    $("useError").hidden = false;
+    $("useError").textContent = e.message;
+    return;
+  }
   stale = true; // the heroes to equip
   if (!opt || opt.hero.heroId !== hero.heroId) return;
   $("used").innerHTML = `<p>This is ${esc(hero.displayName)}'s build now.${from.length ? ` It takes gear from ${esc(from.join(", "))}.` : ""}${swaps

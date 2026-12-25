@@ -100,6 +100,7 @@ function filterForm(f, hero) {
   </div>`;
 }
 
+// The form's lists by path: "sets.0", "mains.Ring", "exclude_sets".
 function filterList(f, path) {
   const [key, sub] = path.split(".");
   return sub === undefined ? f[key] : (f[key][sub] = f[key][sub] || []);

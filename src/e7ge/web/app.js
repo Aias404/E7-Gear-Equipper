@@ -1507,7 +1507,6 @@ async function useMany() {
   } catch (err) { showMessage(err.message); }
 }
 
-// The form's lists by path: "sets.0", "mains.Ring", "exclude_sets".
 function optChange(el) {
   const focus = changeForm(state.opt.form, el);
   if (!focus) return;
