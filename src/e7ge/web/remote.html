@@ -420,7 +420,7 @@ function renderBuilds() {
   $("filterReset").textContent = r.fromFribbels ? "Fribbels' search" : "Clear filters";
   const builds = r.builds || [], list = o.list = [...(r.current ? [[`Planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6)` : ""}`, r.current]] : []), ...r.saved.map((b) => ["★ " + b.name, b]), ...builds.map((b, n) => [`Build ${n + 1}`, b])];
   const note = o.error ? "" : !builds.length && !r.complete ? `No build found yet. ${stoppedText(o)}` : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
-    : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${r.complete ? "" : ` ${stoppedText(o)}`}`;
+    : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, out of ${permutations(r)} permutations (${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items).${r.complete ? "" : ` ${stoppedText(o)}`}`;
   box.innerHTML = `${problem}${o.busy ? searching : note ? `<p class="muted" role="status">${note}${r.savedGone.length ? ` ${r.savedGone.length} saved build${r.savedGone.length === 1 ? "" : "s"} can't be used here.` : ""}</p>` : ""}${buildTable(list)}`;
   if (o.drawn === r) $("builds").querySelector(".scroll")?.scrollTo(...at);
   o.drawn = r;

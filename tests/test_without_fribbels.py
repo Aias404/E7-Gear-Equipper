@@ -57,7 +57,8 @@ def test_plan_and_optimize_without_fribbels(bare):
 
     # Kise ranks highest, so it may take Tama's gear, the best there is; Tama is left without.
     got = bare("/api/optimize", {"heroId": kise["heroId"], "form": None})[1]
-    assert not got["fromFribbels"] and got["itemCount"] == 24
+    assert not got["fromFribbels"] and got["itemCount"] == 24 == sum(got["slotItems"].values())
+    assert all(got["candidates"][s] <= n for s, n in got["slotItems"].items())
     got = bare("/api/optimize", {"heroId": kise["heroId"], "form": {**got["form"], "sort": "hp"}})[1]
     assert {got["items"][i]["ownerId"] for i in got["builds"][0]["items"]} == {unit(ov, "1")["heroId"]}
     ov = bare("/api/settings", {"keep": {"heroId": kise["heroId"], "gear": chosen(got)}})[1]
