@@ -169,7 +169,7 @@ async function runSearch(o, heroId, gotForm) {
     Object.assign(o, { form: r.form, fromFribbels: r.fromFribbels });
     gotForm();
   }
-  return call("/api/optimize", { heroId, form: o.form, id: o.id });
+  return call("/api/optimize", { heroId, form: o.form, id: o.id, search: !o.cancelled }); // Cancel can come before there is a search to stop
 }
 // The search answers with the builds it has found so far.
 function cancelSearch(o) {

@@ -51,7 +51,7 @@ const state = {
   setup: null, // the hero setup on the Rank and setup page, and what can be chosen (server.py: hero_setup)
   saving: Promise.resolve(), // the last change made there
   rankSearch: "",
-  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, own, filter }
+  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, filter, id, cancelled, drawn }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
   manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
   shop: null, // refreshing the Secret Shop: { running, seq, st }
@@ -794,6 +794,7 @@ function applyRoute() {
     state.selected = state.route.key;
     store("selectedKey", state.selected);
   }
+  if (state.opt && state.opt.busy) cancelSearch(state.opt); // nobody waits for it any more
   if (state.route.page === "optimize") state.opt = null; // search again: the plan or the gear may have changed
   state.setup = state.setupFor = null; // read again: Fribbels may have changed it
   if (state.route.page === "enhance") state.enhance = null; // same here
@@ -1301,6 +1302,8 @@ function optSubstats(f) {
     (k) => optNumber(`forced.${k}`, f.forced[k], `Lowest ${MAIN_LABEL[k]} on a piece. Empty = any.`, `min="0" placeholder="min"`), count);
 }
 
+// Back to the hero's last search in Fribbels, which is only known once the server answered.
+const optReset = (o) => `<button type="button" id="optReset" title="${o.fromFribbels ? "Fill the settings in from this hero's last search in Fribbels again. Not copied: his filters on gear score, CP, skill damage, forced substats and substat modifications." : "Clear every setting"}">${o.fromFribbels ? "Reset" : "Clear"}</button>`;
 function renderFilterForm() {
   const box = $("optForm"), f = state.opt && state.opt.form;
   if (!box) return;
@@ -1310,7 +1313,7 @@ function renderFilterForm() {
   box.classList.toggle("folded", folded);
   box.innerHTML = `<div class="opt-bar"><button type="button" id="optFold" class="link" aria-expanded="${!folded}" title="${folded ? "Show the settings" : "Fold the settings away, for more room for the builds and their gear"}"><span class="caret" aria-hidden="true"></span>Settings</button>
       <button type="submit" class="primary" title="Find the best builds with these filters. It never changes anything in Fribbels or the game.">Search</button>
-      <button type="button" id="optFilter" title="Hide the builds below that don't fit Min and Max, without a new search. Every other setting needs a Search.">Filter</button><span id="optFrom"></span></div>
+      <button type="button" id="optFilter" title="Hide the builds below that don't fit Min and Max, without a new search. Every other setting needs a Search.">Filter</button><span id="optFrom">${optReset(state.opt)}</span></div>
     ${folded ? `<ul class="opt-sum">${filterWords(f, (s) => setIcon(s) + setName(s)).map((t) => `<li>${t}</li>`).join("") || "<li>No limits: any gear counts</li>"}</ul>` : `<div class="opt-groups">${group("gear", "Sets and main stats", p.sets + p.mains + optSubstats(f))}${group("stats", "Stats", p.stats)}${group("ratings", "Ratings", p.ratings)}${group("use", "Gear to use", p.use + p.modify + p.without)}</div>`}`;
   if (at && !folded) box.querySelector(".opt-groups").scrollTop = at;
 }
@@ -1344,7 +1347,7 @@ function hideColumn(k, hide) {
 function renderBuilds() {
   const box = $("optBuilds"), o = state.opt;
   if (!box || !o) return;
-  if ($("optFrom")) $("optFrom").innerHTML = `<button type="button" id="optReset" title="${o.fromFribbels ? "Fill the settings in from this hero's last search in Fribbels again. Not copied: his filters on gear score, CP, skill damage, forced substats and substat modifications." : "Clear every setting"}">${o.fromFribbels ? "Reset" : "Clear"}</button>`;
+  if ($("optFrom")) $("optFrom").innerHTML = optReset(o);
   const r = o.result, searching = `<p class="opt-found" role="status">Searching… <button type="button" id="optCancel" ${o.cancelled ? "disabled" : ""} title="Stop here and show the best builds found so far">Cancel</button></p>`;
   $("optBuild").innerHTML = "";
   if (o.busy && !(o.form && r && r.candidates)) { box.innerHTML = o.form ? searching : ""; return; }
@@ -1369,10 +1372,13 @@ function renderBuilds() {
   const row = (pick, b, label, tip, cls = "") => { const saved = r.saved[savedLike(b)];
     return `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td class="opt-star">${saved ? `<span title="${esc(`You saved this build as "${saved.name}"`)}">★</span>` : ""}</td><td class="opt-sets">${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td>${swaps ? `<td>${swapCount(b) || ""}</td>` : ""}</tr>`; };
   if (!pickedBuild() || (builds[o.pick] && !fits.includes(Number(o.pick)))) o.pick = fits.length ? String(fits[0]) : "now";
+  const old = box.querySelector(".opt-results"), left = old && old.scrollLeft, top = old && o.drawn === r ? old.scrollTop : 0; // a star or a column: same place in the list
+  o.drawn = r;
   box.innerHTML = `<div class="opt-above">${found}<button type="button" id="optColumns" popovertarget="optCols" title="Choose which columns this hero's table shows">Columns${hidden.length ? ` (${hidden.length} hidden)` : ""}</button></div>
     <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th colspan="2"></th><th class="opt-sets">Sets</th>${columns.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${OPT_STATS.some(([s]) => s === k) ? statName(label) : label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear.`, "opt-current") : ""}</thead>
       <tbody>${fits.map((n) => row(n, builds[n], n + 1, "Show this build's gear. The arrow keys go up and down the list.")).join("")}</tbody></table></div>`;
+  if (old) box.querySelector(".opt-results").scrollTo({ left, top, behavior: "instant" });
   renderBuild();
 }
 
@@ -1392,7 +1398,7 @@ function pieceCard(i, swap, hero) {
   const pair = (text) => { const cut = text.lastIndexOf(" "); // "Speed 14": the value is the last word
     return [esc(text.slice(0, cut).replace("Effect Res", "Res")), `<b>${esc(text.slice(cut + 1))}</b>`]; };
   const line = (s) => { const [name, value] = pair(s.text);
-    if (swap && s.type === swap.from) return `<li class="modified" title="This build counts on changing ${esc(s.text)} with a modification gem. The new value is what the gem setting of the search counts on."><s>${esc(s.text)}</s><b>${esc(swap.text)}${MODIFIED_ICON}</b></li>`;
+    if (swap && s.type === swap.from) return `<li class="modified" title="This build counts on changing ${esc(s.text)} with a modification gem. The new value is what the gem setting of the search counts on."><s>${esc(s.text)}</s><b>${esc(swap.text.replace("Effect Res", "Res"))}${MODIFIED_ICON}</b></li>`;
     return s.modified ? `<li class="modified" title="${MODIFIED_TIP}"><span>${name}${MODIFIED_ICON}</span>${value}</li>` : `<li><span>${name}</span>${value}</li>`; };
   const on = wearer(i), wears = on ? on.heroId === hero.heroId ? "Worn now" : `Worn by ${esc(on.displayName)}` : "";
   const owner = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>`
@@ -1420,16 +1426,17 @@ function renderBuild() {
 
 // Saves the shown build, or takes it off the saved ones.
 async function saveBuild() {
-  const hero = selectedHero(), o = state.opt, r = o.result, b = pickedBuild(), busy = o.busy, at = savedLike(b);
-  const name = at < 0 ? b.savedAs || hero.name : null; // pressed twice by mistake: the name it had
+  const hero = selectedHero(), o = state.opt, r = o.result, b = pickedBuild(), busy = o.busy;
+  const name = savedLike(b) < 0 ? b.savedAs || hero.name : null; // pressed twice by mistake: the name it had
+  $("optSave").disabled = true;
   try {
     const data = await call("/api/settings", { saveBuild: { heroId: hero.heroId, gear: buildGear(b, r.items), name } });
     hideMessage();
     setOverview(data);
-    if (swapCount(b)) return searchAgain(hero); // it's saved without its modifications, so with other stats
-    if (name === null) b.savedAs = r.saved.splice(at, 1)[0].name; else r.saved.push({ ...b, name });
+    if (name === null) b.savedAs = r.saved.splice(r.saved.findIndex((s) => s.items.every((id) => b.items.includes(id))), 1)[0].name; else r.saved.push({ ...b, name });
     if (busy || state.opt !== o) searchAgain(hero); else renderBuilds(); // a search under way may not know this change
-  } catch (err) { showMessage(err.message); }
+  } catch (err) { showMessage(err.message); if (state.opt === o) renderBuilds(); }
+  if ($("optSave")) $("optSave").focus({ preventScroll: true });
 }
 
 async function useBuild() {
@@ -1543,7 +1550,10 @@ function optChange(el) {
   if (!focus) return;
   const list = el.closest("[popover]");
   renderFilterForm();
-  if (list) $(list.id).showPopover(); // the list stays open
+  if (list) { // it stays open, and closing it goes back to its button
+    document.querySelector(`[popovertarget="${list.id}"]`).focus({ preventScroll: true });
+    $(list.id).showPopover();
+  }
   document.querySelector(focus).focus({ preventScroll: !!list });
 }
 function optClick(t) {
@@ -1555,7 +1565,6 @@ function optClick(t) {
   if (t.id === "optFold") {
     store("optFolded", !stored("optFolded", false));
     renderFilterForm();
-    renderBuilds(); // the Reset button
     return $("optFold").focus();
   }
   if (t.id === "optSetupReset") return saveSetup($("rankPanel").setup, { reset: true });
@@ -1567,6 +1576,7 @@ function optClick(t) {
     const o = state.opt;
     o.filter = Object.values(o.form.limits).flat().some((v) => v !== null) ? structuredClone(o.form.limits) : null;
     store("optimize:" + o.heroId, o.form);
+    o.drawn = null; // another list: from the top
     return renderBuilds();
   }
   if (t.dataset.optDel) { removeFilter(state.opt.form, t); return renderFilterForm(); }
@@ -2513,7 +2523,7 @@ document.addEventListener("mouseover", (e) => {
   tip.timer = setTimeout(() => showTip(a), showing ? 0 : 350);
 });
 document.addEventListener("mousemove", (e) => { tip.x = e.clientX; tip.y = e.clientY; }, { passive: true });
-document.addEventListener("focusin", (e) => { const a = tipAnchor(e.target); if (a && e.target.matches(":focus-visible")) showTip(a); });
+document.addEventListener("focusin", (e) => { const a = tipAnchor(e.target); if (a && e.target.matches(":focus-visible")) setTimeout(() => { if (document.activeElement === e.target) showTip(a); }); }); // later: a list may be opening or closing
 document.addEventListener("focusout", hideTip);
 for (const ev of ["mousedown", "scroll", "keydown"]) document.addEventListener(ev, hideTip, true);
 // The page redraws itself every few seconds: keep the tooltip on the button that took the old one's place.

@@ -438,6 +438,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 #optBuilds { grid-area: list; }
 #optBuild { grid-area: gear; container-type: inline-size; }
 .opt-hero { display: flex; align-items: center; padding: 6px 96px 6px 10px; }
+.opt-tabs ~ .opt-hero { margin-bottom: 18px; } /* a hero that isn't in the plan */
 .opt-hero .hero-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .opt-hero .hero-meta { margin-top: 0; font-size: 13px; }
 .opt-hero .hero-meta > span:has(+ a) { flex-basis: auto; margin-right: 8px; }
@@ -540,6 +541,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .piece-main { border-bottom: 1px solid var(--border); padding-bottom: 4px; }
 .piece ul { flex: 1; list-style: none; margin: 0; padding: 0; }
 .piece li.modified { color: var(--mod); }
+.piece li:has(s) { flex-wrap: wrap; gap: 0 6px; } .piece li s + b { margin-left: auto; }
 .piece li s { color: var(--muted); }
 .piece-foot { color: var(--muted); }
 .piece-foot > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
