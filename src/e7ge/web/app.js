@@ -16,7 +16,7 @@ const BADGE_TIP = {
   in_storage: "This item is in storage. Move it to your inventory in game first, then load your gear again.",
   not_scanned: "This item has no in-game ID (entered by hand or from screenshots), so the app can't find it. Re-import your gear into Fribbels.",
   missing: "Fribbels has this item, but your latest gear load doesn't: sold, extracted, or in storage?",
-  empty: "Fribbels' build has no item for this slot.",
+  empty: "The planned build has no item for this slot.",
 };
 const BADGE = {
   equipped: "Equipped", on_other_hero: "On another hero", in_inventory: "In inventory",
@@ -1645,6 +1645,13 @@ function pieceCard(i, swap, hero) {
     <div class="piece-foot">${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span>` : ""}${on && on.heroId !== i.ownerId ? `<span>${wears}</span>` : ""}${owner || on || i.storage || !state.overview.scan ? owner : "<span>Nobody wears it</span>"}</div></section>`;
 }
 
+// Keeps the place of a slot the planned build has nothing for, or only a piece the search left out.
+function noPieceCard(name, hero) {
+  const slot = hero.slots.find((s) => s.slot === name), why = slot && ["missing", "not_scanned"].includes(slot.status) ? slot.status : "empty";
+  return `<section class="piece none"><div class="piece-head"><span class="tile none">${icon("gear", name.toLowerCase(), "")}</span><div><b>${name}</b><span>None</span></div></div>
+    <div class="piece-foot"><span title="${esc(BADGE_TIP[why])}">${BADGE[why]}</span></div></section>`;
+}
+
 function renderBuild() {
   const { result: r, pick, form, busy } = state.opt, hero = selectedHero(), b = pickedBuild();
   document.querySelectorAll("[data-opt-pick]").forEach((row) => row.classList.toggle("on", row.dataset.optPick === pick));
@@ -1657,7 +1664,8 @@ function renderBuild() {
       <button type="button" id="optUse" class="primary" ${planned || busy ? "disabled" : ""} title="${planned ? "This is the build the hero has planned already" : `Make this ${esc(hero.displayName)}'s planned build in the app. Nothing changes in the game until you press Equip, and nothing in Fribbels until you export.`}">${planned ? "Planned already" : "Use this build"}</button>
       ${b.items.length < 6 ? "" : `<button type="button" id="optSave" class="${saved ? "on" : ""}" aria-pressed="${!!saved}" title="${saved ? `Saved as &quot;${esc(saved.name)}&quot;. Press to take it off the saved builds. The gear and the plan don't change.` : `Mark this build with a star, so you see it when a search finds it again. It doesn't reserve the gear${swapCount(b) ? ", and it's saved without the modifications" : ""}. Export to Fribbels saves it there too.`}">${saved ? "★ Saved" : "☆ Save"}</button>`}
       <div class="hero-stats">${stats}</div></div>
-    <div class="pieces">${b.items.map((id) => pieceCard(r.items[id], (b.mods || {})[id], hero)).join("")}</div>`;
+    <div class="pieces">${SLOT_NAMES.map((name) => { const id = b.items.find((i) => r.items[i].gear === name);
+      return id ? pieceCard(r.items[id], (b.mods || {})[id], hero) : noPieceCard(name, hero); }).join("")}</div>`;
 }
 
 // Saves the shown build, or takes it off the saved ones.
