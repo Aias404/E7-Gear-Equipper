@@ -85,11 +85,11 @@
   .icon { width: 24px; height: 24px; vertical-align: middle; }
   .up { color: var(--ok); } .down { color: var(--bad); }
   #builds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .scroll { overflow: auto; max-height: 340px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+  .scroll { overflow: auto; max-height: 340px; scroll-padding-top: 36px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
   .scroll table { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; min-width: 100%; } .scroll :is(th, td) { padding: 6px 9px; text-align: right; white-space: nowrap; }
   .scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); color: var(--muted); font-weight: 400; }
   .scroll tr > :first-child { position: sticky; left: 0; text-align: left; } .scroll td:first-child { background: var(--panel); } .scroll thead th:first-child { z-index: 2; }
-  .scroll tbody tr { cursor: pointer; } .scroll td button { width: 44px; min-height: 32px; border: 0; background: none; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  .scroll tbody tr { cursor: pointer; } .scroll td button { width: 44px; min-height: 32px; border: 0; background: none; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; } .scroll td button.saved { width: 100px; }
   .scroll tr.on td { background: var(--panel-2); } .scroll tr.on td:first-child { box-shadow: inset 3px 0 var(--accent); } .scroll .by { color: var(--accent); font-weight: 600; }
   .build { border: 1px solid var(--accent); border-radius: 12px; background: var(--panel); padding: 12px 14px 14px; display: grid; gap: 12px; }
   .top { display: flex; align-items: center; gap: 8px; } .top b { overflow-wrap: anywhere; min-width: 0; }
@@ -411,9 +411,9 @@ function pieces(b) {
   }).join("");
 }
 function useBlock(b) {
-  const from = takenFrom(b), planned = isPlanned(b);
+  const from = takenFrom(b), planned = isPlanned(b); // not while searching: the answer puts another build in its place
   return `${from.length ? `<p class="muted">Takes gear from ${esc(from.join(", "))}.</p>` : ""}
-    <button type="button" class="primary" id="use" ${planned ? "disabled" : ""}>${planned ? "Planned already" : "Use this build"}</button>
+    <button type="button" class="primary" id="use" ${planned || opt.busy ? "disabled" : ""}>${opt.busy ? "Searching…" : planned ? "Planned already" : "Use this build"}</button>
     <p class="run bad" id="useError" role="alert" hidden></p>`;
 }
 function renderBuilds() {
@@ -433,14 +433,14 @@ function renderBuilds() {
   o.drawn = r;
 }
 async function useBuild(b) {
-  const { hero, result: r, form } = opt, from = takenFrom(b), swaps = swapCount(b);
-  $("use").disabled = true;
+  const { hero, result: r, form } = opt, from = takenFrom(b), swaps = swapCount(b), button = $("use");
+  button.disabled = true;
   $("useError").hidden = true;
   try {
     await call("/api/optimize/use", { heroId: hero.heroId, gear: buildGear(b, r.items), mods: buildMods(b, Object.values(r.items)) });
   } catch (e) { // said next to the button: the top of the page can be far away
-    if (!$("use")) return showError(e.message);
-    $("use").disabled = false;
+    if (!button.isConnected) return showError(e.message); // another row was tapped meanwhile
+    button.disabled = false;
     $("useError").hidden = false;
     $("useError").textContent = e.message;
     return;
@@ -462,7 +462,7 @@ function buildTable(list) {
   const first = ([k]) => k === sort, cols = [...OPT_COLUMNS.filter(first), ...OPT_COLUMNS.filter(optFits(hero)).filter((c) => !first(c))];
   const mods = list.some(([, x]) => swapCount(x)), short = (t) => t.startsWith("Planned now") ? "Now" : t.replace(/^Build /, "");
   return `<div class="scroll"><table><thead><tr><th>Build</th>${cols.map((c) => `<th class="${first(c) ? "by" : ""}">${c[1]}</th>`).join("")}${mods ? "<th>Modify</th>" : ""}</tr></thead><tbody>${list.map(([t, x], n) =>
-    `<tr data-pick="${n}" class="${n === pick ? "on" : ""}"><td><button type="button" aria-label="${esc(t)}" aria-pressed="${n === pick}">${esc(short(t))}</button> ${setIcons(items(x))}</td>${cols.map((c) =>
+    `<tr data-pick="${n}" class="${n === pick ? "on" : ""}"><td><button type="button" class="${t.startsWith("★") ? "saved" : ""}" aria-label="${esc(t)}" aria-pressed="${n === pick}">${esc(short(t))}</button> ${setIcons(items(x))}</td>${cols.map((c) =>
       `<td class="${first(c) ? "by" : ""}">${optNum(x.stats[c[0]])}</td>`).join("")}${mods ? `<td class="mod">${swapCount(x) || ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>
     <section class="build"><div class="top"><b>${esc(title)}</b>${setIcons(items(b))}</div>
       <div class="stats">${OPT_STATS.some(first) ? "" : statCells(b, OPT_RATINGS.filter(first))}${statCells(b)}</div>
