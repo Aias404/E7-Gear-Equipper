@@ -71,12 +71,12 @@ def hero(overview, hero_id):
 
 
 def test_a_build_that_counts_on_modifications(app):
-    form = asdict(opt.Request(limits={"hp": (1, None)}, sort="hp", mods=2, gem="high", mod_keep=["HealthPercent"], keep_current=True))
+    form = asdict(opt.Request(limits={"hp": (1, None)}, sort="hp", mods=2, gem="high", mod_to=["Health"], mod_keep=["HealthPercent"], keep_current=True))
     # The two pieces with the lowest worth of speed swapped: Speed (3, one roll) for the most health a gem can give.
     code, got = app("/api/optimize", {"heroId": "kise", "form": form})
     best = got["builds"][0]
     assert code == 200 and set(best["items"]) == set(got["current"]["items"]) and len(best["mods"]) == 2
-    assert all(m == {"from": "Speed", "to": "Health", "text": "Health 259"} for m in best["mods"].values())  # level 90
+    assert all(m == {"from": "Speed", "to": "Health", "text": "Health 259", "was": 3} for m in best["mods"].values())  # level 90
     assert best["stats"]["hp"] > got["current"]["stats"]["hp"]
 
     ids = {got["items"][i]["ingameId"]: m for i, m in best["mods"].items()}
@@ -131,6 +131,35 @@ def test_planned_modifications_stay_with_the_build_they_were_chosen_for(app):
     assert load("Speed") == {("kise", g) for g in ids[2:]}  # done once, also when the substat is changed back later
 
 
+def test_a_substat_rolled_again_for_a_higher_value(app):
+    form = asdict(opt.Request(sort="spd", mods=1, gem="high", mod_to=["Speed"], keep_current=True))
+    got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+    best = got["builds"][0]
+    (item_id, m), = best["mods"].items()
+    was = next(s for s in got["items"][item_id]["substats"] if s["type"] == "Speed")
+    assert m["from"] == m["to"] == "Speed" and m["text"] == "Speed 4" and was["text"] == "Speed 3"
+    ingame = got["items"][item_id]["ingameId"]
+    ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {ingame: m}}})[1]
+
+    def note(ov):
+        return [s["swap"] for h in ov["heroes"] for s in h["slots"] if s.get("swap")]
+    todo = [{"from": "Speed 3", "to": "higher Speed"}]
+    assert note(ov) == todo
+
+    def load(value, modified):
+        items = [dict(i) for i in account()["items"]]
+        for i in items:
+            if i["ingameId"] == ingame:
+                i["substats"] = [{**s, "value": value, "modified": modified} if s["type"] == "Speed" else s for s in i["substats"]]
+        scanner.save_scan({"heroes": [], "items": items}, "scanner")
+        return note(app("/api/settings", {})[1])
+    assert load(3, True) == todo  # modified with nothing gained: still to do
+    assert load(4, True) == []
+    # Chosen on a page that was still open from before that gear load: done, so nothing to do.
+    again = {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {ingame: m}}}
+    assert note(app("/api/settings", again)[1]) == []
+
+
 def test_several_heroes_with_modifications(app):
     form = asdict(opt.Request(sort="hp", mods=1, mod_keep=["HealthPercent"], lower_ranked_only=True))
     rows, _ = several(app, {"kise": form, "aki": form})
@@ -144,7 +173,7 @@ def test_several_heroes_with_modifications(app):
 
 def test_a_form_from_before_there_were_modifications(app):
     form = asdict(opt.Request(sort="hp"))
-    for k in ("mods", "gem", "mod_rolls", "mod_to", "mod_keep"):
+    for k in ("mods", "gem", "mod_rolls", "mod_to", "mod_keep", "mod_from"):
         del form[k]
     got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
     assert got["builds"] and not any(b["mods"] for b in got["builds"])

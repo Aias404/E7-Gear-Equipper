@@ -58,9 +58,9 @@ def _base_stats(hero) -> dict:
 
 def _swaps_text(build: dict) -> dict:
     """The modifications a build found by the optimizer counts on, by item ID: gear stat `from` -> `to`, and the new
-    substat as text."""
+    substat as text. `was`: the old value, see `_plan_swaps`."""
     items = {i.id: i for i in build["items"]}
-    return {i: {"from": items[i].substats[n]["type"], "to": to, "text": format_stat(to, value)}
+    return {i: {"from": (old := items[i].substats[n])["type"], "to": to, "text": format_stat(to, value), "was": old.get("value")}
             for i, (n, to, value) in build["mods"].items()}
 
 
@@ -1466,12 +1466,17 @@ def _make_handler(state: AppState):
         def _plan_swaps(settings: dict, hero_id: str, gear: dict, mods: dict | None) -> None:
             """Remember the substat modifications a chosen build counts on (in-game item ID -> {from, to}, the gear
             stats), for its hero's page. What was planned for these pieces before goes; see `moves.valid_mods`."""
-            ids = {str(d["ingameId"]) for d in gear.values()}
+            ids = {str(d["ingameId"]): d for d in gear.values()}
             planned = {i: m for i, m in (settings.get("mods") or {}).items() if i not in ids}
             for i, m in (mods or {}).items():
                 if i not in ids or m["from"] not in SUBSTAT_TYPES or m["to"] not in SUBSTAT_TYPES:
                     raise ValueError("Your gear changed since this search. Search again.")
                 planned[i] = {"heroId": hero_id, "from": m["from"], "to": m["to"]}
+                if m["from"] == m["to"]:
+                    was = next((s.get("value") for s in ids[i].get("substats") or [] if s.get("type") == m["to"]), None)
+                    planned[i]["was"] = was
+                    if m.get("was", was) != was:  # rolled again in game since the search
+                        del planned[i]
             settings["mods"] = planned
 
         @staticmethod
