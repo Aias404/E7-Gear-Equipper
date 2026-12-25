@@ -780,8 +780,8 @@ function animate(canvas, play) {
   requestAnimationFrame(frame);
 }
 
-let pressed = 0, owed = false; // when the mouse button went down; a list opened by it never tells when it goes up
-document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && !e.target.closest("select") ? Date.now() : 0; }, true);
+let pressed = 0, owed = false; // when the mouse button went down; the browser's own list never tells when it goes up
+document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && (typable(e.target) || !e.target.closest("select")) ? Date.now() : 0; }, true);
 for (const [target, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
   target.addEventListener(type, (e) => {
     if (type === "blur" && e.target !== window) return; // only a field that lost the focus
@@ -1271,8 +1271,9 @@ function listOptions() {
   const found = [...typeFor.options].filter((o) => !o.hidden && o.text.toLowerCase().includes(q));
   const group = (o) => o.parentNode.label; // only an optgroup has one
   typeRows.innerHTML = found.map((o, n) => `${group(o) && (!n || group(o) !== group(found[n - 1])) ? `<h4>${esc(group(o))}</h4>` : ""}<div role="option" id="type${o.index}" data-type="${o.index}">${esc(o.text)}</div>`).join("") || `<p class="muted">Nothing called that.</p>`;
-  const best = q ? found.find((o) => o.text.toLowerCase().startsWith(q)) : found.find((o) => o.selected);
-  markRow(typeField, typeRows, $("type" + (best || found[0])?.index), true);
+  const one = found.filter((o) => o.value !== "all"); // adding every hero is never the first guess
+  const best = q ? one.find((o) => o.text.toLowerCase().startsWith(q)) || one[0] || found[0] : found.find((o) => o.selected);
+  markRow(typeField, typeRows, $("type" + best?.index), true);
 }
 function pickOption(row) {
   const select = typeFor, index = Number(row.dataset.type);
@@ -1286,9 +1287,14 @@ document.addEventListener("mousedown", (e) => {
   e.preventDefault(); // not the browser's own list
   typeOpen = typeBox.matches(":popover-open");
 });
-document.addEventListener("click", (e) => { if (typable(e.target) && !(typeOpen && typeFor === e.target)) openTypeBox(e.target); });
+document.addEventListener("click", (e) => {
+  if (!typable(e.target)) return;
+  e.preventDefault(); // a click on its label comes without a mousedown
+  if (!(typeOpen && typeFor === e.target)) openTypeBox(e.target);
+  typeOpen = false;
+});
 document.addEventListener("keydown", (e) => {
-  if (!typable(e.target) || e.ctrlKey || e.metaKey) return;
+  if (!typable(e.target) || e.ctrlKey || e.metaKey || (e.altKey && e.key === "F4")) return;
   if (/^(Arrow(Up|Down)|Enter|F4| )$/.test(e.key)) e.preventDefault(); // a letter goes on into the field
   else if (e.key.length > 1 || e.altKey) return;
   openTypeBox(e.target);
@@ -2824,7 +2830,7 @@ load().then(() => {
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
   if (state.fleet && state.fleet.running) return; // the page polls the run; the list changes as heroes finish
-  const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
+  const typing = document.activeElement === typeField || document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
   if (!document.hidden && state.overview && !$("fribbelsDialog").open && !typing) {
     if (state.enhance && state.enhance.error) state.enhance = null; // try again
     load();
