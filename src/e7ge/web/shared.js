@@ -191,3 +191,7 @@ const swapCount = (b) => Object.keys(b.mods || {}).length;
 // The chosen build's modifications by in-game item ID, for the plan (server.py: _plan_swaps). `items`: with their ID.
 const buildMods = (b, items) => Object.fromEntries(items.filter((i) => b.mods && b.mods[i.id]).map((i) => [i.ingameId, b.mods[i.id]]));
 const buildGear = (b, items) => Object.fromEntries(b.items.map((id) => { const i = items[id]; return [i.gear, i.ingameId]; }));
+// Who has a piece on in the game (`on`: a hero of the plan or outside it, or nobody), on the page of `hero`.
+// A hero whose build was changed wears its old gear until Equip: that gear is in nobody's build.
+const leftBehind = (item, on, hero) => !!(on && on.heroId && on.heroId !== hero.heroId && !item.ownerId);
+const wornText = (item, on, hero) => !on ? "Nobody wears it" : on.heroId === hero.heroId ? "Worn now" : `${leftBehind(item, on, hero) ? "Free, still on" : "Worn by"} ${on.displayName}`;
