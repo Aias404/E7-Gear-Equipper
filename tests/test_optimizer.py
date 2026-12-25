@@ -2,6 +2,7 @@
 
 import itertools
 import random
+import threading
 from collections import Counter
 from dataclasses import replace
 
@@ -213,6 +214,17 @@ def test_a_maximum_on_a_stat_that_no_gear_changes(engine, keep_current):
 def test_the_time_limit_stops_the_search(engine):
     found = opt.search(account(7, 1), "h", STATUS, opt.Request(), seconds=0)
     assert not found.complete
+
+
+def test_a_stopped_search_gives_the_builds_found_so_far(engine, monkeypatch):
+    stop, offer = threading.Event(), opt._Search.offer
+
+    def first(self, *args):
+        offer(self, *args)
+        stop.set()
+    monkeypatch.setattr(opt._Search, "offer", first)
+    found = opt.search(account(30, 1), "h", STATUS, opt.Request(sort="cp"), stop=stop)
+    assert not found.complete and found.builds
 
 
 def test_sets_the_gear_cannot_make_give_no_builds():

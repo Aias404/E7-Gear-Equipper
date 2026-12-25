@@ -93,6 +93,7 @@ class AppState:
         self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
         self.shop = None  # reader.shoprun.ShopRun while the Secret Shop is refreshed
         self._enhance_lock = threading.Lock()
+        self._searches: dict[str, threading.Event] = {}  # the page's ID of a build search -> set to stop it
         # One start at a time (see `_starting`); `_runs_lock` guards swapping the runs and the
         # "Stop pressed while a start was being prepared" flag.
         self._start_lock = threading.Lock()
@@ -310,9 +311,24 @@ class AppState:
                 "items": [{**item_summary(i), "storage": i.storage, "roles": r} for i, r in zip(listed, roles)]}
 
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
-    def optimize(self, hero_id: str, form: dict | None) -> dict:
+    def optimize(self, hero_id: str, form: dict | None, search: bool = True, search_id: str = "") -> dict:
         """Search the best builds for one optimizer hero, in the plan as the app shows it. `form`: the page's
-        filters; None = the hero's last search in Fribbels (or no filters), sent back as `form`."""
+        filters; None = the hero's last search in Fribbels (or no filters), sent back as `form`. `search` False:
+        everything but the search, so the page can show its settings first. `search_id`: for `cancel_search`."""
+        stop = threading.Event()
+        if search_id:
+            self._searches[search_id] = stop
+        try:
+            return self._optimize(hero_id, form, search, stop)
+        finally:
+            self._searches.pop(search_id, None)
+
+    def cancel_search(self, search_id: str) -> None:
+        """That search answers with the builds it has found so far. One that already ended: nothing to do."""
+        if stop := self._searches.get(search_id):
+            stop.set()
+
+    def _optimize(self, hero_id, form, search, stop) -> dict:
         opt = _optimizer()
         settings = self.settings()
         plan = moves.planned(self.full_save(settings), settings)
@@ -349,10 +365,12 @@ class AppState:
                    for b, items in builds],
             savedGone=unusable, items=described(shown),
             current={"items": [i.id for i in now], "stats": opt.build_stats(unit, now, reforge)} if now else None)
+        if not search:
+            return out
         try:
             req = opt.Request.from_page(form)
             start = time.monotonic()
-            found = opt.search(gear, hero_id, status, req, seconds=SEARCH_SECONDS)
+            found = opt.search(gear, hero_id, status, req, seconds=SEARCH_SECONDS, stop=stop)
         except ValueError as e:  # with the form, so the page can show what to change
             return {**out, "error": str(e)}
         took = time.monotonic() - start
@@ -1104,9 +1122,13 @@ def _make_handler(state: AppState):
                 elif path == "/api/optimize":
                     body = self._body_json()
                     try:
-                        self._json(state.optimize(str(body.get("heroId") or ""), body.get("form")))
+                        self._json(state.optimize(str(body.get("heroId") or ""), body.get("form"),
+                                                  body.get("search") is not False, str(body.get("id") or "")))
                     except ValueError as e:
                         self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                elif path == "/api/optimize/cancel":
+                    state.cancel_search(str(self._body_json().get("id") or ""))
+                    self._json({})
                 elif path == "/api/enhance":
                     goal = self._body_json().get("goal")
                     if isinstance(goal, bool) or not isinstance(goal, int) or not 0 <= goal <= 200:
