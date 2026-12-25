@@ -193,7 +193,7 @@ def test_the_penetration_set_does_less_for_a_skill_that_ignores_defense():
 
 def test_a_skill_without_damage_cannot_pick_a_build():
     save = account(2, 1)
-    for req in (opt.Request(sort="s2"), opt.Request(limits={"s2": (100, None)})):
+    for req in (opt.Request(sort="s2"), opt.Request(limits={"s2": (100, None)}), opt.Request(limits={"s2": (0, None)})):
         with pytest.raises(ValueError, match="S2 deals no damage"):
             opt.search(save, "h", STATUS, req)
     assert opt.search(save, "h", STATUS, opt.Request(limits={"s2": (None, 100)})).builds

@@ -420,7 +420,7 @@ def search(save: Save, hero_id: str, status: dict, req: Request, keep: int = 100
     hero = next(h for h in save.heroes if h.id == hero_id)
     unit = Unit(status, hero.raw)
     for name in SKILLS:
-        if name not in unit.skills and (req.sort == name or req.limits.get(name, (None,))[0]):
+        if name not in unit.skills and (req.sort == name or req.limits.get(name, (None,))[0] is not None):
             raise ValueError(f"{hero.name}'s {name.upper()} deals no damage, so no build can be picked by it.")
     pool = candidates(save, hero_id, unit, req)
     best, complete = _Search(unit, pool, req, keep).run(None if seconds is None else time.monotonic() + seconds)
