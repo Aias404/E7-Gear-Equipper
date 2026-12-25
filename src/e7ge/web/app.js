@@ -56,7 +56,7 @@ const state = {
   rankOrder: null, // hero IDs as just ranked, until that is saved: a refresh meanwhile still has the old order
   rankCols: stored("rankCols", ["setup", ...OPT_STATS.map(([k]) => k)]), // the columns shown there
   rankDrag: null, // the hero being dragged to another rank: { key, over: the row under it, after }
-  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, filter, id, cancelled, drawn }
+  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, id, cancelled, drawn }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
   manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
   shop: null, // refreshing the Secret Shop: { running, seq, st }
@@ -782,8 +782,8 @@ function animate(canvas, play) {
   requestAnimationFrame(frame);
 }
 
-let pressed = 0, owed = false; // when the mouse button went down; a list opened by it never tells when it goes up
-document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && !e.target.closest("select") ? Date.now() : 0; }, true);
+let pressed = 0, owed = false; // when the mouse button went down; the browser's own list never tells when it goes up
+document.addEventListener("pointerdown", (e) => { pressed = e.button === 0 && (typable(e.target) || !e.target.closest("select")) ? Date.now() : 0; }, true);
 for (const [target, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
   target.addEventListener(type, (e) => {
     if (type === "blur" && e.target !== window) return; // only a field that lost the focus
@@ -792,7 +792,7 @@ for (const [target, type] of [[document, "pointerup"], [document, "pointercancel
   }, true);
 }
 function render() {
-  owed = Date.now() - pressed < 2000; // a button replaced while it is held down would lose its click
+  owed = Date.now() - pressed < 2000 || typeBox.matches(":popover-open"); // a button replaced while it is held down would lose its click, an open list its select
   if (owed) return;
   renderShell(); renderFilters(); renderList(); renderStage();
   if (!state.overview || state.route.page === "sync") return;
@@ -819,6 +819,7 @@ function parseRoute() {
 function applyRoute() {
   if (location.hash !== noticeAt) $("notice").hidden = true;
   state.route = parseRoute();
+  typeBox.hidePopover();
   state.rankDrag = null; // a row that's gone never tells that its drag ended
   if (state.route.key && KEY_PAGES.includes(state.route.page)) {
     state.selected = state.route.key;
@@ -1145,7 +1146,6 @@ async function searchBuilds(hero, form) {
     o.fromFribbels = r.fromFribbels;
     o.result = r;
     o.error = r.error || null;
-    if (o.filter) o.pick = "0"; // Filter pressed meanwhile picked a row of the old list
   } catch (err) {
     if (state.opt !== o) return;
     o.result = null; o.error = err.message;
@@ -1213,15 +1213,20 @@ function openHeroPick(typed) {
   box.innerHTML = found.map((h, n) => `<div role="option" id="heroPick${n}" data-hero-pick="${esc(h.key)}">${portrait(h)}<span class="muted">#${h.rank}</span> <span class="who">${esc(h.displayName)}</span></div>`).join("") || `<p class="muted">No hero in your plan called that.</p>`;
   if (!box.matches(":popover-open")) box.showPopover();
   field.setAttribute("aria-expanded", "true");
-  markHero(q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, !q);
+  markRow(field, box, q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, !q);
 }
-function markHero(row, middle) {
-  if (!row || !row.dataset.heroPick) return $("optHero").removeAttribute("aria-activedescendant");
-  for (const old of $("optHeroes").querySelectorAll("[aria-selected]")) old.removeAttribute("aria-selected");
+// The row that Enter picks, in the list `box` under the text field `field`.
+function markRow(field, box, row, middle) {
+  if (!row || !row.matches("[role=option]")) return field.removeAttribute("aria-activedescendant");
+  for (const old of box.querySelectorAll("[aria-selected]")) old.removeAttribute("aria-selected");
   row.setAttribute("aria-selected", "true");
-  $("optHero").setAttribute("aria-activedescendant", row.id);
-  const box = $("optHeroes"), end = row.offsetTop + row.offsetHeight - box.clientHeight; // scrollIntoView would move the page too
+  field.setAttribute("aria-activedescendant", row.id);
+  const end = row.offsetTop + row.offsetHeight - box.clientHeight; // scrollIntoView would move the page too
   box.scrollTop = middle ? (row.offsetTop + end) / 2 : Math.max(end, Math.min(box.scrollTop, row.offsetTop));
+}
+function markNext(field, box, down) {
+  const rows = [...box.querySelectorAll("[role=option]")], next = rows[rows.findIndex((r) => r.matches("[aria-selected]")) + (down ? 1 : -1)];
+  if (next) markRow(field, box, next);
 }
 function closeHeroPick() { // also puts the name back when nothing was picked
   const field = $("optHero");
@@ -1238,10 +1243,90 @@ function heroPickKey(e) {
   const box = $("optHeroes"), open = box.matches(":popover-open"), row = box.querySelector("[aria-selected]");
   if (/^Arrow(Up|Down)$/.test(e.key)) {
     e.preventDefault();
-    const next = row && (e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling);
-    if (!open) openHeroPick(); else if (next) markHero(next);
+    if (!open) openHeroPick(); else markNext(e.target, box, e.key === "ArrowDown");
   } else if (e.key === "Enter" && open && row) pickHero(row);
   else if (e.key === "Escape" && open) { closeHeroPick(); e.target.select(); }
+}
+
+// ---- typing in dropdowns ----
+// Every select with 10 or more options opens this list instead of its own: type to narrow it down, Enter picks the marked row.
+// The select keeps the value and fires `change`, so the pages needn't know.
+const typeBox = $("typeBox"), typeField = $("typeField"), typeRows = $("typeRows");
+let typeFor = null, typeOpen = false; // the select the list is for; was it open as the mouse button went down
+const typable = (el) => el.matches("select") && !el.disabled && el.options.length >= 10;
+function openTypeBox(select) {
+  if (typeFor) typeFor.style.anchorName = "";
+  typeFor = select;
+  select.style.anchorName = "--type";
+  select.focus({ preventScroll: true }); // closing the list goes back to it
+  typeField.value = "";
+  typeField.setAttribute("aria-label", select.getAttribute("aria-label") || select.labels[0]?.firstChild.textContent || "Choices");
+  typeBox.style.width = typeBox.style.height = "";
+  typeBox.showPopover();
+  listOptions();
+  const { width, height } = typeBox.getBoundingClientRect(); // the field stays put as the list gets shorter
+  Object.assign(typeBox.style, { width: `${width}px`, height: `${height}px` });
+}
+function listOptions() {
+  const q = typeField.value.trim().toLowerCase();
+  const found = [...typeFor.options].filter((o) => !o.hidden && o.text.toLowerCase().includes(q));
+  const group = (o) => o.parentNode.label; // only an optgroup has one
+  typeRows.innerHTML = found.map((o, n) => `${group(o) && (!n || group(o) !== group(found[n - 1])) ? `<h4>${esc(group(o))}</h4>` : ""}<div role="option" id="type${o.index}" data-type="${o.index}">${esc(o.text)}</div>`).join("") || `<p class="muted">Nothing called that.</p>`;
+  const one = found.filter((o) => o.value !== "all"); // adding every hero is never the first guess
+  const best = q ? one.find((o) => o.text.toLowerCase().startsWith(q)) || one[0] || found[0] : found.find((o) => o.selected);
+  markRow(typeField, typeRows, $("type" + best?.index), true);
+}
+function pickOption(row) {
+  const select = typeFor, index = Number(row.dataset.type);
+  typeBox.hidePopover();
+  if (select.selectedIndex === index) return;
+  select.selectedIndex = index;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+document.addEventListener("mousedown", (e) => {
+  if (e.button || !typable(e.target)) return;
+  e.preventDefault(); // not the browser's own list
+  typeOpen = typeBox.matches(":popover-open");
+});
+document.addEventListener("click", (e) => {
+  if (!typable(e.target)) return;
+  e.preventDefault(); // a click on its label comes without a mousedown
+  if (!(typeOpen && typeFor === e.target)) openTypeBox(e.target);
+  typeOpen = false;
+});
+document.addEventListener("keydown", (e) => {
+  if (!typable(e.target) || e.ctrlKey || e.metaKey || (e.altKey && e.key === "F4")) return;
+  if (/^(Arrow(Up|Down)|Enter|F4| )$/.test(e.key)) e.preventDefault(); // a letter goes on into the field
+  else if (e.key.length > 1 || e.altKey) return;
+  openTypeBox(e.target);
+});
+typeField.addEventListener("input", listOptions);
+typeField.addEventListener("keydown", (e) => {
+  const row = typeRows.querySelector("[aria-selected]");
+  if (/^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); markNext(typeField, typeRows, e.key === "ArrowDown"); }
+  else if (e.key === "Enter" && row) { e.preventDefault(); pickOption(row); }
+  else if (e.key === "Tab") typeBox.hidePopover(); // on from the select
+});
+typeRows.addEventListener("mousedown", (e) => e.preventDefault()); // the field keeps the focus
+typeRows.addEventListener("click", (e) => { const row = e.target.closest("[data-type]"); if (row) pickOption(row); });
+typeBox.addEventListener("toggle", (e) => { if (e.newState === "closed" && owed) render(); });
+
+// The field on top of a long list of checkboxes (optDropdown): leaves the ones that match. Enter ticks the first, shown marked.
+function findTicks(field) {
+  const q = field.value.trim().toLowerCase(), rows = [...field.parentNode.querySelectorAll(".tick")];
+  for (const t of rows) { t.parentNode.hidden = !t.textContent.toLowerCase().includes(q); t.classList.remove("next"); }
+  const first = q && rows.find((t) => !t.parentNode.hidden);
+  if (first) first.classList.add("next");
+}
+$("detail").addEventListener("beforetoggle", (e) => { // it opens with everything in it
+  const field = e.newState === "open" && e.target.querySelector(".drop-find");
+  if (field) { field.value = ""; findTicks(field); }
+}, true);
+function tickFound(field) {
+  const list = field.parentNode.id, tick = field.parentNode.querySelector(".tick.next");
+  if (!tick) return;
+  tick.click(); // draws the form again
+  $(list).querySelector(".drop-find").focus(); // for the next one
 }
 
 // A list to add one hero, or every hero that wears six pieces. Below them every other hero of the game, also ones you don't own.
@@ -1249,7 +1334,7 @@ function rankAdd(outside, six) {
   loadGameHeroes();
   const listed = new Set(state.overview.heroes.map((h) => h.name)), others = (state.gameHeroes || []).filter((h) => !listed.has(h.name));
   return !outside.length && !others.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan join with the lowest rank and the gear they wear now. Until then their gear counts as free. You can also add any other hero of the game, to plan a build before you own it.">
-  <option value="">Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
+  <option value="" hidden>Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
   ${outside.length ? `<optgroup label="In your gear load">${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</optgroup>` : ""}
   ${others.length ? `<optgroup label="Other heroes in the game">${others.map((h) => `<option value="new:${esc(h.name)}">${esc(h.name)}</option>`).join("")}</optgroup>` : ""}</select>`;
 }
@@ -1439,7 +1524,7 @@ function optDropdown(path, label, chosen, options, name, tip, any = "any", pic =
   const row = (v) => `<div><label class="tick"><input type="checkbox" data-opt-tick="${path}" value="${esc(v)}" ${chosen.includes(v) ? "checked" : ""}>${pic(v)}<span>${esc(name(v))}</span></label>${chosen.includes(v) ? least(v) : ""}</div>`;
   return `<div class="opt-drop"><span class="muted">${esc(label)}</span>
     <button type="button" class="${chosen.length ? "chosen" : ""}" popovertarget="${id}" title="${esc(tip)}" aria-label="${esc(`${label}: ${chosen.map(name).join(" or ") || any}`)}">${says}</button>
-    <div popover id="${id}" class="pop"><div class="${options.length > 1 ? "ticks" : ""}">${options.map(([group, values]) => `<div>${group ? `<h4>${group}</h4>` : ""}${values.map(row).join("")}</div>`).join("")}</div>${foot}</div></div>`;
+    <div popover id="${id}" class="pop">${options.flatMap(([, values]) => values).length < 10 ? "" : `<input type="text" class="drop-find" placeholder="Type to search" aria-label="${esc(label)}: type to search" autocomplete="off" spellcheck="false" autofocus>`}<div class="${options.length > 1 ? "ticks" : ""}">${options.map(([group, values]) => `<div>${group ? `<h4>${group}</h4>` : ""}${values.map(row).join("")}</div>`).join("")}</div>${foot}</div></div>`;
 }
 function optSubstats(f) {
   const chosen = Object.keys(f.forced), most = Math.min(chosen.length, 5);
@@ -1459,12 +1544,10 @@ function renderFilterForm() {
   box.classList.toggle("folded", folded);
   box.innerHTML = `<div class="opt-bar"><button type="button" id="optFold" class="link" aria-expanded="${!folded}" title="${folded ? "Show the settings" : "Fold the settings away, for more room for the builds and their gear"}"><span class="caret" aria-hidden="true"></span>Settings</button>
       <button type="submit" class="primary" title="Find the best builds with these filters. It never changes anything in Fribbels or the game.">Search</button>
-      <button type="button" id="optFilter" title="Hide the builds below that don't fit Min and Max, without a new search. Every other setting needs a Search.">Filter</button><span id="optFrom">${optReset(state.opt)}</span></div>
+      <span id="optFrom">${optReset(state.opt)}</span></div>
     ${folded ? `<ul class="opt-sum">${filterWords(f, (s) => setIcon(s) + setName(s)).map((t) => `<li>${t}</li>`).join("") || "<li>No limits: any gear counts</li>"}</ul>` : `<div class="opt-groups">${group("gear", "Sets and main stats", p.sets + p.mains + optSubstats(f))}${group("stats", "Stats", p.stats)}${group("ratings", "Ratings", p.ratings)}${group("use", "Gear to use", p.use + p.modify + p.without)}</div>`}`;
   if (at && !folded) box.querySelector(".opt-groups").scrollTop = at;
 }
-
-const fitsLimits = (stats, limits) => Object.entries(limits).every(([k, [lo, hi]]) => (lo === null || stats[k] >= lo) && (hi === null || stats[k] <= hi));
 
 // The colour behind a number: greener the further above the average of the builds listed, redder the further below.
 function shader(all, k) {
@@ -1505,23 +1588,21 @@ function renderBuilds() {
   const box = $("optBuilds"), o = state.opt;
   if (!box || !o) return;
   if ($("optFrom")) $("optFrom").innerHTML = optReset(o);
-  const r = o.result, searching = `<p class="opt-found" role="status">Searching… <button type="button" id="optCancel" ${o.cancelled ? "disabled" : ""} title="Stop here and show the best builds found so far">Cancel</button></p>`;
+  const r = o.result, searching = `<p class="opt-found" role="status">Searching…</p>`;
   $("optBuild").innerHTML = "";
   if (o.busy && !(o.form && r && r.candidates)) { box.innerHTML = o.form ? searching : ""; return; }
   if (!r) { box.innerHTML = `<div class="read-msg bad">${esc(o.error)}</div>`; return; }
   const builds = r.builds || [];
-  const fits = builds.map((b, n) => n).filter((n) => !o.filter || fitsLimits(builds[n].stats, o.filter));
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
-  const late = o.busy || o.error || r.complete ? "" : ` <span class="warn">${stoppedText(o)}${o.cancelled ? "" : " A higher minimum or a lower Top % makes the search faster."}</span>`;
+  const late = o.busy || o.error || r.complete ? "" : ` <span class="warn">${stoppedText(r)} A higher minimum or a lower Top % makes the search faster.</span>`;
   const sort = o.form.sort;
   const numbers = o.error || !r.candidates ? "" : searchNumbers(r);
-  const found = o.busy ? searching : o.error ? `<div class="read-msg bad">${esc(o.error)}</div>` : builds.length && o.filter
-    ? `<p class="opt-found"><b>${fits.length || "None"} of the ${builds.length} builds found</b> ${fits.length === 1 ? "fits" : "fit"} Min and Max.${late}${out} <b>Search</b> looks for more that do.</p>` : builds.length
+  const found = o.busy ? searching : o.error ? `<div class="read-msg bad">${esc(o.error)}</div>` : builds.length
     ? `<p class="opt-found">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${late || " Click a column to find the best builds by it."}${out}</p>` : !r.complete
     ? `<div class="empty-note"><b>No build found yet.</b>${late}</div>`
     : `<div class="empty-note"><b>No build fits these filters.</b> Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
-  if (!fits.length && !r.current) { box.innerHTML = found + numbers; return; }
-  const shown = fits.length ? fits.map((n) => builds[n].stats) : [r.current.stats];
+  if (!builds.length && !r.current) { box.innerHTML = found + numbers; return; }
+  const shown = builds.length ? builds.map((b) => b.stats) : [r.current.stats];
   const hidden = hiddenColumns();
   const columns = OPT_COLUMNS.filter(optFits(selectedHero())).filter(([k]) => k === sort || !hidden.includes(k)).map((c) => [...c, shader(shown, c[0])]);
   const cells = (stats) => columns.map(([k, , , heat]) => `<td class="heat ${k === sort ? "by" : ""}"${heat(stats[k])}>${optNum(stats[k])}</td>`).join("");
@@ -1529,13 +1610,13 @@ function renderBuilds() {
   const swaps = builds.some(swapCount);
   const row = (pick, b, label, tip, cls = "") => { const saved = r.saved[savedLike(b)];
     return `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td class="opt-star">${saved ? `<span title="${esc(`You saved this build as "${saved.name}"`)}">★</span>` : ""}</td><td class="opt-sets">${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td>${swaps ? `<td>${swapCount(b) || ""}</td>` : ""}</tr>`; };
-  if (!pickedBuild() || (builds[o.pick] && !fits.includes(Number(o.pick)))) o.pick = fits.length ? String(fits[0]) : "now";
+  if (!pickedBuild()) o.pick = builds.length ? "0" : "now";
   const old = box.querySelector(".opt-results"), left = old && old.scrollLeft, top = old && o.drawn === r ? old.scrollTop : 0; // a star or a column: same place in the list
   o.drawn = r;
   box.innerHTML = `<div class="opt-above">${found}<button type="button" id="optColumns" popovertarget="optCols" title="Choose which columns this hero's table shows">Columns${hidden.length ? ` (${hidden.length} hidden)` : ""}</button></div>${numbers}
     <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th colspan="2"></th><th class="opt-sets">Sets</th>${columns.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${OPT_STATS.some(([s]) => s === k) ? statName(label) : label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear.`, "opt-current") : ""}</thead>
-      <tbody>${fits.map((n) => row(n, builds[n], n + 1, "Show this build's gear. The arrow keys go up and down the list.")).join("")}</tbody></table></div>`;
+      <tbody>${builds.map((b, n) => row(n, b, n + 1, "Show this build's gear. The arrow keys go up and down the list.")).join("")}</tbody></table></div>`;
   if (old) box.querySelector(".opt-results").scrollTo({ left, top, behavior: "instant" });
   renderBuild();
 }
@@ -1715,7 +1796,6 @@ function optChange(el) {
 }
 function optClick(t) {
   if (t.id === "optUse") return useBuild();
-  if (t.id === "optCancel") { t.disabled = true; return cancelSearch(state.opt); }
   if (t.id === "optSave") return saveBuild();
   if (t.id === "optColumns") return renderColumnPicker(); // the button itself opens it
   if (t.id === "optColsAll") { store("optHidden:" + state.opt.heroId, []); renderColumnPicker(); return renderBuilds(); }
@@ -1728,13 +1808,6 @@ function optClick(t) {
   if (t.id === "optReset") {
     localStorage.removeItem("e7ge:optimize:" + selectedHero().heroId);
     return searchBuilds(selectedHero(), null);
-  }
-  if (t.id === "optFilter") { // like Fribbels' Filter button: a Search shows every build again
-    const o = state.opt;
-    o.filter = Object.values(o.form.limits).flat().some((v) => v !== null) ? structuredClone(o.form.limits) : null;
-    store("optimize:" + o.heroId, o.form);
-    o.drawn = null; // another list: from the top
-    return renderBuilds();
   }
   if (t.dataset.optDel) { removeFilter(state.opt.form, t); return renderFilterForm(); }
   if (t.dataset.optSort) { state.opt.form.sort = t.dataset.optSort; return searchBuilds(selectedHero(), state.opt.form); }
@@ -2232,6 +2305,7 @@ $("onlyTodo").addEventListener("change", (e) => { state.onlyTodo = e.target.chec
 $("detail").addEventListener("input", (e) => {
   if (e.target.id === "rankSearch") { state.rankSearch = e.target.value; renderRanks(); }
   else if (e.target.id === "optHero") openHeroPick(true);
+  else if (e.target.matches(".drop-find")) findTicks(e.target);
   else if (e.target.id === "widthInput") {
     const w = parseInt(e.target.value, 10);
     if (w >= 1 && w <= 20) { state.width = w; store("width", w); }
@@ -2264,6 +2338,7 @@ $("detail").addEventListener("input", (e) => {
   if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
 });
 $("detail").addEventListener("change", async (e) => {
+  if (e.target.matches(".drop-find")) return; // only what it leaves in the list
   if (e.target.closest("#optForm")) return optChange(e.target);
   if (e.target.dataset.optCol) return hideColumn(e.target.dataset.optCol, !e.target.checked);
   if (e.target.dataset.rankCol) {
@@ -2367,7 +2442,7 @@ $("detail").addEventListener("click", (e) => {
     state.rankSort = { by, up: by === "rank" || (by === state.rankSort.by && !state.rankSort.up) };
     return renderRanks();
   }
-  const opt = e.target.closest("#optUse, #optCancel, #optSave, #optFold, #optColumns, #optColsAll, #optSetupReset, #optReset, #optFilter, [data-opt-del], [data-opt-sort], [data-opt-pick]");
+  const opt = e.target.closest("#optUse, #optSave, #optFold, #optColumns, #optColsAll, #optSetupReset, #optReset, [data-opt-del], [data-opt-sort], [data-opt-pick]");
   if (opt) return optClick(opt);
   if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
   const mouse = e.target.closest("button[data-mouse]");
@@ -2460,6 +2535,7 @@ $("detail").addEventListener("focusout", (e) => {
 });
 $("detail").addEventListener("keydown", (e) => {
   if (e.target.id === "optHero") return heroPickKey(e);
+  if (e.target.matches(".drop-find") && e.key === "Enter") { e.preventDefault(); return tickFound(e.target); } // not the form's Search
   const build = e.target.closest("[data-opt-pick]");
   if (build && /^Arrow(Up|Down)$/.test(e.key)) { // through the builds found, the planned one first
     const rows = [...document.querySelectorAll("[data-opt-pick]")], to = rows[rows.indexOf(build) + (e.key === "ArrowDown" ? 1 : -1)];
@@ -2750,7 +2826,7 @@ load().then(() => {
 // Pick up new optimizer saves automatically (the server only re-reads the file when it changed).
 setInterval(() => {
   if (state.fleet && state.fleet.running) return; // the page polls the run; the list changes as heroes finish
-  const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
+  const typing = document.activeElement === typeField || document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
   if (!document.hidden && state.overview && !$("fribbelsDialog").open && !typing) {
     if (state.enhance && state.enhance.error) state.enhance = null; // try again
     load();
