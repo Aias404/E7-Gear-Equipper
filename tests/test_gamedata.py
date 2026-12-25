@@ -58,3 +58,10 @@ def test_only_skills_that_deal_damage_are_kept_for_the_optimizer():
     assert gamedata._summary(hero)["status"] == {"a": 1, "skills": {"s1": {"pow": 1, "rate": .9}}}
     assert gamedata._summary({"calculatedStatus": {"a": 1}})["status"] == {"a": 1, "skills": {}}
     assert gamedata._summary({})["status"] is None
+
+
+def test_aether_and_an_element_the_app_does_not_know_yet():
+    """Psyche (2026-12-10) brought the game's sixth element."""
+    assert gamedata._summary({"attribute": "aether"})["element"] == "aether"
+    assert gamedata.icon_url("element", "aether").endswith("/cm_icon_proaether.png")
+    assert gamedata._summary({"attribute": "void"})["element"] is None and gamedata.icon_url("element", "void") is None

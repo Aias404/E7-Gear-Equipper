@@ -184,10 +184,12 @@ class AppState:
             error, changed = self._save_error, self._save_mtime
         settings = self.settings(save)
         ov = build_overview(save or NO_SAVE, scanner.load_scan(), settings)
+        self._keep_links(ov, settings)
         ov["saveError"] = error
         ov["saveTime"] = changed
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         waiting = settings if save else {}  # for the export; without Fribbels nothing waits for it
+        ov["createdCount"] = len(waiting.get("createdHeroes") or [])
         ov["moveCount"] = len(waiting.get("moves") or [])
         ov["keepCount"] = sum(len(k["slots"]) for k in waiting.get("keeps") or [])
         ov["setupCount"] = len(waiting.get("setups") or {})
@@ -219,6 +221,17 @@ class AppState:
         ov["toChange"] = [h["key"] for h in heroes_to_change(ov["heroes"])]
         ov["incompleteBuilds"] = [h["key"] for h in incomplete_to_change(ov["heroes"])]
         return ov
+
+    @staticmethod
+    def _keep_links(ov: dict, settings: dict) -> None:
+        """A hero added before the game had it was just found by its name: remember which copy it is, or a second
+        copy later on would make that a guess."""
+        known = settings.get("links") or {}
+        found = {h["heroId"]: h["unitId"] for h in ov["heroes"] if h["createdHere"] and h["unitId"] and h["heroId"] not in known}
+        if found:
+            fresh = appdata.load_settings()  # what was saved meanwhile stays
+            fresh["links"] = {**found, **(fresh.get("links") or {})}
+            appdata.save_settings(fresh)
 
     # --- updating the app ---
     def update_status(self) -> dict:
@@ -1276,7 +1289,9 @@ def _make_handler(state: AppState):
                 target = self._move(settings, body["move"])
                 moves.follow_mods(settings, {str(body["move"].get("fromHeroId") or ""): target})
             if "addHero" in body:
-                target = self._add_heroes(settings, None if body["addHero"].get("all") else str(body["addHero"]["unitId"]))
+                add = body["addHero"]
+                target = self._add_new(settings, str(add["name"])) if "name" in add else \
+                    self._add_heroes(settings, None if add.get("all") else str(add["unitId"]))
             if "removeHero" in body:
                 moves.remove_created(settings, str(body["removeHero"].get("heroId") or ""))
             if "rank" in body:
@@ -1372,6 +1387,15 @@ def _make_handler(state: AppState):
                 created["added"] = True  # stays when a build moved to it is moved back
                 if keep := moves.keep_worn(plan, created, worn.get(hero["unitId"], [])):
                     settings["keeps"] = [*(settings.get("keeps") or []), keep]
+            return target
+
+        def _add_new(self, settings: dict, name: str) -> str:
+            """Take any hero of the game into the plan, also one the user doesn't own: a later gear load that has it
+            links it by its name."""
+            for hero in sorted((h for h in state.overview()["heroes"] if h["name"] == name), key=lambda h: not h["heroId"]):
+                return hero["heroId"] or self._add_heroes(settings, hero["unitId"])  # the page was behind
+            target = self._create(settings, name)
+            settings["createdHeroes"][-1]["added"] = True
             return target
 
         def _rank(self, settings: dict, rank: dict) -> None:
