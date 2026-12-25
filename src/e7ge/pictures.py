@@ -64,7 +64,7 @@ def _download(url: str) -> bytes | None:
 
 
 def _codex(name: str) -> list:
-    """E7 Codex's list `name` ("units", "artifacts"), downloaded again once a week. [] when there is none."""
+    """E7 Codex's list `name` ("units", "artifacts"), downloaded again once a day. [] when there is none."""
     if not _lock.acquire(timeout=LIST_WAIT):
         return []
     try:
@@ -138,7 +138,7 @@ def _rig(data: bytes, atlas: bytes) -> bytes:
                 parts[name] = {}
         page = parts.pop(next(iter(parts)))
         idle = rig["animations"].get("idle") or next(iter(rig["animations"].values()))
-        skins = {s["name"]: s["attachments"] for s in rig["skins"]}
+        skins = {s["name"]: s.get("attachments", {}) for s in rig["skins"]}  # Psyche has empty ones
         old = "ffd" in idle  # rigs converted from Spine 2.1
         shapes, bends = {}, {}
         for skin in ("default", "normal"):  # "normal": the face that isn't angry, sad, …
