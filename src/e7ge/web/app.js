@@ -55,7 +55,7 @@ const state = {
   rankSort: { by: "rank", up: true }, // a stat sorts highest first (up: false) until its column is clicked again
   rankOrder: null, // hero IDs as just ranked, until that is saved: a refresh meanwhile still has the old order
   rankCols: stored("rankCols", ["setup", ...OPT_STATS.map(([k]) => k)]), // the columns shown there
-  rankDrag: null, // the hero being dragged to another rank: { key, over: the row under it, after }
+  rankDrag: null, // the hero being dragged to another rank: { key, over: the row it goes next to, after, x, y }
   opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, id, cancelled, drawn }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
   manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
@@ -1421,6 +1421,7 @@ document.addEventListener("dragstart", (e) => {
   const row = e.target;
   if (!row.matches || !row.matches("tr[data-rank-hero]")) return; // text out of a number field, for one
   state.rankDrag = { key: row.dataset.rankHero };
+  requestAnimationFrame(scrollRankDrag);
   e.dataTransfer.effectAllowed = "move";
   e.dataTransfer.setDragImage(row.querySelector(".hero-card"), 20, 24);
   row.classList.add("dragged");
@@ -1429,15 +1430,49 @@ document.addEventListener("dragstart", (e) => {
 for (const type of ["dragenter", "dragover", "drop"]) document.addEventListener(type, (e) => {
   const drag = state.rankDrag;
   if (!drag) return;
-  const row = e.target.closest && e.target.closest("tr[data-rank-hero]");
+  drag.x = e.clientX; drag.y = e.clientY;
+  aimRankDrag(drag);
+  if (drag.over) e.preventDefault();
+});
+// The rows in view: under the headings (and the top bar), above the sideways scrollbar.
+function rankView() {
+  const list = $("rankList"), box = list.getBoundingClientRect();
+  return { list, top: Math.max(list.querySelector("th").getBoundingClientRect().bottom, document.querySelector(".topbar").getBoundingClientRect().bottom),
+    bottom: Math.min(box.top + list.clientHeight, innerHeight) };
+}
+// Marks the row it would go next to. Above or below the list that's the first or last row in view.
+function aimRankDrag(drag) {
+  const { top, bottom } = rankView(), y = Math.min(Math.max(drag.y, top + 1), bottom - 1);
+  const at = document.elementFromPoint(drag.x, y), row = at && at.closest("tr[data-rank-hero]");
   if (drag.over) drag.over.classList.remove("drop-above", "drop-below");
   drag.over = row;
   if (!row) return;
-  e.preventDefault();
   const box = row.getBoundingClientRect();
-  drag.after = e.clientY > box.top + box.height / 2;
+  drag.after = y > box.top + box.height / 2;
   row.classList.add(drag.after ? "drop-below" : "drop-above");
-});
+}
+// Held near the top or bottom of the list, or past it, the list scrolls: faster further out.
+function scrollRankDrag(now) {
+  const drag = state.rankDrag;
+  if (!drag) return;
+  requestAnimationFrame(scrollRankDrag);
+  const passed = Math.min(now - (drag.now || now), 50);
+  drag.now = now;
+  const { list, top, bottom } = rankView(), edge = Math.min(60, (bottom - top) / 4);
+  const out = !drag.over ? 0 : drag.y < top + edge ? drag.y - top - edge : Math.max(0, drag.y - bottom + edge);
+  if (!out) { drag.since = null; drag.rest = 0; return; }
+  drag.since ??= now;
+  if (now - drag.since < 200) return; // only passing by, or let go right there
+  drag.rest += Math.max(-1500, Math.min(1500, out * 12)) * passed / 1000;
+  const px = Math.trunc(drag.rest); // a part of a pixel would be lost
+  if (!px) return;
+  drag.rest -= px;
+  const was = list.scrollTop;
+  list.scrollTop += px;
+  // In a small window (part of) the list is off the screen: then the page scrolls, down no further than the list goes.
+  if (list.scrollTop === was) scrollBy(0, Math.min(px, Math.max(0, list.getBoundingClientRect().bottom - innerHeight)));
+  aimRankDrag(drag);
+}
 document.addEventListener("drop", (e) => {
   const { key, over, after } = state.rankDrag || {};
   if (!over) return;
