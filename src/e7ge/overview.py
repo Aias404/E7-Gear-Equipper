@@ -190,17 +190,27 @@ def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     return {"from": format_stat(old["type"], old.get("value")), "to": stat_label(swap["to"])}
 
 
-def _own_stats(hero: Hero, info: dict, items: list[Item]) -> dict:
+def _own_stats(hero: Hero, info: dict, items: list[Item], reforge: bool = False, least: int = 6) -> dict:
     """The stats of a build put together in this app, which Fribbels hasn't worked out yet. With the gear as
     it is now, so the check after Equip can compare them with the game."""
-    if len(items) < 6 or not info.get("status"):
+    if len(items) < least or not info.get("status"):
         return {}
     try:
         from e7ge import optimizer
     except ImportError:  # no numpy
         return {}
-    stats = optimizer.build_stats(optimizer.Unit(info["status"], hero.raw), items, reforge=False)
+    stats = optimizer.build_stats(optimizer.Unit(info["status"], hero.raw), items, reforge=reforge)
     return {k: stats[k] for k in optimizer.STATS}
+
+
+def _worn_stats(hero: Hero, info: dict, worn: list[Item], planned: list[Item]) -> dict:
+    """The stats with the gear the hero wears now, to compare with the planned build's. Fribbels' stats can count
+    gear as reforged without saying so: then the worn gear counts as reforged too, or the reforging would show up
+    as a difference between the two builds."""
+    his = hero.stats
+    reforged = bool(his) and any(abs(v - (his.get(k) or 0)) > 1 for k, v in _own_stats(hero, info, planned).items()) \
+        and all(abs(v - (his.get(k) or 0)) <= 1 for k, v in _own_stats(hero, info, planned, reforge=True).items())
+    return _own_stats(hero, info, worn, reforged, least=1)
 
 
 def build_overview(save: Save | None = None, scan: dict | None = None, settings: dict | None = None) -> dict:
@@ -349,6 +359,9 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "stats": (hero.stats or _own_stats(hero, info, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]))
             if hero else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
+            # Only while something planned isn't on yet.
+            "wornStats": _worn_stats(hero, info, list(worn[uid].values()), list(targets[hero.id].values()))
+            if hero and uid and any(counts[s] for s in counts if s not in (EQUIPPED, EMPTY)) else {},
             "hasBuild": hero is not None,
             "searched": bool(hero and hero.raw.get("optimizationRequest")),  # Fribbels has filters for the optimizer
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,

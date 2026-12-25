@@ -211,3 +211,26 @@ def test_undoing_a_move_keeps_a_created_hero_that_has_a_setup(kise):
 def test_a_badly_shaped_change_gets_an_answer(kise, body):
     code, got = kise("/api/settings", body)
     assert code == 422 and "Reload" in got["error"]
+
+
+def test_what_the_planned_gear_changes():
+    """The stats with the gear worn now, next to the planned build's; both count reforges, or neither does."""
+    from e7ge.overview import build_overview
+    gamedata.set_hero_data({"Kise": {**INFO, "code": "Kise"}})
+    ids = {s: str(100 + n) for n, s in enumerate(GEAR_SLOTS)}
+    subs = [("Speed", 3, 1)]
+    planned = [gear(n, s, subs=subs, level=85, main={"Weapon": ("Attack", 500), "Boots": ("Speed", 40)}.get(s),
+                    ingameId=ids[s], ingameEquippedId="" if s == "Boots" else "1", equippedById="k") for n, s in enumerate(GEAR_SLOTS)]
+    old_boots = gear(9, "Boots", subs=[("Speed", 5, 1)], main=("Speed", 35), level=85, ingameId="200", ingameEquippedId="1")
+    items = [*planned, old_boots]
+    scan = {"heroes": [{"unitId": "1", "name": "Kise", "stars": 6, "awaken": 6}], "items": items}
+
+    def shown(stats, on=False):
+        now = {**scan, "items": [{**i, "ingameEquippedId": ("" if i is old_boots else "1") if on else i["ingameEquippedId"]} for i in items]}
+        save = parse_save({"heroes": [{"id": "k", "name": "Kise", **stats}], "items": items})
+        return hero(build_overview(save, now), "k")
+    unit, six = opt.Unit(STATUS, {}), parse_save({"heroes": [], "items": planned}).items
+    for reforged in (False, True):  # as Fribbels worked them out
+        got = shown({k: v for k, v in opt.build_stats(unit, six, reforged).items() if k in opt.STATS})
+        assert {k: v - got["wornStats"][k] for k, v in got["stats"].items()} == {**dict.fromkeys(opt.STATS, 0), "spd": 3 if not reforged else -2}
+    assert shown({}, on=True)["wornStats"] == {}  # everything is on: nothing changes
