@@ -1458,12 +1458,12 @@ function scrollRankDrag(now) {
   requestAnimationFrame(scrollRankDrag);
   const passed = Math.min(now - (drag.now || now), 50);
   drag.now = now;
-  const { list, top, bottom } = rankView(), edge = Math.min(60, (bottom - top) / 4);
+  const { list, top, bottom } = rankView(), edge = Math.min(30, (bottom - top) / 4); // half a row: pausing on the outer row in view doesn't scroll it away
   const out = !drag.over ? 0 : drag.y < top + edge ? drag.y - top - edge : Math.max(0, drag.y - bottom + edge);
   if (!out) { drag.since = null; drag.rest = 0; return; }
   drag.since ??= now;
   if (now - drag.since < 200) return; // only passing by, or let go right there
-  drag.rest += Math.max(-1500, Math.min(1500, out * 12)) * passed / 1000;
+  drag.rest += Math.max(-3000, Math.min(3000, out * 25)) * passed / 1000;
   const px = Math.trunc(drag.rest); // a part of a pixel would be lost
   if (!px) return;
   drag.rest -= px;
