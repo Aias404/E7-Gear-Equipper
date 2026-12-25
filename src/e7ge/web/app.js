@@ -790,7 +790,7 @@ for (const [target, type] of [[document, "pointerup"], [document, "pointercancel
   }, true);
 }
 function render() {
-  owed = Date.now() - pressed < 2000; // a button replaced while it is held down would lose its click
+  owed = Date.now() - pressed < 2000 || typeBox.matches(":popover-open"); // a button replaced while it is held down would lose its click, an open list its select
   if (owed) return;
   renderShell(); renderFilters(); renderList(); renderStage();
   if (!state.overview || state.route.page === "sync") return;
@@ -817,6 +817,7 @@ function parseRoute() {
 function applyRoute() {
   if (location.hash !== noticeAt) $("notice").hidden = true;
   state.route = parseRoute();
+  typeBox.hidePopover();
   state.rankDrag = null; // a row that's gone never tells that its drag ended
   if (state.route.key && KEY_PAGES.includes(state.route.page)) {
     state.selected = state.route.key;
@@ -1211,15 +1212,20 @@ function openHeroPick(typed) {
   box.innerHTML = found.map((h, n) => `<div role="option" id="heroPick${n}" data-hero-pick="${esc(h.key)}">${portrait(h)}<span class="muted">#${h.rank}</span> <span class="who">${esc(h.displayName)}</span></div>`).join("") || `<p class="muted">No hero in your plan called that.</p>`;
   if (!box.matches(":popover-open")) box.showPopover();
   field.setAttribute("aria-expanded", "true");
-  markHero(q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, !q);
+  markRow(field, box, q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, !q);
 }
-function markHero(row, middle) {
-  if (!row || !row.dataset.heroPick) return $("optHero").removeAttribute("aria-activedescendant");
-  for (const old of $("optHeroes").querySelectorAll("[aria-selected]")) old.removeAttribute("aria-selected");
+// The row that Enter picks, in the list `box` under the text field `field`.
+function markRow(field, box, row, middle) {
+  if (!row || !row.matches("[role=option]")) return field.removeAttribute("aria-activedescendant");
+  for (const old of box.querySelectorAll("[aria-selected]")) old.removeAttribute("aria-selected");
   row.setAttribute("aria-selected", "true");
-  $("optHero").setAttribute("aria-activedescendant", row.id);
-  const box = $("optHeroes"), end = row.offsetTop + row.offsetHeight - box.clientHeight; // scrollIntoView would move the page too
+  field.setAttribute("aria-activedescendant", row.id);
+  const end = row.offsetTop + row.offsetHeight - box.clientHeight; // scrollIntoView would move the page too
   box.scrollTop = middle ? (row.offsetTop + end) / 2 : Math.max(end, Math.min(box.scrollTop, row.offsetTop));
+}
+function markNext(field, box, down) {
+  const rows = [...box.querySelectorAll("[role=option]")], next = rows[rows.findIndex((r) => r.matches("[aria-selected]")) + (down ? 1 : -1)];
+  if (next) markRow(field, box, next);
 }
 function closeHeroPick() { // also puts the name back when nothing was picked
   const field = $("optHero");
@@ -1236,15 +1242,89 @@ function heroPickKey(e) {
   const box = $("optHeroes"), open = box.matches(":popover-open"), row = box.querySelector("[aria-selected]");
   if (/^Arrow(Up|Down)$/.test(e.key)) {
     e.preventDefault();
-    const next = row && (e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling);
-    if (!open) openHeroPick(); else if (next) markHero(next);
+    if (!open) openHeroPick(); else markNext(e.target, box, e.key === "ArrowDown");
   } else if (e.key === "Enter" && open && row) pickHero(row);
   else if (e.key === "Escape" && open) { closeHeroPick(); e.target.select(); }
 }
 
+// ---- typing in dropdowns ----
+// Every select with 10 or more options opens this list instead of its own: type to narrow it down, Enter picks the marked row.
+// The select keeps the value and fires `change`, so the pages needn't know.
+const typeBox = $("typeBox"), typeField = $("typeField"), typeRows = $("typeRows");
+let typeFor = null, typeOpen = false; // the select the list is for; was it open as the mouse button went down
+const typable = (el) => el.matches("select") && !el.disabled && el.options.length >= 10;
+function openTypeBox(select) {
+  if (typeFor) typeFor.style.anchorName = "";
+  typeFor = select;
+  select.style.anchorName = "--type";
+  select.focus({ preventScroll: true }); // closing the list goes back to it
+  typeField.value = "";
+  typeField.setAttribute("aria-label", select.getAttribute("aria-label") || select.labels[0]?.firstChild.textContent || "Choices");
+  typeBox.style.width = typeBox.style.height = "";
+  typeBox.showPopover();
+  listOptions();
+  const { width, height } = typeBox.getBoundingClientRect(); // the field stays put as the list gets shorter
+  Object.assign(typeBox.style, { width: `${width}px`, height: `${height}px` });
+}
+function listOptions() {
+  const q = typeField.value.trim().toLowerCase();
+  const found = [...typeFor.options].filter((o) => !o.hidden && o.text.toLowerCase().includes(q));
+  const group = (o) => o.parentNode.label; // only an optgroup has one
+  typeRows.innerHTML = found.map((o, n) => `${group(o) && (!n || group(o) !== group(found[n - 1])) ? `<h4>${esc(group(o))}</h4>` : ""}<div role="option" id="type${o.index}" data-type="${o.index}">${esc(o.text)}</div>`).join("") || `<p class="muted">Nothing called that.</p>`;
+  const best = q ? found.find((o) => o.text.toLowerCase().startsWith(q)) : found.find((o) => o.selected);
+  markRow(typeField, typeRows, $("type" + (best || found[0])?.index), true);
+}
+function pickOption(row) {
+  const select = typeFor, index = Number(row.dataset.type);
+  typeBox.hidePopover();
+  if (select.selectedIndex === index) return;
+  select.selectedIndex = index;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+document.addEventListener("mousedown", (e) => {
+  if (e.button || !typable(e.target)) return;
+  e.preventDefault(); // not the browser's own list
+  typeOpen = typeBox.matches(":popover-open");
+});
+document.addEventListener("click", (e) => { if (typable(e.target) && !(typeOpen && typeFor === e.target)) openTypeBox(e.target); });
+document.addEventListener("keydown", (e) => {
+  if (!typable(e.target) || e.ctrlKey || e.metaKey) return;
+  if (/^(Arrow(Up|Down)|Enter|F4| )$/.test(e.key)) e.preventDefault(); // a letter goes on into the field
+  else if (e.key.length > 1 || e.altKey) return;
+  openTypeBox(e.target);
+});
+typeField.addEventListener("input", listOptions);
+typeField.addEventListener("keydown", (e) => {
+  const row = typeRows.querySelector("[aria-selected]");
+  if (/^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); markNext(typeField, typeRows, e.key === "ArrowDown"); }
+  else if (e.key === "Enter" && row) { e.preventDefault(); pickOption(row); }
+  else if (e.key === "Tab") typeBox.hidePopover(); // on from the select
+});
+typeRows.addEventListener("mousedown", (e) => e.preventDefault()); // the field keeps the focus
+typeRows.addEventListener("click", (e) => { const row = e.target.closest("[data-type]"); if (row) pickOption(row); });
+typeBox.addEventListener("toggle", (e) => { if (e.newState === "closed" && owed) render(); });
+
+// The field on top of a long list of checkboxes (optDropdown): leaves the ones that match. Enter ticks the first, shown marked.
+function findTicks(field) {
+  const q = field.value.trim().toLowerCase(), rows = [...field.parentNode.querySelectorAll(".tick")];
+  for (const t of rows) { t.parentNode.hidden = !t.textContent.toLowerCase().includes(q); t.classList.remove("next"); }
+  const first = q && rows.find((t) => !t.parentNode.hidden);
+  if (first) first.classList.add("next");
+}
+$("detail").addEventListener("beforetoggle", (e) => { // it opens with everything in it
+  const field = e.newState === "open" && e.target.querySelector(".drop-find");
+  if (field) { field.value = ""; findTicks(field); }
+}, true);
+function tickFound(field) {
+  const list = field.parentNode.id, tick = field.parentNode.querySelector(".tick.next");
+  if (!tick) return;
+  tick.click(); // draws the form again
+  $(list).querySelector(".drop-find").focus(); // for the next one
+}
+
 // A list to add one hero, or every hero that wears six pieces.
 const rankAdd = (outside, six) => !outside.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan. They join with the lowest rank and the gear they wear now. Until then their gear counts as free.">
-  <option value="">Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
+  <option value="" hidden>Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
   ${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</select>`;
 const rankStat = (h, k) => h.stats[k] ?? h.ratings[k];
 function sortedRanks() {
@@ -1426,7 +1506,7 @@ function optDropdown(path, label, chosen, options, name, tip, any = "any", pic =
   const row = (v) => `<div><label class="tick"><input type="checkbox" data-opt-tick="${path}" value="${esc(v)}" ${chosen.includes(v) ? "checked" : ""}>${pic(v)}<span>${esc(name(v))}</span></label>${chosen.includes(v) ? least(v) : ""}</div>`;
   return `<div class="opt-drop"><span class="muted">${esc(label)}</span>
     <button type="button" class="${chosen.length ? "chosen" : ""}" popovertarget="${id}" title="${esc(tip)}" aria-label="${esc(`${label}: ${chosen.map(name).join(" or ") || any}`)}">${says}</button>
-    <div popover id="${id}" class="pop"><div class="${options.length > 1 ? "ticks" : ""}">${options.map(([group, values]) => `<div>${group ? `<h4>${group}</h4>` : ""}${values.map(row).join("")}</div>`).join("")}</div>${foot}</div></div>`;
+    <div popover id="${id}" class="pop">${options.flatMap(([, values]) => values).length < 10 ? "" : `<input type="text" class="drop-find" placeholder="Type to search" aria-label="${esc(label)}: type to search" autocomplete="off" spellcheck="false" autofocus>`}<div class="${options.length > 1 ? "ticks" : ""}">${options.map(([group, values]) => `<div>${group ? `<h4>${group}</h4>` : ""}${values.map(row).join("")}</div>`).join("")}</div>${foot}</div></div>`;
 }
 function optSubstats(f) {
   const chosen = Object.keys(f.forced), most = Math.min(chosen.length, 5);
@@ -2223,6 +2303,7 @@ $("onlyTodo").addEventListener("change", (e) => { state.onlyTodo = e.target.chec
 $("detail").addEventListener("input", (e) => {
   if (e.target.id === "rankSearch") { state.rankSearch = e.target.value; renderRanks(); }
   else if (e.target.id === "optHero") openHeroPick(true);
+  else if (e.target.matches(".drop-find")) findTicks(e.target);
   else if (e.target.id === "widthInput") {
     const w = parseInt(e.target.value, 10);
     if (w >= 1 && w <= 20) { state.width = w; store("width", w); }
@@ -2255,6 +2336,7 @@ $("detail").addEventListener("input", (e) => {
   if (key) { const out = $("chibiOut-" + key); if (out) out.textContent = chibiValueText(key, Number(e.target.value)); }
 });
 $("detail").addEventListener("change", async (e) => {
+  if (e.target.matches(".drop-find")) return; // only what it leaves in the list
   if (e.target.closest("#optForm")) return optChange(e.target);
   if (e.target.dataset.optCol) return hideColumn(e.target.dataset.optCol, !e.target.checked);
   if (e.target.dataset.rankCol) {
@@ -2451,6 +2533,7 @@ $("detail").addEventListener("focusout", (e) => {
 });
 $("detail").addEventListener("keydown", (e) => {
   if (e.target.id === "optHero") return heroPickKey(e);
+  if (e.target.matches(".drop-find") && e.key === "Enter") { e.preventDefault(); return tickFound(e.target); } // not the form's Search
   const build = e.target.closest("[data-opt-pick]");
   if (build && /^Arrow(Up|Down)$/.test(e.key)) { // through the builds found, the planned one first
     const rows = [...document.querySelectorAll("[data-opt-pick]")], to = rows[rows.indexOf(build) + (e.key === "ArrowDown" ? 1 : -1)];
