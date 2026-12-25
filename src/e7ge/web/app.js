@@ -1644,7 +1644,7 @@ function pieceCard(i, swap, hero) {
   return `<section class="piece"><div class="piece-head">${tile(i)}<div><b>${esc(i.gear)}</b><span class="rank ${rankClass(i.rank)}">${esc(i.set)}</span></div>${face ? `<span title="${i.ownerId ? `In ${esc(face.displayName)}'s build` : `${wears} in the game, by your latest gear load`}">${portrait(face)}</span>` : ""}</div>
     <div class="piece-main" title="Main stat"><span>${pair(i.main).join("</span>")}</div><ul>${i.substats.map(line).join("")}</ul>
     <div class="piece-score"><span>Score</span>${scoreOf(i)}</div>
-    <div class="piece-foot">${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span>` : ""}${(on ? on.heroId !== i.ownerId : loaded && !owner && !i.storage) ? `<span title="${old ? "In nobody's build. The hero wears it until you equip its new build in the game." : "In the game, by your latest gear load"}">${wears}</span>` : ""}${owner}</div></section>`;
+    <div class="piece-foot">${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span>` : ""}${(on ? !i.ownerId || on.heroId !== i.ownerId : loaded && !owner && !i.storage) ? `<span title="${old ? "In nobody's build. The hero wears it in the game until you equip something else there." : "In the game, by your latest gear load"}">${wears}</span>` : ""}${owner}</div></section>`;
 }
 
 function renderBuild() {
