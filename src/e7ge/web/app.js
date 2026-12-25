@@ -291,7 +291,7 @@ function renderList() {
 const statTip = (hero) => hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats";
 function statLine(hero) {
   const s = hero.stats || {};
-  const parts = [["Atk", s.atk], ["HP", s.hp], ["Def", s.def], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
+  const parts = [["Atk", s.atk], ["Def", s.def], ["HP", s.hp], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
   const shown = parts.filter(([, v]) => v !== null && v !== undefined);
   return shown.length ? `<div class="hero-stats" title="${statTip(hero)}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
 }
@@ -1203,17 +1203,18 @@ function openHeroPick(typed) {
   const field = $("optHero"), box = $("optHeroes"), q = typed ? field.value.trim().toLowerCase() : "";
   const starts = (h) => h.displayName.toLowerCase().startsWith(q) || h.name.toLowerCase().startsWith(q);
   const found = rankHeroes().filter((h) => `#${h.rank} ${h.displayName}\n${h.name}`.toLowerCase().includes(q)).sort((a, b) => starts(b) - starts(a));
-  box.innerHTML = found.map((h, n) => `<div role="option" id="heroPick${n}" data-hero-pick="${esc(h.key)}">${portrait(h)}<span class="muted">#${h.rank}</span> ${esc(h.displayName)}</div>`).join("") || `<p class="muted">No hero called that.</p>`;
+  box.innerHTML = found.map((h, n) => `<div role="option" id="heroPick${n}" data-hero-pick="${esc(h.key)}">${portrait(h)}<span class="muted">#${h.rank}</span> <span class="who">${esc(h.displayName)}</span></div>`).join("") || `<p class="muted">No hero in your plan called that.</p>`;
   if (!box.matches(":popover-open")) box.showPopover();
   field.setAttribute("aria-expanded", "true");
-  markHero(q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, q ? "nearest" : "center");
+  markHero(q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, !q);
 }
-function markHero(row, block = "nearest") {
+function markHero(row, middle) {
   if (!row || !row.dataset.heroPick) return $("optHero").removeAttribute("aria-activedescendant");
   for (const old of $("optHeroes").querySelectorAll("[aria-selected]")) old.removeAttribute("aria-selected");
   row.setAttribute("aria-selected", "true");
   $("optHero").setAttribute("aria-activedescendant", row.id);
-  row.scrollIntoView({ block });
+  const box = $("optHeroes"), end = row.offsetTop + row.offsetHeight - box.clientHeight; // scrollIntoView would move the page too
+  box.scrollTop = middle ? (row.offsetTop + end) / 2 : Math.max(end, Math.min(box.scrollTop, row.offsetTop));
 }
 function closeHeroPick() { // also puts the name back when nothing was picked
   const field = $("optHero");
@@ -1222,12 +1223,16 @@ function closeHeroPick() { // also puts the name back when nothing was picked
   field.removeAttribute("aria-activedescendant");
   $("optHeroes").hidePopover();
 }
-function pickHero(row) { $("optHero").blur(); go("#/optimize/" + encodeURIComponent(row.dataset.heroPick)); }
+function pickHero(row) {
+  $("optHero").blur();
+  if (row.dataset.heroPick !== state.selected) go("#/optimize/" + encodeURIComponent(row.dataset.heroPick)); // the same hero keeps its settings
+}
 function heroPickKey(e) {
   const box = $("optHeroes"), open = box.matches(":popover-open"), row = box.querySelector("[aria-selected]");
   if (/^Arrow(Up|Down)$/.test(e.key)) {
     e.preventDefault();
-    if (!open) openHeroPick(); else if (row) markHero(e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling);
+    const next = row && (e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling);
+    if (!open) openHeroPick(); else if (next) markHero(next);
   } else if (e.key === "Enter" && open && row) pickHero(row);
   else if (e.key === "Escape" && open) { closeHeroPick(); e.target.select(); }
 }

@@ -426,6 +426,7 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 #optHeroes { position-anchor: --hero; position-area: bottom span-right; width: anchor-size(width); max-height: min(440px, 60vh); overflow-y: auto; }
 #optHeroes p { margin: 4px 6px; }
 [data-hero-pick] { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+[data-hero-pick] .who { min-width: 0; overflow-wrap: anywhere; }
 [data-hero-pick]:hover { background: var(--border); }
 [data-hero-pick][aria-selected] { background: var(--border); box-shadow: inset 2px 0 var(--accent); }
 .hero-meta a { color: var(--text); margin-right: 8px; }
@@ -524,7 +525,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .opt-limits { border-collapse: collapse; align-self: start; }
 .opt-limits th { color: var(--muted); font: 500 14px var(--narrow); white-space: nowrap; text-align: left; padding: 1px 4px 1px 0; }
 .opt-limits td { padding: 1px 3px 1px 0; }
-.opt-limits input[type=number] { width: 54px; padding: 0 6px; font: 500 14px var(--narrow); }
+.opt-limits input[type=number] { width: 52px; padding: 0 6px; font: 500 14px var(--narrow); }
 .opt-limits.wide input[type=number] { width: 88px; }
 .opt-limits input:not(:placeholder-shown) { border-color: var(--accent); }
 .opt-slide { display: flex; align-items: center; gap: 8px; }
