@@ -162,6 +162,13 @@ function removeValue(f, path, value) {
   else { const list = filterList(f, path); list.splice(list.indexOf(value), 1); }
 }
 
+// Sort by another stat. The ones sorted by before decide between builds that are equal in it, like in Fribbels.
+function sortBy(f, key) {
+  f.then = [f.sort, ...(f.then || [])].filter((k) => k !== key).slice(0, 3);
+  f.sort = key;
+}
+const sortText = (f, name = (text) => text) => [f.sort, ...(f.then || [])].map((k) => name(esc(OPT_LABEL[k]))).join(", then ");
+
 // One search; `o` is the page's record of it, with an `id` of its own. Without a form (the hero's last search in Fribbels, or nothing) the
 // form comes first, so the settings show (`gotForm`) while it searches.
 async function runSearch(o, heroId, gotForm) {

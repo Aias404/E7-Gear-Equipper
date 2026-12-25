@@ -1598,7 +1598,7 @@ function renderBuilds() {
   const sort = o.form.sort;
   const numbers = o.error || !r.candidates ? "" : searchNumbers(r);
   const found = o.busy ? searching : o.error ? `<div class="read-msg bad">${esc(o.error)}</div>` : builds.length
-    ? `<p class="opt-found">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${late || " Click a column to find the best builds by it."}${out}</p>` : !r.complete
+    ? `<p class="opt-found">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by ${sortText(o.form, (text) => `<b>${text}</b>`)}`}, from ${optNum(r.itemCount)} items.${late || " Click a column to find the best builds by it."}${out}</p>` : !r.complete
     ? `<div class="empty-note"><b>No build found yet.</b>${late}</div>`
     : `<div class="empty-note"><b>No build fits these filters.</b> Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
   if (!builds.length && !r.current) { box.innerHTML = found + numbers; return; }
@@ -1614,7 +1614,7 @@ function renderBuilds() {
   const old = box.querySelector(".opt-results"), left = old && old.scrollLeft, top = old && o.drawn === r ? old.scrollTop : 0; // a star or a column: same place in the list
   o.drawn = r;
   box.innerHTML = `<div class="opt-above">${found}<button type="button" id="optColumns" popovertarget="optCols" title="Choose which columns this hero's table shows">Columns${hidden.length ? ` (${hidden.length} hidden)` : ""}</button></div>${numbers}
-    <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th colspan="2"></th><th class="opt-sets">Sets</th>${columns.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${OPT_STATS.some(([s]) => s === k) ? statName(label) : label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
+    <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th colspan="2"></th><th class="opt-sets">Sets</th>${columns.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this. Equal ones are sorted by what you clicked before.">${OPT_STATS.some(([s]) => s === k) ? statName(label) : label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear.`, "opt-current") : ""}</thead>
       <tbody>${builds.map((b, n) => row(n, b, n + 1, "Show this build's gear. The arrow keys go up and down the list.")).join("")}</tbody></table></div>`;
   if (old) box.querySelector(".opt-results").scrollTo({ left, top, behavior: "instant" });
@@ -1760,7 +1760,8 @@ async function searchMany() {
 }
 function sortMany(heroId, sort) {
   const r = state.many.rows.find((x) => x.heroId === heroId);
-  store("optimize:" + heroId, r.form = { ...r.form, sort });
+  sortBy(r.form, sort);
+  store("optimize:" + heroId, r.form);
   state.many.stale = true;
   renderMany();
   document.querySelector(`[data-many-sort="${CSS.escape(heroId)}"]`).focus();
@@ -1810,7 +1811,7 @@ function optClick(t) {
     return searchBuilds(selectedHero(), null);
   }
   if (t.dataset.optDel) { removeFilter(state.opt.form, t); return renderFilterForm(); }
-  if (t.dataset.optSort) { state.opt.form.sort = t.dataset.optSort; return searchBuilds(selectedHero(), state.opt.form); }
+  if (t.dataset.optSort) { sortBy(state.opt.form, t.dataset.optSort); return searchBuilds(selectedHero(), state.opt.form); }
   state.opt.pick = t.dataset.optPick;
   t.querySelector("button").focus({ preventScroll: true }); // for the arrow keys
   renderBuild();
