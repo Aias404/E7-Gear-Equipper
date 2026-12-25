@@ -137,10 +137,8 @@ def _rig(data: bytes, atlas: bytes) -> bytes:
                 name = line.strip()
                 parts[name] = {}
         page = parts.pop(next(iter(parts)))
-        if not any(b["name"] == "ui_face" for b in rig["bones"]):  # Psyche's: rig.js can't tell where to put it
-            raise ValueError("no face bone")
         idle = rig["animations"].get("idle") or next(iter(rig["animations"].values()))
-        skins = {s["name"]: s["attachments"] for s in rig["skins"]}
+        skins = {s["name"]: s.get("attachments", {}) for s in rig["skins"]}  # Psyche has empty ones
         old = "ffd" in idle  # rigs converted from Spine 2.1
         shapes, bends = {}, {}
         for skin in ("default", "normal"):  # "normal": the face that isn't angry, sad, …

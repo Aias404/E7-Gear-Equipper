@@ -112,6 +112,12 @@ def test_add_a_hero_you_do_not_own(app):  # noqa: F811
     scanner.save_scan({"heroes": [*UNITS, {"unitId": "5", "name": "Ruele of Light", "code": "c2002", "stars": 5, "awaken": 0}], "items": scan["items"]}, "scanner")
     ov = app.state.overview()
     assert unit(ov, "5")["heroId"] == ruele["heroId"] and worn(unit(ov, "5")) == chosen(got) and "u:5" in ov["toChange"]
+    # A second copy later on doesn't take the build, or leave it with nobody.
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": [*({**u, "awaken": 6, "stars": 6} for u in scan["heroes"]), {**scan["heroes"][-1], "unitId": "6", "awaken": 6, "stars": 6}],
+                       "items": scan["items"]}, "scanner")
+    ov = app.state.overview()
+    assert unit(ov, "5")["heroId"] == ruele["heroId"] and unit(ov, "6")["heroId"] is None
 
 
 def test_add_by_name_a_hero_of_the_gear_load(bare):

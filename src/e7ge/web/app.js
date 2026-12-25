@@ -43,7 +43,7 @@ const state = {
   renaming: null, // key of the hero whose name is a field now
   open: new Set(), // <details> the user opened (their data-open), kept through the page's redraws
   pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
-  gameHeroes: null,
+  gameHeroes: null, gameHeroesAt: 0, // every hero of the game, and when it was last asked for
   reading: null, // last gear-list read: { key, busy | result + at | error }
   watch: null, // watch mode: { key, running, seq, frameSeq, result, error, readMs }
   equip: null, // equipping one hero: { key, running, seq, frameSeq, st }
@@ -172,8 +172,9 @@ function setOverview(data) {
     : data.savePath ? `Reading <b title="${esc(data.savePath)}">${esc(data.savePath.split(/[\\/]/).pop())}</b>` : data.heroes.some((h) => h.heroId) ? "No Fribbels save: the plan is kept in this app." : "No Fribbels save loaded.";
   fillPath("savePathInput", data.savePathSetting || data.savePath || "");
   fillPath("exePathInput", data.fribbelsExe || "");
-  const pending = (data.moveCount || 0) + (data.keepCount || 0) + (data.setupCount || 0) + (data.buildCount || 0) + (data.rankChanged ? 1 : 0), n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
-  const waiting = [data.moveCount ? n(data.moveCount, "moved build", "moved builds") : "",
+  const pending = (data.createdCount || 0) + (data.moveCount || 0) + (data.keepCount || 0) + (data.setupCount || 0) + (data.buildCount || 0) + (data.rankChanged ? 1 : 0), n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  const waiting = [data.createdCount ? n(data.createdCount, "added hero", "added heroes") : "",
+    data.moveCount ? n(data.moveCount, "moved build", "moved builds") : "",
     data.keepCount ? n(data.keepCount, "piece chosen in this app", "pieces chosen in this app") : "",
     data.setupCount ? n(data.setupCount, "hero setup", "hero setups") : "",
     data.buildCount ? n(data.buildCount, "saved build", "saved builds") : "", data.rankChanged ? "the new rank order" : ""].filter(Boolean);
@@ -1252,11 +1253,11 @@ function rankAdd(outside, six) {
   ${outside.length ? `<optgroup label="In your gear load">${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</optgroup>` : ""}
   ${others.length ? `<optgroup label="Other heroes in the game">${others.map((h) => `<option value="new:${esc(h.name)}">${esc(h.name)}</option>`).join("")}</optgroup>` : ""}</select>`;
 }
-function loadGameHeroes() {
-  if (state.gameHeroes) return;
-  state.gameHeroes = [];
+function loadGameHeroes() { // again after an hour (a new hero), or a minute when there were none (no internet)
+  if (Date.now() - state.gameHeroesAt < (state.gameHeroes && state.gameHeroes.length ? 3600000 : 60000)) return;
+  state.gameHeroesAt = Date.now();
   call("/api/gamedata/heroes").then((list) => { state.gameHeroes = list; if (state.route.page === "move") rerenderMoveKeepingFocus(); else if (state.route.page === "ranks") render(); })
-    .catch(() => { state.gameHeroes = null; });
+    .catch(() => {}); // asked for again
 }
 const rankStat = (h, k) => h.stats[k] ?? h.ratings[k];
 function sortedRanks() {

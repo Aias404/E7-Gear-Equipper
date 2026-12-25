@@ -159,7 +159,7 @@ body
 def rig(**idle):
     square = {"type": "mesh", "uvs": [0, 0, 1, 0, 1, 1], "triangles": [0, 1, 2], "vertices": [0, 0, 10, 0, 10, 10]}
     weighted = {**square, "vertices": [1, 0, 5, 5, 1, 1, 0, 6, 6, 1, 1, 0, 7, 7, 1]}
-    return {"skeleton": {"spine": "3.8"}, "bones": [{"name": "root"}, {"name": "ui_face"}], "slots": [{"name": "s", "bone": "root", "attachment": "body"}],
+    return {"skeleton": {"spine": "3.8"}, "bones": [{"name": "root"}], "slots": [{"name": "s", "bone": "root", "attachment": "body"}],
             "skins": [{"name": "default", "attachments": {"s": {"body": square, "arm": weighted}}},
                       {"name": "angry", "attachments": {"s": {"face": square}}},
                       {"name": "normal", "attachments": {"s": {"face": weighted}}}],
@@ -193,7 +193,7 @@ def test_an_old_rigs_whole_places_become_changes():
 @pytest.mark.parametrize("data, atlas", [
     (b"<html>", ATLAS), (b"[]", ATLAS), (b"{}", ATLAS), (b"[" * 100_000, ATLAS), (b'{"animations": {}}', ATLAS),
     (json.dumps(rig()).encode(), b""), (json.dumps(rig()).encode(), b"size: 1,1"), (json.dumps(rig()).encode(), b"a.png\nsize: x,y"),
-    (json.dumps(rig()).encode(), b"\xff\xfe"), (json.dumps({**rig(), "bones": [{"name": "root"}]}).encode(), ATLAS), (json.dumps(rig(ffd={"default": {"s": {"gone": [{}]}}})).encode(), ATLAS)])
+    (json.dumps(rig()).encode(), b"\xff\xfe"), (json.dumps(rig(ffd={"default": {"s": {"gone": [{}]}}})).encode(), ATLAS)])
 def test_a_broken_rig_is_no_rig(site, data, atlas):
     url = pictures.CODEX + "assets/c1155_1/c1155_1"
     site.answers |= {url + ".json": data, url + ".atlas": atlas}

@@ -184,10 +184,12 @@ class AppState:
             error, changed = self._save_error, self._save_mtime
         settings = self.settings(save)
         ov = build_overview(save or NO_SAVE, scanner.load_scan(), settings)
+        self._keep_links(ov, settings)
         ov["saveError"] = error
         ov["saveTime"] = changed
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         waiting = settings if save else {}  # for the export; without Fribbels nothing waits for it
+        ov["createdCount"] = len(waiting.get("createdHeroes") or [])
         ov["moveCount"] = len(waiting.get("moves") or [])
         ov["keepCount"] = sum(len(k["slots"]) for k in waiting.get("keeps") or [])
         ov["setupCount"] = len(waiting.get("setups") or {})
@@ -219,6 +221,17 @@ class AppState:
         ov["toChange"] = [h["key"] for h in heroes_to_change(ov["heroes"])]
         ov["incompleteBuilds"] = [h["key"] for h in incomplete_to_change(ov["heroes"])]
         return ov
+
+    @staticmethod
+    def _keep_links(ov: dict, settings: dict) -> None:
+        """A hero added before the game had it was just found by its name: remember which copy it is, or a second
+        copy later on would make that a guess."""
+        known = settings.get("links") or {}
+        found = {h["heroId"]: h["unitId"] for h in ov["heroes"] if h["createdHere"] and h["unitId"] and h["heroId"] not in known}
+        if found:
+            fresh = appdata.load_settings()  # what was saved meanwhile stays
+            fresh["links"] = {**found, **(fresh.get("links") or {})}
+            appdata.save_settings(fresh)
 
     # --- updating the app ---
     def update_status(self) -> dict:

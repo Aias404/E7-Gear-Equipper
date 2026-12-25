@@ -168,7 +168,7 @@ function playRig(canvas, data, image) {
   }
 
   pose(0);
-  const face = world[at.ui_face ?? 0], face0 = [face[4], face[5]];
+  const face = world[at.ui_face], face0 = face ? [face[4], face[5]] : []; // Psyche's rig has none
   if (!(face0[1] > 0)) throw new Error("no face");
 
   // One picture at `t` seconds: the face `head` of the way down, the feet at `feet`, and `middle` of the way across.
