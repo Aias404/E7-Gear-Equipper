@@ -16,6 +16,7 @@ def _planned(ov, name):
 
 
 def test_move_build_to_another_hero(save_dict):
+    next(h for h in save_dict["heroes"] if h["name"] == "Kise").update(atk=900, hp=9000)
     save = parse_save(save_dict)
     before = build_overview(save)
     ruele_build = _planned(before, "Ruele of Light")
