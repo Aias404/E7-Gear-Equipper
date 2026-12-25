@@ -1679,7 +1679,7 @@ function renderBuild() {
   const { result: r, pick, form, busy } = state.opt, hero = selectedHero(), b = pickedBuild();
   document.querySelectorAll("[data-opt-pick]").forEach((row) => row.classList.toggle("on", row.dataset.optPick === pick));
   const now = r.current;
-  const planned = pick === "now" || (!swapCount(b) && now && now.items.length === 6 && b.items.every((id) => now.items.includes(id)));
+  const planned = pick === "now" || (!b.gone && !swapCount(b) && now && now.items.length === 6 && b.items.every((id) => now.items.includes(id)));
   const saved = starOf(b), fixed = b.savedGone && !b.key;
   const stats = !b.stats ? "" : OPT_COLUMNS.filter(([k]) => k === form.sort || OPT_STATS.some(([s]) => s === k)).map(([k, label, tip]) => { if (b.stats[k] == null) return ""; const d = now ? b.stats[k] - now.stats[k] : 0;
     return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${statName(label)}</span> <b>${optNum(b.stats[k])}</b>${optDiff(d)}</span>`; }).join("");
