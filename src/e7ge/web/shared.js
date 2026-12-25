@@ -177,6 +177,8 @@ function cancelSearch(o) {
   call("/api/optimize/cancel", { id: o.id }).catch(() => {}); // it ends by itself after its time limit
 }
 const stoppedText = (o) => o.cancelled ? "You stopped the search, so there may be better builds." : `Stopped after ${Math.round(o.result.seconds)} seconds, so there may be better builds.`;
+// The numbers Fribbels shows next to his search: every way to pick six of the pieces searched. BigInt: more than a number can hold exactly.
+const permutations = (r) => Object.values(r.candidates).reduce((n, c) => n * BigInt(c), 1n).toLocaleString("en-US");
 const swapCount = (b) => Object.keys(b.mods || {}).length;
 // The chosen build's modifications by in-game item ID, for the plan (server.py: _plan_swaps). `items`: with their ID.
 const buildMods = (b, items) => Object.fromEntries(items.filter((i) => b.mods && b.mods[i.id]).map((i) => [i.ingameId, b.mods[i.id]]));

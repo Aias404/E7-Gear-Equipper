@@ -376,7 +376,7 @@ class AppState:
         took = time.monotonic() - start
         shown.update({i.id: i for b in found.builds for i in b["items"]})
         return {**out, "seconds": round(took, 2), "complete": found.complete, "candidates": found.candidates,
-                "itemCount": len(gear.items), "leftOut": left_out,
+                "slotItems": {s: sum(i.gear == s for i in gear.items) for s in opt.GEAR_SLOTS}, "itemCount": len(gear.items), "leftOut": left_out,
                 "builds": [{"items": [i.id for i in b["items"]], "stats": b["stats"], "mods": _swaps_text(b)} for b in found.builds],
                 "items": described(shown)}
 
