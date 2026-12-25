@@ -64,7 +64,7 @@ def _download(url: str) -> bytes | None:
 
 
 def _codex(name: str) -> list:
-    """E7 Codex's list `name` ("units", "artifacts"), downloaded again once a week. [] when there is none."""
+    """E7 Codex's list `name` ("units", "artifacts"), downloaded again once a day. [] when there is none."""
     if not _lock.acquire(timeout=LIST_WAIT):
         return []
     try:
@@ -137,6 +137,8 @@ def _rig(data: bytes, atlas: bytes) -> bytes:
                 name = line.strip()
                 parts[name] = {}
         page = parts.pop(next(iter(parts)))
+        if not any(b["name"] == "ui_face" for b in rig["bones"]):  # Psyche's: rig.js can't tell where to put it
+            raise ValueError("no face bone")
         idle = rig["animations"].get("idle") or next(iter(rig["animations"].values()))
         skins = {s["name"]: s["attachments"] for s in rig["skins"]}
         old = "ffd" in idle  # rigs converted from Spine 2.1

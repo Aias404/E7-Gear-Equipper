@@ -1,6 +1,6 @@
 "use strict";
 
-const ELEMENTS = [["fire", "Fire"], ["ice", "Ice"], ["earth", "Earth"], ["light", "Light"], ["dark", "Dark"]];
+const ELEMENTS = [["fire", "Fire"], ["ice", "Ice"], ["earth", "Earth"], ["light", "Light"], ["dark", "Dark"], ["aether", "Aether"]];
 const ROLES = [["warrior", "Warrior"], ["knight", "Knight"], ["assassin", "Thief"], ["ranger", "Ranger"],
   ["mage", "Mage"], ["manauser", "Soul Weaver"]];
 const ROLE_LABEL = Object.fromEntries(ROLES);
@@ -702,7 +702,8 @@ function renderDetail() {
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
   if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app${ov.savePath ? ` instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there` : ""}.</span><button type="button" data-unkeep="" title="Forget these pieces, so Fribbels' plan counts again (or nothing is planned, without one)">Undo</button></div>`;
-  if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, ${hero.assigned > 0 ? "" : "find it a build under <b>Optimize</b> first, then "}give this build to it under <b>Move build</b>.</div>`;
+  if (hero.notScanned) note += !state.overview.heroes.some((h) => h.unitId && h.name === hero.name) ? `<div class="note-box">Not in your gear load. Once you own it, the next gear load finds it by its name.</div>`
+    : `<div class="note-box">Not in your gear load. If you own it, ${hero.assigned > 0 ? "" : "find it a build under <b>Optimize</b> first, then "}give this build to it under <b>Move build</b>.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">Nothing planned for this hero: showing what it wears now. Find it a build under <b>Optimize</b>.</div>`;
   const row = document.activeElement?.closest("#detail details[data-open] > summary"); // keep the keyboard's place
   $("detail").innerHTML = `${heroHead(hero, "hero")}${note}${gameCheck(hero)}
@@ -1242,10 +1243,21 @@ function heroPickKey(e) {
   else if (e.key === "Escape" && open) { closeHeroPick(); e.target.select(); }
 }
 
-// A list to add one hero, or every hero that wears six pieces.
-const rankAdd = (outside, six) => !outside.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan. They join with the lowest rank and the gear they wear now. Until then their gear counts as free.">
+// A list to add one hero, or every hero that wears six pieces. Below them every other hero of the game, also ones you don't own.
+function rankAdd(outside, six) {
+  loadGameHeroes();
+  const listed = new Set(state.overview.heroes.map((h) => h.name)), others = (state.gameHeroes || []).filter((h) => !listed.has(h.name));
+  return !outside.length && !others.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan join with the lowest rank and the gear they wear now. Until then their gear counts as free. You can also add any other hero of the game, to plan a build before you own it.">
   <option value="">Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
-  ${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</select>`;
+  ${outside.length ? `<optgroup label="In your gear load">${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</optgroup>` : ""}
+  ${others.length ? `<optgroup label="Other heroes in the game">${others.map((h) => `<option value="new:${esc(h.name)}">${esc(h.name)}</option>`).join("")}</optgroup>` : ""}</select>`;
+}
+function loadGameHeroes() {
+  if (state.gameHeroes) return;
+  state.gameHeroes = [];
+  call("/api/gamedata/heroes").then((list) => { state.gameHeroes = list; if (state.route.page === "move") rerenderMoveKeepingFocus(); else if (state.route.page === "ranks") render(); })
+    .catch(() => { state.gameHeroes = null; });
+}
 const rankStat = (h, k) => h.stats[k] ?? h.ratings[k];
 function sortedRanks() {
   const { by, up } = state.rankSort, heroes = rankHeroes();
@@ -1781,11 +1793,7 @@ function renderMove() {
     <h2>Or to a hero Fribbels doesn't have yet</h2>
     <div class="page-tools"><input id="newHeroSearch" type="search" placeholder="Search all game heroes" value="${esc(state.pick.newSearch)}" autocomplete="off"></div>
     <div id="newHeroList">${newList}</div>`;
-  if (state.gameHeroes === null) {
-    state.gameHeroes = [];
-    call("/api/gamedata/heroes").then((list) => { state.gameHeroes = list; if (state.route.page === "move") rerenderMoveKeepingFocus(); })
-      .catch(() => { state.gameHeroes = null; });
-  }
+  loadGameHeroes();
 }
 function rerenderMoveKeepingFocus() {
   const active = document.activeElement && document.activeElement.id;
@@ -2274,11 +2282,11 @@ $("detail").addEventListener("change", async (e) => {
     return renderEnhance();
   }
   if (e.target.id === "rankAddHero") {
-    const hero = state.overview.heroes.find((h) => h.key === e.target.value);
+    const hero = state.overview.heroes.find((h) => h.key === e.target.value), name = e.target.value.startsWith("new:") && e.target.value.slice(4);
     e.target.disabled = true;
-    await load("/api/settings", { addHero: hero ? { unitId: hero.unitId } : { all: true } });
+    await load("/api/settings", { addHero: name ? { name } : hero ? { unitId: hero.unitId } : { all: true } });
     if ($("rankAdd")) $("rankAdd").shown = null; // the list is off: draw it again, also when it failed
-    const added = hero && rankHeroes().find((h) => h.key === hero.key);
+    const added = rankHeroes().find((h) => hero ? h.key === hero.key : h.name === name);
     return added ? pickRank(added.key) : render();
   }
   if (e.target.dataset && e.target.dataset.rank) {

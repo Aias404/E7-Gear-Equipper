@@ -1276,7 +1276,9 @@ def _make_handler(state: AppState):
                 target = self._move(settings, body["move"])
                 moves.follow_mods(settings, {str(body["move"].get("fromHeroId") or ""): target})
             if "addHero" in body:
-                target = self._add_heroes(settings, None if body["addHero"].get("all") else str(body["addHero"]["unitId"]))
+                add = body["addHero"]
+                target = self._add_new(settings, str(add["name"])) if "name" in add else \
+                    self._add_heroes(settings, None if add.get("all") else str(add["unitId"]))
             if "removeHero" in body:
                 moves.remove_created(settings, str(body["removeHero"].get("heroId") or ""))
             if "rank" in body:
@@ -1372,6 +1374,15 @@ def _make_handler(state: AppState):
                 created["added"] = True  # stays when a build moved to it is moved back
                 if keep := moves.keep_worn(plan, created, worn.get(hero["unitId"], [])):
                     settings["keeps"] = [*(settings.get("keeps") or []), keep]
+            return target
+
+        def _add_new(self, settings: dict, name: str) -> str:
+            """Take any hero of the game into the plan, also one the user doesn't own: a later gear load that has it
+            links it by its name."""
+            for hero in sorted((h for h in state.overview()["heroes"] if h["name"] == name), key=lambda h: not h["heroId"]):
+                return hero["heroId"] or self._add_heroes(settings, hero["unitId"])  # the page was behind
+            target = self._create(settings, name)
+            settings["createdHeroes"][-1]["added"] = True
             return target
 
         def _rank(self, settings: dict, rank: dict) -> None:
