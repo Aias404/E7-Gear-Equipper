@@ -203,6 +203,17 @@ def _own_stats(hero: Hero, info: dict, items: list[Item], reforge: bool = False,
     return {k: stats[k] for k in optimizer.STATS}
 
 
+def _ratings(hero: Hero, info: dict, stats: dict, items: list[Item]) -> dict:
+    """What the optimizer rates a build by (EHP, max crit damage, …), for the stats shown."""
+    if not stats.get("hp") or None in stats.values() or not info.get("status"):
+        return {}
+    try:
+        from e7ge import optimizer
+    except ImportError:  # no numpy
+        return {}
+    return optimizer.ratings(stats, Counter(i.set for i in items), optimizer.Unit(info["status"], hero.raw).skills)
+
+
 def _worn_stats(hero: Hero, info: dict, worn: list[Item], planned: list[Item]) -> dict:
     """The stats with the gear the hero wears now, to compare with the planned build's. Fribbels' stats can count
     gear as reforged without saying so: then the worn gear counts as reforged too, or the reforging would show up
@@ -340,6 +351,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         counts = Counter(s["status"] for s in slots)
         planned = [s["item"] for s in slots if s["item"]]
         worn_now = [s["current"] for s in slots if s["current"]]
+        stats = hero.stats or _own_stats(hero, info, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]) if hero else {}
         heroes_out.append({
             "key": e["key"],
             "unitId": uid,
@@ -356,8 +368,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "role": info.get("role") or (hero.role if hero else None),
             "rarity": info.get("rarity") or (hero.rarity if hero else None),
             "iconCode": info.get("code") if info.get("icon") else None,
-            "stats": (hero.stats or _own_stats(hero, info, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]))
-            if hero else {},
+            "stats": stats,
+            "ratings": _ratings(hero, info, stats, list(targets[hero.id].values())) if hero else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             # Only while something planned isn't on yet.
             "wornStats": _worn_stats(hero, info, list(worn[uid].values()), list(targets[hero.id].values()))

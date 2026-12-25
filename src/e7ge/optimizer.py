@@ -391,6 +391,13 @@ def build_stats(unit: Unit, items: list[Item], reforge: bool = True) -> dict:
     return {n: int(measure(n, total.__getitem__, factor, unit.skills)) for n in STATS + RATINGS}
 
 
+def ratings(stats: dict, sets, skills: dict) -> dict:
+    """The ratings of finished stats (Fribbels' or ours). Those are whole numbers, so big ones like EHP can end up a
+    little below `build_stats`."""
+    factor = np.array(damage_factor(sets))
+    return {n: int(measure(n, lambda i: stats[STATS[i]], factor, skills)) for n in RATINGS if n not in SKILLS or n in skills}
+
+
 # --- Filters ---------------------------------------------------------------------------------------------
 
 def set_patterns(req: Request) -> list[Counter]:
