@@ -31,6 +31,10 @@ def kise(app, monkeypatch):  # noqa: F811
     return app
 
 
+def gone(result):
+    return [(b["name"], b["key"]) for b in result["savedGone"]]
+
+
 def gear_of(result, items):
     return {result["items"][i]["gear"]: result["items"][i]["ingameId"] for i in items}
 
@@ -145,11 +149,13 @@ def test_a_saved_build_with_new_gear_brings_the_gear_into_fribbels(kise):
 
 def test_a_saved_build_with_gear_that_is_gone_is_named_not_lost(kise):
     data = account()
-    data["heroes"][1]["builds"] = [{"name": "Old", "items": ["gone", "2", "3", "4", "5", "6"]}]
+    five = [i["id"] for i in data["items"] if i["equippedById"] == "kise"][1:]
+    data["heroes"][1]["builds"] = [{"name": "Old", "items": ["gone", *five]}]
     kise.path.write_text(json.dumps(data), encoding="utf-8")
     kise.state.set_save_path(kise.path)
     got = kise.optimize()
-    assert got["saved"] == [] and got["savedGone"] == [{"name": "Old", "key": None}]
+    assert got["saved"] == [] and gone(got) == [("Old", None)]
+    assert got["savedGone"][0]["items"] == five and got["savedGone"][0]["stats"] is None  # no stats without the sixth
     build = gear_of(got, got["current"]["items"])
     kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": build, "name": "New"}})
     assert [b["name"] for b in next(h for h in kise.export()["heroes"] if h["id"] == "kise")["builds"]] == ["Old", "New"]
@@ -179,13 +185,37 @@ def test_a_build_with_modifications_is_left_alone(kise):
     kise.path.write_text(json.dumps(data), encoding="utf-8")
     kise.state.set_save_path(kise.path)
     got = kise.optimize()
-    assert [b["name"] for b in got["saved"]] == ["Plain"] and got["savedGone"] == [{"name": "Modded", "key": None}]
+    assert [b["name"] for b in got["saved"]] == ["Plain"] and gone(got) == [("Modded", None)]
     build = gear_of(got, got["current"]["items"])
     kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": build, "name": "Mine"}})
     got = kise.optimize()
-    assert [b["name"] for b in got["saved"]] == ["Mine"] and got["savedGone"] == [{"name": "Modded", "key": None}]
+    assert [b["name"] for b in got["saved"]] == ["Mine"] and gone(got) == [("Modded", None)]
     kise("/api/settings", {"saveBuild": {"heroId": "kise", "gear": build, "name": None}})
     assert next(h for h in kise.export()["heroes"] if h["id"] == "kise")["builds"] == [modded]
+
+
+def test_the_saved_builds_page_shows_every_build_with_its_gear_and_stats(kise):
+    """Also one with sold gear, which Fribbels still has, and one whose substat modifications only he counts."""
+    data = account()
+    mine = [i for i in data["items"] if i["equippedById"] == "kise"]
+    ids = [i["id"] for i in mine]
+    old = mine[1]["substats"][0]
+    mod = {"originalType": old["type"], "type": "Speed", "originalValue": old["value"], "value": 4, "index": 0}
+    his = dict(zip(opt.STATS, (3000, 15000, 1200, 200, 90, 250, 10, 20)))
+    data["heroes"][1]["builds"] = [{"name": None, "items": ids, "mods": [None] * 6}, {"name": "MOD", "items": ids, "mods": [None, mod, *[None] * 4], **his}]
+    kise.path.write_text(json.dumps(data), encoding="utf-8")
+    kise.state.set_save_path(kise.path)
+    plain = kise.optimize()
+    assert plain["saved"][0]["stats"] == plain["current"]["stats"] and not any(i["gone"] for i in plain["items"].values())
+    modded = plain["savedGone"][0]
+    assert modded["items"] == ids and modded["mods"] == {ids[1]: {"from": old["type"], "to": "Speed", "text": "Speed 4"}}
+    assert his.items() <= modded["stats"].items() and modded["stats"]["ehp"] == 75000
+
+    scan = {"items": [{**i, "id": i["ingameId"]} for i in data["items"] if i["id"] != ids[4]], "heroes": []}  # its ring was sold
+    appdata.write_json(appdata.SCAN_FILE, scan)
+    got = kise.optimize()
+    assert got["saved"] == [] and got["savedGone"][0]["stats"] == plain["saved"][0]["stats"]
+    assert [i for i in ids if got["items"][i]["gone"]] == [ids[4]] and got["savedGone"][0]["items"] == ids
 
 
 def test_a_saved_build_whose_new_gear_was_sold_can_be_removed(kise):

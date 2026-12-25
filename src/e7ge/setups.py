@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import copy
 import math
+from collections import Counter
 from dataclasses import replace
 
 from e7ge.moves import new_item_id
 from e7ge.save import Save
-from e7ge.stats import GEAR_SLOTS, OP_STAT_TO_TYPE, stat_label
+from e7ge.stats import GEAR_SLOTS, OP_STAT_TO_TYPE, format_stat, stat_label
 
 ARTIFACT_MAX = 30
 # The game's stat names (hero data) -> the end of the field's name in the save. Dual attack has no field.
@@ -137,6 +138,21 @@ def builds_of(raw: dict) -> list:
 def modded(build: dict) -> bool:
     """Saved in Fribbels with substat modifications: the app doesn't count those, so it leaves the build alone."""
     return any(build.get("mods") or [])
+
+
+def mods_of(build: dict) -> dict:
+    """The substat modifications a build of Fribbels counts on, like the ones our search gives: item ID -> {from, to, text}."""
+    return {i: {"from": m.get("originalType"), "to": m["type"], "text": format_stat(m["type"], m.get("value"))}
+            for i, m in zip(build.get("items") or [], build.get("mods") or []) if isinstance(m, dict) and m.get("type")}
+
+
+def stats_of(build: dict, items: list, unit) -> dict | None:
+    """The stats Fribbels saved with a build, for one the app can't work out: its modifications are in them."""
+    from e7ge import optimizer as opt
+    stats = {k: build.get(k) for k in opt.STATS}
+    if not stats["hp"] or None in stats.values():
+        return None
+    return {**(opt.ratings(stats, Counter(i.set for i in items), unit.skills) if len(items) == 6 else {}), **stats}
 
 
 def keys(save: Save, raw: dict) -> list:
