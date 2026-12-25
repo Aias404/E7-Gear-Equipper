@@ -1425,6 +1425,16 @@ function hideColumn(k, hide) {
   renderBuilds();
 }
 
+// What was searched, counted like Fribbels' "Filter/Search details".
+function searchNumbers(r) {
+  const slot = (s) => { const n = r.candidates[s], all = r.slotItems[s], share = all ? Math.round(100 * n / all) : 0;
+    return `<span title="${s}: ${optNum(n)} of your ${optNum(all)} fit the settings and were searched (${share}%)">${icon("gear", s.toLowerCase())}<b>${optNum(n)}</b> / ${optNum(all)} (${share}%)</span>`; };
+  const all = permutations(r);
+  return `<p class="opt-numbers">${SLOT_NAMES.map(slot).join("")}
+    <span title="Every way to pick one of these pieces per slot: the numbers multiplied, like in Fribbels">Permutations <b>${all}</b></span>
+    <span title="${r.complete ? "All of them are covered. The app doesn't try them one by one like Fribbels: it skips groups that can't fit the settings or beat the builds in the list." : "The search stopped before it covered all of them."}">Searched <b>${r.complete ? all : "not all"}</b></span></p>`;
+}
+
 function renderBuilds() {
   const box = $("optBuilds"), o = state.opt;
   if (!box || !o) return;
@@ -1438,12 +1448,13 @@ function renderBuilds() {
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
   const late = o.busy || o.error || r.complete ? "" : ` <span class="warn">${stoppedText(o)}${o.cancelled ? "" : " A higher minimum or a lower Top % makes the search faster."}</span>`;
   const sort = o.form.sort;
+  const numbers = o.busy || o.error || !r.candidates ? "" : searchNumbers(r);
   const found = o.busy ? searching : o.error ? `<div class="read-msg bad">${esc(o.error)}</div>` : builds.length && o.filter
     ? `<p class="opt-found"><b>${fits.length || "None"} of the ${builds.length} builds found</b> ${fits.length === 1 ? "fits" : "fit"} Min and Max.${late}${out} <b>Search</b> looks for more that do.</p>` : builds.length
-    ? `<p class="opt-found">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${late || " Click a column to find the best builds by it."}${out}</p>` : !r.complete
+    ? `<p class="opt-found">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${late || " Click a column to find the best builds by it."}${out}</p>` : !r.complete
     ? `<div class="empty-note"><b>No build found yet.</b>${late}</div>`
-    : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
-  if (!fits.length && !r.current) { box.innerHTML = found; return; }
+    : `<div class="empty-note"><b>No build fits these filters.</b> Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
+  if (!fits.length && !r.current) { box.innerHTML = found + numbers; return; }
   const shown = fits.length ? fits.map((n) => builds[n].stats) : [r.current.stats];
   const hidden = hiddenColumns();
   const columns = OPT_COLUMNS.filter(optFits(selectedHero())).filter(([k]) => k === sort || !hidden.includes(k)).map((c) => [...c, shader(shown, c[0])]);
@@ -1455,7 +1466,7 @@ function renderBuilds() {
   if (!pickedBuild() || (builds[o.pick] && !fits.includes(Number(o.pick)))) o.pick = fits.length ? String(fits[0]) : "now";
   const old = box.querySelector(".opt-results"), left = old && old.scrollLeft, top = old && o.drawn === r ? old.scrollTop : 0; // a star or a column: same place in the list
   o.drawn = r;
-  box.innerHTML = `<div class="opt-above">${found}<button type="button" id="optColumns" popovertarget="optCols" title="Choose which columns this hero's table shows">Columns${hidden.length ? ` (${hidden.length} hidden)` : ""}</button></div>
+  box.innerHTML = `<div class="opt-above">${found}<button type="button" id="optColumns" popovertarget="optCols" title="Choose which columns this hero's table shows">Columns${hidden.length ? ` (${hidden.length} hidden)` : ""}</button></div>${numbers}
     <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th colspan="2"></th><th class="opt-sets">Sets</th>${columns.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${OPT_STATS.some(([s]) => s === k) ? statName(label) : label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear.`, "opt-current") : ""}</thead>
       <tbody>${fits.map((n) => row(n, builds[n], n + 1, "Show this build's gear. The arrow keys go up and down the list.")).join("")}</tbody></table></div>`;
