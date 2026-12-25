@@ -6,7 +6,8 @@ prints hero names and numbers, never gear.
 1. Reforge prediction: our numbers against the `reforgedStats` Fribbels saved on every item.
 2. Hero setups: artifact, imprint and exclusive equipment added up, against what Fribbels saved on the hero.
 3. Stats: every hero with six planned items, against the stats Fribbels saved on the hero.
-4. Speed: every search saved in Fribbels, run by our own engine.
+4. Modifications: the substats modified in game, against the most our table says a gem gives.
+5. Speed: every search saved in Fribbels, run by our own engine.
 """
 
 import math
@@ -74,6 +75,19 @@ def stats(save, status):
     print(f"Stats: {same} of {checked} heroes the same, {near} more within 1 (rounding)")
 
 
+def modifications(save):
+    over = checked = 0
+    for item in save.items:
+        for sub in item.raw.get("substats") or []:
+            if sub.get("modified") and sub.get("type") in opt.GEM and (rolls := opt._rolls(sub)) <= 5:
+                most = opt.GEM[sub["type"]][rolls - 1][1] + (opt.REFORGE_GAIN[sub["type"]][rolls] if item.level == 90 else 0)
+                checked += 1
+                if sub["value"] > most:
+                    over += 1
+                    print(f"  level {item.level}, {sub['type']}, rolls {sub.get('rolls')}: {sub['value']}, our table's highest {most}")
+    print(f"Modified substats: {checked - over} of {checked} within our table")
+
+
 def speed(save, status, seconds):
     took, stopped, combinations = [], 0, 0
     for hero in save.heroes:
@@ -104,6 +118,7 @@ def main():
     reforge(save)
     hero_setups(save)
     stats(save, status)
+    modifications(save)
     speed(save, status, float(sys.argv[2]) if len(sys.argv) > 2 else 5)
 
 

@@ -182,6 +182,14 @@ def _locate(entry: dict, location) -> None:
                              "index": location.index, "total": location.total}
 
 
+def _planned_swap(item: Item, swap: dict | None) -> dict | None:
+    """The substat modification the item's build counts on (chosen under Find a build), until the gear load shows it."""
+    old = next((s for s in item.substats if swap and s.get("type") == swap["from"]), None)
+    if old is None or any(s.get("type") == swap["to"] for s in item.substats):
+        return None
+    return {"from": format_stat(old["type"], old.get("value")), "to": stat_label(swap["to"])}
+
+
 def _own_stats(hero: Hero, info: dict, items: list[Item]) -> dict:
     """The stats of a build put together in this app, which Fribbels hasn't worked out yet. With the gear as
     it is now, so the check after Equip can compare them with the game."""
@@ -303,6 +311,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
                 fresh = by_ingame.get(target.ingame_id) if target.ingame_id else None
                 shown = fresh or target
                 entry["item"] = item_summary(shown)
+                entry["swap"] = _planned_swap(shown, (settings.get("mods") or {}).get(shown.ingame_id))
                 if not target.ingame_id:
                     entry["status"] = NOT_SCANNED
                 elif fresh is None:

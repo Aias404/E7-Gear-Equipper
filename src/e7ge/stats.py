@@ -63,6 +63,9 @@ REFORGE_GAIN = {
     "EffectivenessPercent": _PERCENT_GAIN, "EffectResistancePercent": _PERCENT_GAIN,
 }
 
+# Substats the game never puts on a slot (the main stat and the item's other substats are out as well).
+NEVER_ON = {"Weapon": ("Defense", "DefensePercent"), "Armor": ("Attack", "AttackPercent")}
+
 
 def stat_label(stat_type: str) -> str:
     return STAT_LABELS.get(stat_type, stat_type)

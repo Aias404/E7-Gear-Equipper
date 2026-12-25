@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -68,6 +70,87 @@ def chosen(result, n=0):
 
 def hero(overview, hero_id):
     return next(h for h in overview["heroes"] if h["heroId"] == hero_id)
+
+
+def test_a_build_that_counts_on_modifications(app):
+    form = asdict(opt.Request(limits={"hp": (1, None)}, sort="hp", mods=2, gem="high", mod_keep=["HealthPercent"], keep_current=True))
+    # The two pieces with the lowest worth of speed swapped: Speed (3, one roll) for the most health a gem can give.
+    code, got = app("/api/optimize", {"heroId": "kise", "form": form})
+    best = got["builds"][0]
+    assert code == 200 and set(best["items"]) == set(got["current"]["items"]) and len(best["mods"]) == 2
+    assert all(m == {"from": "Speed", "to": "Health", "text": "Health 259"} for m in best["mods"].values())  # level 90
+    assert best["stats"]["hp"] > got["current"]["stats"]["hp"]
+
+    ids = {got["items"][i]["ingameId"]: m for i, m in best["mods"].items()}
+    code, ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": ids}})
+    assert code == 200 and ov["keepCount"] == 0  # its own gear: nothing else changes
+    swaps = {s["item"]["ingameId"]: s["swap"] for s in hero(ov, "kise")["slots"] if s.get("swap")}
+    assert swaps == {i: {"from": "Speed 3", "to": "Health"} for i in ids}
+
+    first, second = sorted(ids)
+    ov = app("/api/settings", {"undoMod": {"ingameId": first}})[1]
+    assert [s["item"]["ingameId"] for s in hero(ov, "kise")["slots"] if s.get("swap")] == [second]
+    # Done in game: the note goes with the next gear load.
+    items = [dict(i) for i in account()["items"]]
+    for i in items:
+        if i["ingameId"] == second:
+            i["substats"] = [i["substats"][0], {"type": "Health", "value": 250, "rolls": 1, "modified": True}]
+    scanner.save_scan({"heroes": [], "items": items}, "scanner")
+    assert not any(s.get("swap") for h in app("/api/settings", {})[1]["heroes"] for s in h["slots"])
+
+    assert app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {"999": {"from": "Speed", "to": "Health"}}}})[0] == 422
+
+
+def test_planned_modifications_stay_with_the_build_they_were_chosen_for(app):
+    def to_modify(ov):
+        return {(h["heroId"], s["item"]["ingameId"]) for h in ov["heroes"] for s in h["slots"] if s.get("swap")}
+
+    def use(gear):
+        """Aki's pieces on Kise, all but one with a modification."""
+        mods = {g: {"from": "Speed", "to": "Health"} for g in ids[1:]}
+        ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": gear, "mods": mods}})[1]
+        assert to_modify(ov) == {("kise", g) for g in ids[1:]}
+
+    ids = [str(n) for n in range(113, 119)]
+    akis, free = dict(zip(server.moves.GEAR_SLOTS, ids)), {s: str(n) for n, s in enumerate(server.moves.GEAR_SLOTS, 119)}
+    use(akis)
+    ov = app("/api/settings", {"undoKeep": {"heroId": "kise"}})[1]
+    assert not to_modify(ov) and hero(ov, "aki")["slots"][1]["item"]["ingameId"] == ids[1]  # Aki's again, nobody chose it for Aki
+    use(akis)
+    assert not to_modify(app("/api/settings", {"keep": {"heroId": "kise", "gear": free}})[1])
+    assert not to_modify(app("/api/settings", {"keep": {"heroId": "kise", "gear": akis}})[1])  # and they don't come back
+    # A build given to another hero takes them along, also back.
+    use(akis)
+    assert to_modify(app("/api/settings", {"move": {"fromHeroId": "kise", "toHeroId": "tama"}})[1]) == {("tama", g) for g in ids[1:]}
+    assert to_modify(app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "kise"}})[1]) == {("kise", g) for g in ids[1:]}
+
+    def load(kind):
+        items = [dict(i) for i in account()["items"]]
+        items[13]["substats"] = [items[13]["substats"][0], {"type": kind, "value": 4, "rolls": 1, "modified": True}]
+        scanner.save_scan({"heroes": [], "items": items}, "scanner")
+        return to_modify(app("/api/settings", {})[1])
+    assert load("Health") == {("kise", g) for g in ids[2:]}
+    assert load("Speed") == {("kise", g) for g in ids[2:]}  # done once, also when the substat is changed back later
+
+
+def test_several_heroes_with_modifications(app):
+    form = asdict(opt.Request(sort="hp", mods=1, mod_keep=["HealthPercent"], lower_ranked_only=True))
+    rows, _ = several(app, {"kise": form, "aki": form})
+    kise, aki = rows[0], rows[1]
+    assert len(kise["mods"]) == len(aki["mods"]) == 1
+    keeps = [{"heroId": r["heroId"], "gear": {i["gear"]: i["ingameId"] for i in r["items"]},
+              "mods": {i["ingameId"]: r["mods"][i["id"]] for i in r["items"] if i["id"] in r["mods"]}} for r in (kise, aki)]
+    ov = app("/api/settings", {"keeps": keeps})[1]
+    assert [sum(bool(s.get("swap")) for s in hero(ov, h)["slots"]) for h in ("kise", "aki")] == [1, 1]
+
+
+def test_a_form_from_before_there_were_modifications(app):
+    form = asdict(opt.Request(sort="hp"))
+    for k in ("mods", "gem", "mod_rolls", "mod_to", "mod_keep"):
+        del form[k]
+    got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+    assert got["builds"] and not any(b["mods"] for b in got["builds"])
+    assert "error" in app("/api/optimize", {"heroId": "kise", "form": {**form, "mods": 7}})[1]
 
 
 def test_search_then_use_the_build(app):
@@ -184,6 +267,17 @@ def test_the_page_offers_every_set():
     page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
     assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node to run the page's code")
+def test_filter_keeps_the_builds_within_min_and_max():
+    page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    code = re.search(r"const fitsLimits = .*;", page)[0]
+    limits = [{}, {"spd": [200, None]}, {"spd": [201, None]}, {"spd": [None, 200]}, {"spd": [None, 199]},
+              {"spd": [None, None], "hp": [1, 9]}, {"spd": [200, 200], "hp": [10, None]}]
+    out = subprocess.run(["node", "-e", f"{code} console.log(JSON.stringify({json.dumps(limits)}.map((l) => fitsLimits({{spd: 200, hp: 9}}, l))))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [True, True, False, True, False, True, False]
 
 
 # --- several heroes in rank order ---

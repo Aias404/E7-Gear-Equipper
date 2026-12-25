@@ -13,7 +13,7 @@ import functools
 import math
 
 from e7ge.save import Item
-from e7ge.stats import REFORGE_GAIN, REFORGED_MAIN, SUBSTAT_TYPES
+from e7ge.stats import NEVER_ON, REFORGE_GAIN, REFORGED_MAIN, SUBSTAT_TYPES
 
 # Points per 1 of a substat. Flat attack and health fit the screens seen to within a point; flat defense is a
 # GUESS (no screen with one yet).
@@ -34,7 +34,6 @@ ROLLS = {
 }
 QUALITY = {"Epic": 1, "Heroic": .95, "Rare": .9}
 LOWEST_LEVEL = 72  # the published chances for weaker gear are lower still: not worth enhancing
-NEVER = {"Weapon": ("Defense", "DefensePercent"), "Armor": ("Attack", "AttackPercent")}  # substats a slot can't get
 
 # What each kind of hero gets out of a piece: its useful stats. Flat attack, health and defense count for nobody.
 ROLES = {
@@ -106,7 +105,7 @@ def _forecast(gear, rank, level, step, main_type, substats, goal, reforge):
     for step in range(step + 1, 6):
         if count < 4 and step > count:  # just enough steps left for the missing substats
             free = np.ones((RUNS, len(SUBSTAT_TYPES)), bool)
-            free[:, [index[k] for k in (main_type, *NEVER.get(gear, ())) if k in index]] = False
+            free[:, [index[k] for k in (main_type, *NEVER_ON.get(gear, ())) if k in index]] = False
             for n in range(count):
                 free[runs, kinds[:, n]] = False
             kinds[:, count] = np.argmax(rng.random(free.shape) * free, 1)
