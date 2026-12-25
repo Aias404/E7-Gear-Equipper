@@ -292,7 +292,7 @@ function renderList() {
 const statTip = (hero) => hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats";
 function statLine(hero) {
   const s = hero.stats || {};
-  const parts = [["Atk", s.atk], ["HP", s.hp], ["Def", s.def], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
+  const parts = [["Atk", s.atk], ["Def", s.def], ["HP", s.hp], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
   const shown = parts.filter(([, v]) => v !== null && v !== undefined);
   return shown.length ? `<div class="hero-stats" title="${statTip(hero)}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
 }
@@ -1159,7 +1159,10 @@ const optShown = () => !!($("optForm") && state.opt && selectedHero() && state.o
 function renderOptimize() {
   const hero = selectedHero();
   if (!hero) { $("detail").innerHTML = GET_STARTED; return; }
-  if (!hero.heroId) { $("detail").innerHTML = `${optTabs("optimize")}${optBand(hero)}${addToPlan(hero)}`; return; }
+  if (!hero.heroId) {
+    if (!$("optOutside")) $("detail").innerHTML = `<div id="optOutside"></div>`;
+    return put($("optOutside"), `${optTabs("optimize")}${optBand(hero)}${addToPlan(hero)}`);
+  }
   if (!state.opt || state.opt.heroId !== hero.heroId) searchBuilds(hero, stored("optimize:" + hero.heroId, null));
   $("detail").innerHTML = `${optTabs("optimize")}<div id="optPage"><div id="optBand"></div><form id="optForm" class="opt-box"></form><section id="optBuilds"></section><section id="optBuild"></section><div id="optCols" class="pop" popover></div></div>`;
   put($("optBand"), optBand(hero));
@@ -1195,10 +1198,48 @@ function setupLines(s) { // what's filled in: [artifact, the rest]
 }
 function optBand(hero) {
   const lines = hero.setup ? setupLines(hero.setup).filter(Boolean) : [];
-  return `<header class="opt-hero hero-card ${elClass(hero)}">${face(hero)}<div class="hero-title"><select id="optHero" aria-label="Hero" title="The hero to find a build for, in rank order">
-      ${hero.heroId ? "" : `<option>${esc(hero.displayName)}</option>`}${rankHeroes().map((h) => `<option value="${esc(h.key)}" ${h.key === hero.key ? "selected" : ""}>#${h.rank} ${esc(h.displayName)}</option>`).join("")}</select>
+  return `<header class="opt-hero hero-card ${elClass(hero)}">${face(hero)}<div class="hero-title"><div class="hero-pick"><input id="optHero" type="text" role="combobox" aria-expanded="false" aria-controls="optHeroes" aria-autocomplete="list" aria-label="Hero" autocomplete="off" spellcheck="false" value="${esc(`${hero.heroId ? `#${hero.rank} ` : ""}${hero.displayName}`)}" title="The hero to find a build for. Click for the list in rank order, or type a name or a rank."><div popover="manual" id="optHeroes" class="pop" role="listbox" aria-label="Heroes"></div></div>
     <div class="hero-meta">${hero.setup ? `<span>${esc(lines.join(", ")) || "No artifact or imprint filled in"}</span> <a href="#/ranks/${encodeURIComponent(hero.key)}" title="Change its rank, artifact, imprint and exclusive equipment. They count in every number here.">Change setup</a>` : ""}
       <a href="#/hero/${encodeURIComponent(hero.key)}" title="The planned gear, where to find it, and Equip">Gear and Equip</a></div></div></header>`;
+}
+
+// The hero field on Find a build: a click lists every hero in rank order, typing leaves those that match. The marked one is picked by Enter.
+function openHeroPick(typed) {
+  const field = $("optHero"), box = $("optHeroes"), q = typed ? field.value.trim().toLowerCase() : "";
+  const starts = (h) => h.displayName.toLowerCase().startsWith(q) || h.name.toLowerCase().startsWith(q);
+  const found = rankHeroes().filter((h) => `#${h.rank} ${h.displayName}\n${h.name}`.toLowerCase().includes(q)).sort((a, b) => starts(b) - starts(a));
+  box.innerHTML = found.map((h, n) => `<div role="option" id="heroPick${n}" data-hero-pick="${esc(h.key)}">${portrait(h)}<span class="muted">#${h.rank}</span> <span class="who">${esc(h.displayName)}</span></div>`).join("") || `<p class="muted">No hero in your plan called that.</p>`;
+  if (!box.matches(":popover-open")) box.showPopover();
+  field.setAttribute("aria-expanded", "true");
+  markHero(q ? box.firstElementChild : box.querySelector(`[data-hero-pick="${CSS.escape(state.selected)}"]`) || box.firstElementChild, !q);
+}
+function markHero(row, middle) {
+  if (!row || !row.dataset.heroPick) return $("optHero").removeAttribute("aria-activedescendant");
+  for (const old of $("optHeroes").querySelectorAll("[aria-selected]")) old.removeAttribute("aria-selected");
+  row.setAttribute("aria-selected", "true");
+  $("optHero").setAttribute("aria-activedescendant", row.id);
+  const box = $("optHeroes"), end = row.offsetTop + row.offsetHeight - box.clientHeight; // scrollIntoView would move the page too
+  box.scrollTop = middle ? (row.offsetTop + end) / 2 : Math.max(end, Math.min(box.scrollTop, row.offsetTop));
+}
+function closeHeroPick() { // also puts the name back when nothing was picked
+  const field = $("optHero");
+  field.value = field.defaultValue;
+  field.setAttribute("aria-expanded", "false");
+  field.removeAttribute("aria-activedescendant");
+  $("optHeroes").hidePopover();
+}
+function pickHero(row) {
+  $("optHero").blur();
+  if (row.dataset.heroPick !== state.selected) go("#/optimize/" + encodeURIComponent(row.dataset.heroPick)); // the same hero keeps its settings
+}
+function heroPickKey(e) {
+  const box = $("optHeroes"), open = box.matches(":popover-open"), row = box.querySelector("[aria-selected]");
+  if (/^Arrow(Up|Down)$/.test(e.key)) {
+    e.preventDefault();
+    const next = row && (e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling);
+    if (!open) openHeroPick(); else if (next) markHero(next);
+  } else if (e.key === "Enter" && open && row) pickHero(row);
+  else if (e.key === "Escape" && open) { closeHeroPick(); e.target.select(); }
 }
 
 // A list to add one hero, or every hero that wears six pieces.
@@ -2181,6 +2222,7 @@ $("search").addEventListener("input", (e) => { state.search = e.target.value; re
 $("onlyTodo").addEventListener("change", (e) => { state.onlyTodo = e.target.checked; store("onlyTodo", state.onlyTodo); renderList(); });
 $("detail").addEventListener("input", (e) => {
   if (e.target.id === "rankSearch") { state.rankSearch = e.target.value; renderRanks(); }
+  else if (e.target.id === "optHero") openHeroPick(true);
   else if (e.target.id === "widthInput") {
     const w = parseInt(e.target.value, 10);
     if (w >= 1 && w <= 20) { state.width = w; store("width", w); }
@@ -2239,7 +2281,6 @@ $("detail").addEventListener("change", async (e) => {
     const added = hero && rankHeroes().find((h) => h.key === hero.key);
     return added ? pickRank(added.key) : render();
   }
-  if (e.target.id === "optHero") return go("#/optimize/" + encodeURIComponent(e.target.value));
   if (e.target.dataset && e.target.dataset.rank) {
     const rank = parseInt(e.target.value, 10);
     e.target.defaultValue = e.target.value; // done typing
@@ -2289,6 +2330,8 @@ $("detail").addEventListener("change", async (e) => {
   }
 });
 $("detail").addEventListener("click", (e) => {
+  if (e.target.id === "optHero" && !$("optHeroes").matches(":popover-open")) { openHeroPick(); return setTimeout(() => e.target.select()); } // later: a click on selected text puts the cursor there
+  if (e.target.closest("[data-hero-pick]")) return pickHero(e.target.closest("[data-hero-pick]"));
   if (state.route.page === "settings" && packTarget(e)) return packClick(packTarget(e));
   if (START_BUTTONS.includes(e.target.id)) {
     if (state.starting) return;
@@ -2363,7 +2406,7 @@ $("detail").addEventListener("click", (e) => {
     return renderFleet();
   }
   const add = e.target.closest("button[data-add-hero]");
-  if (add) { add.disabled = true; return load("/api/settings", { addHero: add.dataset.addHero ? { unitId: add.dataset.addHero } : { all: true } }).then(render); }
+  if (add) { add.disabled = true; return load("/api/settings", { addHero: add.dataset.addHero ? { unitId: add.dataset.addHero } : { all: true } }).then(() => { if ($("optOutside")) $("optOutside").shown = null; render(); }); } // the button is off: draw it again, also when it failed
   if (e.target.dataset.removeHero) {
     const hero = state.overview.heroes.find((h) => h.key === e.target.dataset.removeHero);
     if (confirm(`Take ${hero.displayName} off the plan, with its planned build, setup and saved builds?`)) load("/api/settings", { removeHero: { heroId: hero.heroId } });
@@ -2401,10 +2444,13 @@ $("detail").addEventListener("click", (e) => {
   const n = e.target.closest("button[data-new]");
   if (n) return moveTo({ toNewHeroName: n.dataset.new });
 });
+$("detail").addEventListener("mousedown", (e) => { if (e.target.closest("#optHeroes")) e.preventDefault(); }); // the field keeps the focus
 $("detail").addEventListener("focusout", (e) => {
+  if (e.target.id === "optHero" && e.target.isConnected) return closeHeroPick();
   if (e.target.id === "nicknameInput" && state.renaming) { state.renaming = null; setTimeout(render); }
 });
 $("detail").addEventListener("keydown", (e) => {
+  if (e.target.id === "optHero") return heroPickKey(e);
   const build = e.target.closest("[data-opt-pick]");
   if (build && /^Arrow(Up|Down)$/.test(e.key)) { // through the builds found, the planned one first
     const rows = [...document.querySelectorAll("[data-opt-pick]")], to = rows[rows.indexOf(build) + (e.key === "ArrowDown" ? 1 : -1)];
