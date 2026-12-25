@@ -411,7 +411,7 @@ function useBlock(b) {
 function renderBuilds() {
   const o = opt, r = o.result, box = $("builds");
   const problem = o.error ? `<p class="run bad" role="alert">${esc(o.error)}</p>` : "";
-  const searching = `<p class="muted" role="status">Searching…</p><button type="button" id="cancel" ${o.cancelled ? "disabled" : ""}>Cancel</button>`;
+  const searching = `<p class="muted" role="status">Searching…</p>`;
   if (!r || !o.form) { // Reset: the filters come first
     box.innerHTML = o.busy ? searching : `${problem}${o.form ? "" : `<button type="button" id="again">Try again</button>`}`;
     return;
@@ -419,8 +419,8 @@ function renderBuilds() {
   const old = box.querySelector(".scroll"), at = old ? [old.scrollLeft, old.scrollTop] : [0, 0];
   $("filterReset").textContent = r.fromFribbels ? "Fribbels' search" : "Clear filters";
   const builds = r.builds || [], list = o.list = [...(r.current ? [[`Planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6)` : ""}`, r.current]] : []), ...r.saved.map((b) => ["★ " + b.name, b]), ...builds.map((b, n) => [`Build ${n + 1}`, b])];
-  const note = o.error ? "" : !builds.length && !r.complete ? `No build found yet. ${stoppedText(o)}` : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
-    : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, out of ${permutations(r)} permutations (${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items).${r.complete ? "" : ` ${stoppedText(o)}`}`;
+  const note = o.error ? "" : !builds.length && !r.complete ? `No build found yet. ${stoppedText(r)}` : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
+    : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, out of ${permutations(r)} permutations (${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items).${r.complete ? "" : ` ${stoppedText(r)}`}`;
   box.innerHTML = `${problem}${o.busy ? searching : note ? `<p class="muted" role="status">${note}${r.savedGone.length ? ` ${r.savedGone.length} saved build${r.savedGone.length === 1 ? "" : "s"} can't be used here.` : ""}</p>` : ""}${buildTable(list)}`;
   if (o.drawn === r) $("builds").querySelector(".scroll")?.scrollTo(...at);
   o.drawn = r;
@@ -463,7 +463,6 @@ function buildTable(list) {
 }
 $("builds").addEventListener("click", (e) => {
   if (e.target.id === "use") return useBuild(opt.list[opt.pick][1]);
-  if (e.target.id === "cancel") { e.target.disabled = true; return cancelSearch(opt); }
   if (e.target.id === "again") return search(opt.hero, storedForm(opt.hero));
   const row = e.target.closest("[data-pick]");
   if (!row) return;

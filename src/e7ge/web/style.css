@@ -558,7 +558,6 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .tick { display: flex; align-items: center; gap: 8px; padding: 2px 6px; border-radius: 4px; font-size: 13px; line-height: 20px; cursor: pointer; }
 .tick:hover { background: var(--border); }
 .tick input { margin: 0; width: 15px; height: 15px; flex: none; accent-color: var(--accent); }
-#optCancel { margin-left: 6px; padding: 0 12px; font-size: 13px; line-height: 20px; border-color: var(--accent); animation: arrive .15s .25s backwards; } /* most searches end before it shows */
 #optBuilds > .opt-results { flex: 1 1 0; min-height: 190px; max-height: none; margin: 0; }
 #optBuilds .reforge-table :is(th, td) { padding: 3px 6px; }
 @media (max-width: 1640px) { /* every column fits from about 1360 px on */
