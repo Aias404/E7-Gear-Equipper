@@ -127,6 +127,7 @@ class Request:
     forced_count: int = 1  # ...must have at least this many of them, main stat included
     keep_current: bool = False  # keep the pieces the hero has planned, search the other slots
     sort: str = "spd"  # the stat or rating to maximize
+    then: list[str] = field(default_factory=list)  # the same for builds with an equal `sort`, then an equal `then[0]`, ...
     mods: int = 0  # how many pieces may get a substat modification
     gem: str = "mid"  # the roll to count on, see GEM_ROLLS
     mod_rolls: int = 2  # only swap substats rolled at most this often: the more rolls, the more a swap loses
@@ -195,7 +196,8 @@ class Request:
                 forced_count=number(d.get("forced_count")) or 1,  # not in searches the page stored before
                 **{k: bool(d[k]) for k in ("reforge", "locked", "equipped", "lower_ranked_only", "keep_current")},
                 sort=known([d["sort"]], STATS + RATINGS, "stat")[0],
-                # Not in forms the page stored before there were modifications.
+                # Not in forms the page stored before there were these.
+                then=known(d.get("then") or [], STATS + RATINGS, "stat"),
                 mods=number(d.get("mods")) or 0, gem=known([d.get("gem", "mid")], GEM_ROLLS, "gem roll")[0],
                 mod_rolls=number(d.get("mod_rolls", 2)), mod_to=known(d.get("mod_to", []), GEM, "substat"),
                 mod_keep=known(d.get("mod_keep", []), GEM, "substat"))
@@ -474,22 +476,35 @@ class Result:
 
 def search(save: Save, hero_id: str, status: dict, req: Request, keep: int = 100,
            seconds: float | None = None, stop: threading.Event | None = None) -> Result:
-    """The `keep` best builds by `req.sort` for one hero. `status`: see `Unit`. With modifications, every six items
-    are in it once, with the swaps that make them best (`mods`, see `swaps`; `stats` count them). Out of time or `stop`
-    set: the best builds found so far."""
+    """The `keep` best builds by `req.sort` (equal ones by `req.then`) for one hero. `status`: see `Unit`. With
+    modifications, every six items are in it once, with the swaps that make them best (`mods`, see `swaps`; `stats`
+    count them). Out of time or `stop` set: the best builds found so far."""
     hero = next(h for h in save.heroes if h.id == hero_id)
     unit = Unit(status, hero.raw)
     for name in SKILLS:
-        if name not in unit.skills and (req.sort == name or req.limits.get(name, (None,))[0] is not None):
+        if name not in unit.skills and (name in (req.sort, *req.then) or req.limits.get(name, (None,))[0] is not None):
             raise ValueError(f"{hero.name}'s {name.upper()} deals no damage, so no build can be picked by it.")
     pool = candidates(save, hero_id, unit, req)
     found = _Search(unit, pool, req, keep)
-    best, complete = found.run(None if seconds is None else time.monotonic() + seconds, stop)
+    deadline = None if seconds is None else time.monotonic() + seconds
+    best, complete = found.run(deadline, stop)
     builds = []
     for row in best:
         items = [pool[s][base[k]] for s, base, k in zip(GEAR_SLOTS, found.base, row)]
         mods = {i.id: swap for i, all_swaps, k in zip(items, found.swaps, row) if (swap := all_swaps[k])}
         builds.append(_described(unit, items, mods, req))
+    if req.then and complete and len(best) == keep:
+        # More builds can be as good as the last one than there was room for: search those by the next stat.
+        last = int(found.scores[-1])
+        equal = replace(req, sort=req.then[0], then=req.then[1:], limits={**req.limits, req.sort: (last, last)})
+        rest = search(save, hero_id, status, equal, keep, None if deadline is None else deadline - time.monotonic(), stop)
+
+        def order(b):
+            return *(-b["stats"][n] for n in (req.sort, *req.then)), len(b["mods"])
+        once = {}  # both searches can find the same six items
+        for b in sorted(builds + rest.builds, key=order):
+            once.setdefault(tuple(i.id for i in b["items"]), b)
+        builds, complete = list(once.values())[:keep], rest.complete
     return Result(builds, complete, {s: len(p) for s, p in pool.items()})
 
 
@@ -500,8 +515,8 @@ def _described(unit: Unit, items: list[Item], mods: dict, req: Request) -> dict:
     now = stats(mods)
     for n in list(mods):
         fewer = stats({k: v for k, v in mods.items() if k != n})
-        if fewer[req.sort] >= now[req.sort] and all((lo is None or fewer[k] >= lo) and (hi is None or fewer[k] <= hi)
-                                                    for k, (lo, hi) in req.limits.items()):
+        if all(fewer[k] >= now[k] for k in (req.sort, *req.then)) and all(
+                (lo is None or fewer[k] >= lo) and (hi is None or fewer[k] <= hi) for k, (lo, hi) in req.limits.items()):
             del mods[n]
             now = fewer
     return {"items": items, "stats": now, "mods": mods}
@@ -528,6 +543,7 @@ class _Search:
         self.band, self.other = _ALL, None  # see `bands`
         self.best = np.zeros((0, 6), int)
         self.scores = np.zeros(0)
+        self.ties = np.zeros((0, len(req.then)))  # the stats of `req.then`
         if req.mods:
             for n, s in enumerate(GEAR_SLOTS):
                 self.add_swaps(n, pool[s])
@@ -537,7 +553,8 @@ class _Search:
         """A row for every swap of every item, except those another row of the same item makes pointless: one that is
         at least as good in every stat the search looks at, without a swap where this one needs one."""
         used, capped = np.zeros(8, bool), np.zeros(8, bool)
-        for names, stats in ((self.req.sort, *(n for n, _ in self.lows)), used), ([n for n, _ in self.highs], capped):
+        wanted = (self.req.sort, *self.req.then, *(n for n, _ in self.lows))
+        for names, stats in (wanted, used), ([n for n, _ in self.highs], capped):
             for n in names:
                 stats |= self.uses(n)
         used |= capped
@@ -986,13 +1003,15 @@ class _Search:
             ok &= measure(n, stat, factor, self.unit.skills) <= hi
         if not ok.any():
             return
+        ties = np.array([measure(n, stat, factor, self.unit.skills)[ok] for n in self.req.then]).reshape(-1, ok.sum()).T
         ids, score = np.concatenate([self.best, ids[ok]]), np.concatenate([self.scores, score[ok]])
+        ties = np.concatenate([self.ties, ties])
         swaps = sum(c[k] for c, k in zip(self.changes, ids.T))
-        order = np.lexsort((*ids.T[::-1], swaps, -score))
+        order = np.lexsort((*ids.T[::-1], swaps, *-ties.T[::-1], -score))
         # Every six items once, with their best swaps.
         first = np.unique(np.column_stack([b[k] for b, k in zip(self.base, ids[order].T)]), axis=0, return_index=True)[1]
         order = order[np.sort(first)[:self.keep]]
-        self.best, self.scores = ids[order], score[order]
+        self.best, self.scores, self.ties = ids[order], score[order], ties[order]
         self.update_need()
 
 
