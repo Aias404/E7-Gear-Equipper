@@ -284,7 +284,6 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     if not scan:
         names = {e["unitId"]: e["displayName"] for e in entries if e["unitId"]}
 
-    # Which optimizer heroes could be linked to which units (for the link picker).
     same_name_units = defaultdict(list)
     for u in units:
         same_name_units[u["name"]].append(u["unitId"])
@@ -331,10 +330,6 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         counts = Counter(s["status"] for s in slots)
         planned = [s["item"] for s in slots if s["item"]]
         worn_now = [s["current"] for s in slots if s["current"]]
-        link_options = []
-        if scan and save:
-            # Optimizer heroes this unit could be linked to: same name first, then all others.
-            link_options = [{"heroId": h.id, "name": h.name} for h in opt_heroes if h.name == e["name"]]
         heroes_out.append({
             "key": e["key"],
             "unitId": uid,
@@ -359,7 +354,6 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "skills": sorted((info.get("status") or {}).get("skills") or {}),  # the ones that deal damage
             "setup": setups.summary(hero.raw, info) if hero else None,
-            "linkOptions": link_options,
             "createdHere": e["heroId"] in created_ids,
             "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),
             "movedTo": move_info.get(e["heroId"], {}).get("movedTo"),

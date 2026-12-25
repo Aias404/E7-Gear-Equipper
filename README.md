@@ -4,7 +4,7 @@ A Windows app for **Epic Seven** (Steam client) that puts the gear planned for y
 
 > **Warning:** automating the game breaks Epic Seven's terms of service and can get your account banned. Only **Equip**, **↩ Undo** and **Equip several heroes** click in the game. Everything else only reads.
 
-![A hero's page: the planned gear, where to find each piece, and the Equip button](docs/images/hero-page.png)
+![A hero's page: its stats with the planned gear on, the six pieces, and the Equip button](docs/images/hero-page.png)
 
 In the app itself you also see the game's own pictures: your heroes on cards, and the chosen hero moving next to its gear. They belong to the game, so the pictures here leave them out.
 
@@ -21,7 +21,7 @@ The first time the app reads the game screen, it downloads a small text recognit
 1. **Start the app.** Download `E7GearEquipper.exe` from the [latest release](https://github.com/Aias404/E7-Gear-Equipper/releases/latest) and double-click it. Nothing to install. If Windows warns about it: **More info → Run anyway**.
 2. **Load your gear.** Keep the app open and start Epic Seven. Once you reach the lobby, the app reads all your gear and heroes by itself.
 3. **Make your builds.** Find a hero a build on the **Optimizer** tab. Or make builds in Fribbels and click **Equip** on them there; the app picks up Fribbels' save within a few seconds.
-4. **Pick a hero** in the app. Heroes with work to do show a **gold number**: how many pieces are still to equip. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
+4. **Pick a hero** in the app. Its page shows the stats it has with the planned gear on, next to the six pieces. Click a piece for its substats and where to find it in the game; a hero's picture on a piece means that hero wears it now. Heroes with work to do show a **gold number**: how many pieces are still to equip. The six small squares are the gear slots: green is on, gold is still to equip, an orange ring can't be equipped yet (in storage or not in your gear).
 5. **Equip.** Have the game open on any screen (the lobby, the hero list or a Manage Equipment screen). In the app, press **Equip** and let go of the mouse. The app finds the hero with the game's Search, picks each planned piece, checks its stats, presses **Change** and says *Finished: 6 of 6*. (**Guide me** still needs the hero's Manage Equipment screen open.)
 
 **To stop**, press **F12** or move the mouse. **▶ Resume** goes on from where it stopped. **↩ Undo** puts back what the hero wore before.
@@ -52,7 +52,7 @@ The **Equip several** tab lists every hero with gear to put on. Untick the ones 
   - Ranks, setups and saved builds go into Fribbels with the next **Export to Fribbels**.
 - **Optimizer** tab, **Several heroes**: finds the best build for a whole list of heroes in one go. Tick the heroes and press **Search**. The hero with the highest rank chooses first, and the gear one hero gets is left alone by the next. Each hero uses the filters of your last search under **Find a build**, or else in Fribbels; **Best by** picks the stat that decides (search again after changing it). With **Modify** on in a hero's filters, its build can count on modifications here too. The table shows what each hero gains, and below it who loses gear. Nothing changes until you press **Use these builds**: then the builds are planned and **Equip several heroes** opens with those heroes ticked. A hero no build fits keeps the gear it had planned, except pieces a higher hero took.
 - **Move build** (tab on a hero's page): gives a build to another hero. Then **Export to Fribbels** on the Sync tab and, in Fribbels, **Importer → Save / Load optimizer data → Load data** to load `e7ge-export.json`.
-- **Keep worn** (on a gear card) / **Keep worn gear** (hero page): you changed a hero's gear in the game and want to keep it. The piece the hero wears now becomes its planned piece, so **Equip** leaves it on. If Fribbels had planned that piece for another hero, it comes off that hero's plan. **Undo** goes back to Fribbels' piece. **Export to Fribbels** (as above) writes the kept pieces into Fribbels' builds, even gear Fribbels doesn't have yet.
+- **Keep worn** (click a piece) / **Keep worn gear** (hero page): you changed a hero's gear in the game and want to keep it. The piece the hero wears now becomes its planned piece, so **Equip** leaves it on. If Fribbels had planned that piece for another hero, it comes off that hero's plan. **Undo** goes back to Fribbels' piece. **Export to Fribbels** (as above) writes the kept pieces into Fribbels' builds, even gear Fribbels doesn't have yet.
 - **Read the Secret Shop** (Settings → Game): open the Secret Shop in the game first. Shows your gold and skystones and each whole row on screen: item, price, sold or not, and whether it's a Covenant Bookmarks (184,000 gold) or Mystic Medals (280,000) deal. It also reads the Buy and Refresh dialogs. It only looks.
 - **Secret Shop** tab: set a skystone budget (3 per refresh), tick what to buy (Covenant Bookmarks and Mystic Medals; Friendship Points if you want them) and press **Open game and refresh**. It works from any screen: if Epic Seven is closed the app starts it through Steam, gets past the title screen, closes STOVE's ad windows and the login popups, and opens the Secret Shop from the lobby. Then it buys the ticked items on screen, scrolls down for the rest, refreshes and repeats until the budget is spent, fewer than 3 skystones are left or the gold runs out. It only presses the shop's own Buy and Refresh dialogs and stops on anything else. F12 or moving the mouse stops it; **▶ Resume** goes on. The page adds up every run and shows what the drop rates would give.
 - **From your phone** (Settings → **Phone**): equip heroes, find a build and refresh the Secret Shop from anywhere. Install the free [Tailscale](https://tailscale.com/download) on the PC and the phone, sign in to both with the same account, press **Turn on** (the first time Tailscale asks for your OK on its website), then open the address it shows on your phone and add it to the home screen. **Equip heroes** lists every hero with gear to change: tick the ones you want and press **Open game and equip**. The app opens Epic Seven if it's closed, waits until your gear is loaded and equips them one by one; **Stop** and **Resume** work from the phone too. **Find a build** lists the heroes in your plan: tap one, set the filters, and the PC searches its best builds; the builds stand in a table (swipe it sideways for more stats); tap one to see its gear below, who wears it and whose build it comes off, and press **Use this build**, then **Open game and equip**. The filters start from the hero's last search in Fribbels, and the phone keeps its own (what you set on the PC stays there). Only your own Tailscale devices can open the page, and it can only do these three things (Undo is on the PC). The PC must be on, awake and unlocked with the app open; tick **Start the app with Windows** so it always is. If you rename the PC in Tailscale, turn **Phone** off and on again.
@@ -78,22 +78,20 @@ The app updates itself. Press **Restart to update** or **Update to v…** in the
 
 ## Troubleshooting
 
-**I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. You can rename each one to whatever you like: open **Nickname and optimizer build** under its gear, type a name in the **Nickname** box and press Enter (for example *Aki speed* and *Aki tank*). The nickname replaces the whole name (*Aki #1*) everywhere in the app; clear the box to go back. If a build landed on the wrong copy, open the copy that should have it and pick the right Fribbels hero in its **Optimizer build** list. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you link it to a build yourself this way.
-
-Both Fribbels builds show with the same name in that list. Pick one and look at the planned gear: if it's the other build, pick the other entry. Then open the other copy and check it still has its build; if not, pick it there too.
+**I own two copies of a hero.** They show as *Aki #1* and *Aki #2*. You can rename each one to whatever you like: click the pencil next to its name, type a name and press Enter (for example *Aki speed* and *Aki tank*). The nickname replaces the whole name (*Aki #1*) everywhere in the app; clear it to go back. If a build landed on the wrong copy, open the copy that has it, go to **Move build** and pick the other one. If both have a build, they swap. A spare copy that was never levelled (plain stars, max level 50) is never equipped, unless you give it a build yourself this way.
 
 **I added a hero in Fribbels and the app doesn't use its build.** Fribbels' importer keeps one hero per name, so a second copy you add by hand in Fribbels isn't tied to anything in the game. The app shows it as a separate hero marked **not in scan**, while the copy you own in the game has no build. To fix it:
 
-1. Type the hero's name in the search box at the top left and open the copy that should get the build (here *Zio #2*).
-2. Open **Nickname and optimizer build** under its gear, and in the **Optimizer build** list pick the hero you added in Fribbels. Both Fribbels builds have the same name there (*Zio (optimizer)*): if the planned gear is the other copy's build, pick the other entry.
+1. Type the hero's name in the search box at the top left and open the one marked **not in scan**.
+2. Go to **Move build** and pick the copy that should get the build (here *Zio #2*).
 
-![The hero added in Fribbels shows as "not in scan"; Zio #2 has no build yet. Its Optimizer build list holds both Fribbels builds](docs/images/link-build.png)
+![The hero added in Fribbels shows as "not in scan"; its Move build tab gives the build to Zio #2](docs/images/link-build.png)
 
-The build now shows on that copy, the **not in scan** entry is gone, and **Equip** puts it on. Give the copy a **Nickname** too, so you can tell the two apart:
+The build now shows on that copy, the **not in scan** entry is gone, and **Equip** puts it on. Give the copy a nickname too, so you can tell the two apart:
 
-![After linking: Zio #2, renamed "Zio speed", has the build added in Fribbels](docs/images/nickname.png)
+![After that: Zio #2, renamed "Zio speed" with the pencil next to its name, has the build added in Fribbels](docs/images/nickname.png)
 
-**A hero has no build, or the build is on the wrong hero.** Same fix: pick the right Fribbels hero in that hero's **Optimizer build** list. Pick *no optimizer build* to unlink it.
+**The build is on the wrong hero.** Open the hero that has it, go to **Move build** and pick the right one.
 
 **A hero isn't done but shows no gold number.** Its build in Fribbels has fewer than 6 pieces. Those are left out of the counts and of Equip several heroes, but **Equip** on the hero's page still works.
 

@@ -19,7 +19,7 @@ const BADGE_TIP = {
   empty: "Fribbels' build has no item for this slot.",
 };
 const BADGE = {
-  equipped: "Already equipped", on_other_hero: "On another hero", in_inventory: "In inventory",
+  equipped: "Equipped", on_other_hero: "On another hero", in_inventory: "In inventory",
   in_storage: "In storage", not_scanned: "Not scanned", missing: "Not in scan", empty: "Nothing planned",
 };
 
@@ -40,6 +40,7 @@ const state = {
   scanPoll: null,
   auto: null, // last /api/auto/status
   route: { page: "hero", key: null },
+  renaming: null, // key of the hero whose name is a field now
   open: new Set(), // <details> the user opened (their data-open), kept through the page's redraws
   pick: { search: "", newSearch: "", elements: new Set(), roles: new Set() },
   gameHeroes: null,
@@ -287,11 +288,21 @@ function renderList() {
 }
 
 // ---- hero detail ----
+const statTip = (hero) => hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats";
 function statLine(hero) {
   const s = hero.stats || {};
   const parts = [["Atk", s.atk], ["HP", s.hp], ["Def", s.def], ["Spd", s.spd], ["CC", s.cr, "%"], ["CD", s.cd, "%"], ["Eff", s.eff, "%"], ["Res", s.res, "%"]];
   const shown = parts.filter(([, v]) => v !== null && v !== undefined);
-  return shown.length ? `<div class="hero-stats" title="${hero.ownStats ? "This build's stats, worked out by the app with the gear as it is now (not reforged yet)" : "The optimizer build's stats"}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
+  return shown.length ? `<div class="hero-stats" title="${statTip(hero)}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
+}
+
+// The Gear page's biggest part: the stats with the planned gear on, in the order of the game's own hero screen.
+const SHEET = [["Attack", "atk", "Atk"], ["Defense", "def", "Def"], ["Health", "hp", "HP"], ["Speed", "spd", "Spd"],
+  ["Crit chance", "cr", "CC", "%"], ["Crit damage", "cd", "CD", "%"], ["Effectiveness", "eff", "Eff", "%"], ["Effect resistance", "res", "Res", "%"]];
+function statSheet(hero) {
+  const s = hero.stats || {}, rows = SHEET.filter(([, k]) => typeof s[k] === "number").map(([label, k, short, unit]) =>
+    `<div><dt>${picture("stat", STAT_KEY[short])}${label}</dt><dd>${optNum(s[k])}${unit ? `<small>${unit}</small>` : ""}</dd></div>`);
+  return rows.length ? `<dl class="stat-sheet" title="${statTip(hero)}">${rows.join("")}</dl>` : "";
 }
 
 function miniGrid(index, width) {
@@ -345,12 +356,20 @@ function reforgeTag(item) {
   return ` <span class="tag reforge" title="Level 85 gear at +15: reforge it in game to raise every stat (it becomes level 90)">Reforge</span>`;
 }
 
+// The hero that has the piece on in the game now.
+const wearer = (item) => item.ingameId && state.overview.heroes.find((h) => h.slots.some((s) => s.current && s.current.ingameId === item.ingameId));
+// One piece as a short row; a click opens the rest: substats, where to find it, what's worn now.
 function slotCard(hero, slot) {
-  const head = (badge, cls) => `<div class="slot-head"><span class="slot-name">${icon("gear", slot.slot.toLowerCase(), slot.slot)}${esc(slot.slot)}</span><span class="badge ${cls}" title="${esc(BADGE_TIP[slot.status] || "")}">${badge}</span></div>`;
+  const row = (item, badge, cls) => `${item ? tile(item) : `<span class="tile none"></span>`}<span class="slot-text"><span class="slot-name">${icon("gear", slot.slot.toLowerCase(), "")}${esc(slot.slot)}${item ? `, ${esc(item.set)}` : ""}</span>
+    ${item ? `<span class="item-main" title="Main stat">${esc(item.main)}${slot.swap ? MODIFIED_ICON : ""}</span>` : ""}</span><span class="badge ${cls}" title="${esc(BADGE_TIP[slot.status] || "")}">${badge}</span>`;
+  const key = "slot:" + slot.slot;
+  const card = (cls, head, body) => `<details class="slot ${cls}" data-open="${key}" ${state.open.has(key) ? "open" : ""}><summary title="Click for this piece's substats and where to find it">${head}</summary>${body}</details>`;
+  const more = (item, sortBy) => `<div class="slot-about"><span class="rank ${rankClass(item.rank)}">${esc(item.rank || "")}</span>${scoreOf(item)}${item.locked ? " 🔒" : ""}${reforgeTag(item)}</div>
+    <ul class="subs">${item.substats.map((s) => substatLine(s, sortBy)).join("")}</ul>`;
   const item = slot.item, current = slot.current;
   if (!item) {
-    if (!current) return `<section class="slot bare">${head(hero.hasBuild ? BADGE.empty : "Empty", "empty")}</section>`;
-    return `<section class="slot">${head(hero.hasBuild ? BADGE.empty : "Wearing now", "current")}${itemBlock(current, null)}</section>`;
+    if (!current) return `<div class="slot bare">${row(null, hero.hasBuild ? BADGE.empty : "Empty", "empty")}</div>`;
+    return card("", row(current, hero.hasBuild ? BADGE.empty : "Wearing now", "current"), more(current, null));
   }
   const todo = TODO.has(slot.status);
   const done = todo && isDone(hero, slot);
@@ -363,20 +382,29 @@ function slotCard(hero, slot) {
   const swap = slot.swap ? `<div class="kept-note swap-note" title="The build you chose counts on this. Use a Greater or Epic modification gem on it in game, then load your gear again (Sync tab), so Equip knows the item's new stats."><span>Modify: ${esc(slot.swap.from)} → ${esc(slot.swap.to)}${MODIFIED_ICON}</span>
       <button type="button" data-unmod="${esc(item.ingameId)}" title="Leave this substat as it is, and don't show this again">Forget</button></div>` : "";
   const tick = todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done</label>` : "";
-  return `<section class="slot ${done ? "done" : ""}">${head(BADGE[slot.status] || esc(slot.status), esc(slot.status))}
-    <div class="slot-body">${itemBlock(item, sortBy)}${findBox(hero, slot)}</div>${swap}${kept}
-    ${todo ? `<div class="slot-foot">${now || "<span></span>"}${tick}</div>` : ""}</section>`;
+  const owner = slot.status === "on_other_hero" && wearer(item);
+  const badge = done ? "Done" : owner ? `<span role="img" aria-label="Worn by ${esc(owner.displayName)}" title="${esc(owner.displayName)} wears this now. Equipping it takes it off them.">${portrait(owner)}</span>` : BADGE[slot.status] || esc(slot.status);
+  return card(done ? "done" : "", row(item, badge, done ? "equipped" : esc(slot.status)),
+    `${more(item, sortBy)}${findBox(hero, slot)}${swap}${kept}${todo ? `<div class="slot-foot">${now || "<span></span>"}${tick}</div>` : ""}`);
 }
 
 // A slot whose worn piece can be kept as the build: something else than the plan is worn there.
 const keepable = (hero, slot) => !!(hero.heroId && hero.unitId && slot.item && slot.current && TODO.has(slot.status)
   && slot.current.ingameId !== slot.item.ingameId);
 
-function heroBand(hero, title) {
+function heroBand(hero, title, stats = statLine(hero)) {
   const planned = hero.slots.filter((s) => s.item).length, left = remaining(hero);
   const progress = !hero.hasBuild || !planned ? ""
     : `<div class="hero-progress">${slotPips(hero, true)}<span>${left ? `<b>${planned - left} of ${planned}</b> planned pieces on` : `<b>All ${planned}</b> planned pieces on`}</span></div>`;
-  return `<div class="hero-id">${face(hero, true)}<div class="hero-title">${title}</div>${statLine(hero)}${progress}</div>`;
+  return `<div class="hero-id">${face(hero, true)}<div class="hero-title">${title}</div>${stats}${progress}</div>`;
+}
+const PENCIL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5l.7-3L10.6 3a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2l-7.5 7.4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+// The hero's name; the pencil turns it into a field for a nickname (state.renaming: that hero's key).
+function heroName(hero, page) {
+  if (page !== "hero" || !hero.unitId || !state.overview.scan) return `<h1>${esc(hero.displayName)}</h1>`;
+  return state.renaming === hero.key
+    ? `<input id="nicknameInput" type="text" maxlength="40" aria-label="Nickname" placeholder="${esc(hero.name)}" value="${esc(hero.nickname || "")}" title="A name of your own for this hero. Enter saves, Esc leaves it as it was, empty goes back to ${esc(hero.name)}.">`
+    : `<h1>${esc(hero.displayName)}<button type="button" class="rename" data-rename aria-label="Nickname" title="Give this hero a name of your own, handy for telling two copies apart">${PENCIL}</button></h1>`;
 }
 // The top of a hero's pages: who it is, the planned build's stats, and tabs to its gear, the optimizer and Move build.
 function heroHead(hero, page) {
@@ -386,25 +414,11 @@ function heroHead(hero, page) {
   const tabs = [["hero", "Gear", "The planned gear, where to find it, and Equip"],
     (hero.heroId || hero.unitId) && ["optimize", "Optimize", "Search all your gear for the best build for this hero, like Fribbels' Optimizer tab, starting with the last search you did there"],
     hero.heroId && hero.assigned > 0 && !hero.movedTo && ["move", "Move build", "Give this hero's optimizer build to another hero (or one you don't have in Fribbels yet). Export to Fribbels afterwards to keep it there."]].filter(Boolean);
-  return `<header class="hero-head el-${esc(hero.element || "none")}">${heroBand(hero, `<h1>${esc(hero.displayName)}</h1><div class="hero-meta">${meta}</div>`)}
+  return `<header class="hero-head el-${esc(hero.element || "none")}">${heroBand(hero, `${heroName(hero, page)}<div class="hero-meta">${meta}</div>`, page === "hero" ? "" : undefined)}
     <nav class="hero-tabs" aria-label="${esc(hero.displayName)}">${tabs.map(([p, label, tip]) => `<a href="#/${p}/${encodeURIComponent(hero.key)}"${p === page ? ` aria-current="page"` : ""} title="${esc(tip)}">${label}</a>`).join("")}</nav></header>`;
 }
 
 const removeButton = (hero) => `<button type="button" data-remove-hero="${esc(hero.key)}" title="You added this hero to the plan in this app. Takes it off again, with its planned build, setup and saved builds. Nothing changes in the game.">Remove from plan</button>`;
-// Nickname and which Fribbels hero this is: rarely needed, so folded away under the gear.
-function heroDetails(hero) {
-  const parts = [];
-  if (hero.unitId && state.overview.scan) {
-    parts.push(`<label title="A name of your own for this hero, handy for telling two copies apart (Aki #1 / Aki #2). Press Enter to save.">Nickname <input id="nicknameInput" type="text" maxlength="40" placeholder="${esc(hero.name)}" value="${esc(hero.nickname || "")}"></label>`);
-  }
-  if (hero.unitId && state.overview.scan && (state.overview.savePath || hero.linkOptions.length)) {
-    const opts = [`<option value="">— no optimizer build —</option>`]
-      .concat(hero.linkOptions.map((o) => `<option value="${esc(o.heroId)}" ${o.heroId === hero.heroId ? "selected" : ""}>${esc(o.name)} (optimizer)</option>`));
-    parts.push(`<label title="Which Fribbels hero's build belongs to this hero in game. The app picks it by name; change it if it picked the wrong copy.">Optimizer build <select id="linkSelect">${opts.join("")}</select></label>`);
-  }
-  if (hero.createdHere) parts.push(removeButton(hero));
-  return parts.length ? `<details class="more" data-open="heroDetails" ${state.open.has("heroDetails") ? "open" : ""}><summary>Nickname and optimizer build</summary><div class="hero-details">${parts.join("")}</div></details>` : "";
-}
 function keepAllButton(hero) {
   const keep = hero.slots.filter((s) => keepable(hero, s));
   return keep.length ? `<button type="button" data-keep-all title="You changed gear in game and want to keep it: every slot where ${esc(hero.displayName)} wears something other than the plan (${esc(keep.map((s) => s.slot.toLowerCase()).join(", "))}) gets the worn piece as its planned piece, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn gear</button>` : "";
@@ -678,14 +692,18 @@ function renderDetail() {
   if (state.watch && state.watch.running && state.watch.key !== state.selected) stopWatch(); // another hero opened
   if (state.equip && state.equip.running && state.equip.key !== state.selected) stopEquip();
   if (!hero) { $("detail").innerHTML = GET_STARTED; return; }
+  if (state.renaming === hero.key && document.activeElement === $("nicknameInput")) return; // a redraw would lose what is typed
   let note = "";
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
   if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app${ov.savePath ? ` instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there` : ""}.</span><button type="button" data-unkeep="" title="Forget these pieces, so Fribbels' plan counts again (or nothing is planned, without one)">Undo</button></div>`;
-  if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, link it in that hero's <b>Optimizer build</b> list.</div>`;
+  if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, ${hero.assigned > 0 ? "" : "find it a build under <b>Optimize</b> first, then "}give this build to it under <b>Move build</b>.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">Nothing planned for this hero: showing what it wears now. Find it a build under <b>Optimize</b>.</div>`;
+  const row = document.activeElement?.closest("#detail details[data-open] > summary"); // keep the keyboard's place
   $("detail").innerHTML = `${heroHead(hero, "hero")}${note}${gameCheck(hero)}
-    <div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div>${heroDetails(hero)}`;
+    <div class="build">${statSheet(hero)}<div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div></div>`;
+  const again = row && document.querySelector(`#detail [data-open="${row.parentElement.dataset.open}"] > summary`);
+  if (again) again.focus({ preventScroll: true });
 }
 
 // Which parts show: the hero list only next to a hero's pages, the Sync page instead of #detail.
@@ -1404,7 +1422,7 @@ const savedLike = (b) => state.opt.result.saved.findIndex((s) => b.items.length 
 // Who has the piece on in the game right now (the plan can say something else).
 function wornBy(item) {
   if (!state.overview.scan) return ""; // without a gear load, which hero a game unit is would be a guess from the plan
-  const hero = item.ingameId && state.overview.heroes.find((h) => h.slots.some((s) => s.current && s.current.ingameId === item.ingameId));
+  const hero = wearer(item);
   if (hero) return `<div class="note worn-by" title="${esc(hero.displayName)} has this piece on in the game now, by your latest gear load">${portrait(hero)}<span>Worn by <b>${esc(hero.displayName)}</b></span></div>`;
   return !item.storage ? `<div class="note worn-by" title="This piece is in your inventory, by your latest gear load">Nobody wears it</div>` : "";
 }
@@ -1611,11 +1629,13 @@ function renderMove() {
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
   const card = (h) => {
     const tags = [];
-    if (!h.heroId) tags.push(`<span class="tag new" title="Fribbels doesn't have this hero yet; the export adds it">new in Fribbels</span>`);
+    const swap = sameHero(source, h) && source.unitId && h.assigned > 0;
+    if (swap) tags.push(`<span class="tag" title="Both are ${esc(h.name)}: each gets the other one's build">swaps builds</span>`);
+    else if (!h.heroId && !sameHero(source, h)) tags.push(`<span class="tag new" title="Fribbels doesn't have this hero yet; the export adds it">new in Fribbels</span>`);
     else if (h.createdHere) tags.push(`<span class="tag new">added here</span>`);
-    if (h.assigned > 0) tags.push(`<span class="tag build" title="This hero's own build is taken off the plan">replaces build</span>`);
+    if (h.assigned > 0 && !swap) tags.push(`<span class="tag build" title="This hero's own build is taken off the plan">replaces build</span>`);
     if (h.notScanned) tags.push(`<span class="tag">not in scan</span>`);
-    return `<button type="button" class="pick hero-card ${elClass(h)}" data-target="${esc(h.key)}" title="Give ${esc(source.displayName)}'s build to ${esc(h.displayName)}${h.assigned > 0 ? ` (replaces ${esc(h.displayName)}'s own build)` : ""}">${face(h)}
+    return `<button type="button" class="pick hero-card ${elClass(h)}" data-target="${esc(h.key)}" title="Give ${esc(source.displayName)}'s build to ${esc(h.displayName)}${swap ? " and the other way round" : h.assigned > 0 ? ` (replaces ${esc(h.displayName)}'s own build)` : ""}">${face(h)}
       <span class="who"><span class="name">${esc(h.displayName)}</span>
       <span class="sub">${icon("element", h.element, ELEMENT_LABEL[h.element])}${icon("class", h.role, ROLE_LABEL[h.role])}${h.stars ? h.stars + "★" : ""} ${tags.join(" ")}</span></span></button>`;
   };
@@ -1648,6 +1668,18 @@ function rerenderMoveKeepingFocus() {
   const pos = active && document.activeElement.selectionStart;
   renderMove();
   if (active && $(active)) { $(active).focus(); if (pos !== undefined && pos !== null) $(active).setSelectionRange(pos, pos); }
+}
+// Another copy of the same hero in game: Fribbels' builds of it are all named alike, so only which copy each one
+// belongs to changes. Two copies that both have a build swap them.
+const sameHero = (source, target) => !!(state.overview.scan && target.unitId && target.name === source.name);
+async function linkCopy(source, target) {
+  try {
+    const data = await call("/api/settings", { link: { unitId: target.unitId, heroId: source.heroId, previousHeroId: target.heroId, previousUnitId: source.unitId } });
+    hideMessage();
+    // First the data: a source that wasn't in the scan has another key now, and setOverview then rewrites the address.
+    setOverview(data);
+    location.replace("#/hero/" + encodeURIComponent(target.key));
+  } catch (err) { showMessage(err.message); }
 }
 async function moveTo(body) {
   const source = state.overview.heroes.find((h) => h.key === state.route.key);
@@ -2085,10 +2117,10 @@ $("detail").addEventListener("submit", async (e) => {
   }
   if (path && e.target.id === "packPathForm") return installPack(() => call("/api/chibi/install", { path }));
 });
-$("detail").addEventListener("toggle", (e) => { // kept open through redraws; toggle doesn't bubble
-  const key = e.target.dataset.open;
-  if (key && e.target.isConnected) { if (e.target.open) state.open.add(key); else state.open.delete(key); }
-}, true);
+$("detail").addEventListener("click", (e) => { // kept open through redraws; toggle comes too late when one follows at once
+  const box = e.target.closest("summary") && e.target.closest("details[data-open]");
+  if (box) { if (box.open) state.open.delete(box.dataset.open); else state.open.add(box.dataset.open); }
+});
 $("detail").addEventListener("input", (e) => {
   const key = e.target.dataset && e.target.dataset.chibi;
   if (e.target.id === "enhGoal") $("enhGoalOut").textContent = e.target.value;
@@ -2163,9 +2195,9 @@ $("detail").addEventListener("change", async (e) => {
     setDone(hero, hero.slots.find((s) => s.slot === e.target.dataset.slot), e.target.checked);
     renderList(); renderDetail();
   } else if (e.target.id === "nicknameInput") {
-    await load("/api/settings", { nickname: { unitId: hero.unitId, name: e.target.value } });
-  } else if (e.target.id === "linkSelect") {
-    await load("/api/settings", { link: { unitId: hero.unitId, heroId: e.target.value || null, previousHeroId: hero.heroId } });
+    // Not the selected hero: with Back the field goes away after the page has moved on to another one.
+    const named = state.overview.heroes.find((h) => h.key === state.renaming);
+    if (named) await load("/api/settings", { nickname: { unitId: named.unitId, name: e.target.value } });
   }
 });
 $("detail").addEventListener("click", (e) => {
@@ -2257,6 +2289,11 @@ $("detail").addEventListener("click", (e) => {
     const hero = selectedHero();
     return load("/api/settings", { undoKeep: { heroId: hero.heroId, slot: unkeep.dataset.unkeep || null } });
   }
+  if (e.target.closest("[data-rename]")) {
+    state.renaming = state.selected;
+    renderDetail();
+    return $("nicknameInput").select();
+  }
   const undo = e.target.closest("button[data-undo]");
   if (undo) return load("/api/settings", { undoMove: { heroId: undo.dataset.undo } });
   const f = e.target.closest("button[data-pick]");
@@ -2268,13 +2305,21 @@ $("detail").addEventListener("click", (e) => {
   const t = e.target.closest("button[data-target]");
   if (t) {
     const target = state.overview.heroes.find((h) => h.key === t.dataset.target);
+    const source = state.overview.heroes.find((h) => h.key === state.route.key);
+    if (sameHero(source, target)) return linkCopy(source, target);
     return moveTo(target.heroId ? { toHeroId: target.heroId } : { toUnitId: target.unitId });
   }
   const n = e.target.closest("button[data-new]");
   if (n) return moveTo({ toNewHeroName: n.dataset.new });
 });
+$("detail").addEventListener("focusout", (e) => {
+  if (e.target.id === "nicknameInput" && state.renaming) { state.renaming = null; setTimeout(render); }
+});
 $("detail").addEventListener("keydown", (e) => {
-  if (e.target.id === "nicknameInput" && e.key === "Enter") e.target.blur();
+  if (e.target.id === "nicknameInput" && (e.key === "Enter" || e.key === "Escape")) {
+    if (e.key === "Escape") e.target.value = e.target.defaultValue; // as it was: nothing to save
+    e.target.blur();
+  }
   if (e.target.id === "packDrop" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); if (!state.packBusy) $("packFolderInput").click(); }
 });
 $("fileInput").addEventListener("change", async (e) => {
