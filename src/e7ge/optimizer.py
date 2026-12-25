@@ -461,14 +461,15 @@ _NONE = -1e9  # fills up a half-empty leaf: never good enough
 @dataclass
 class Result:
     builds: list[dict]  # best first: {"items": [Item per slot], "stats": {stat or rating: value}, "mods": {item ID: swap}}
-    complete: bool  # False = stopped by the time limit, there may be better builds
+    complete: bool  # False = out of time or stopped, there may be better builds
     candidates: dict[str, int]  # slot -> items searched
 
 
 def search(save: Save, hero_id: str, status: dict, req: Request, keep: int = 100,
-           seconds: float | None = None) -> Result:
+           seconds: float | None = None, stop: threading.Event | None = None) -> Result:
     """The `keep` best builds by `req.sort` for one hero. `status`: see `Unit`. With modifications, every six items
-    are in it once, with the swaps that make them best (`mods`, see `swaps`; `stats` count them)."""
+    are in it once, with the swaps that make them best (`mods`, see `swaps`; `stats` count them). Out of time or `stop`
+    set: the best builds found so far."""
     hero = next(h for h in save.heroes if h.id == hero_id)
     unit = Unit(status, hero.raw)
     for name in SKILLS:
@@ -476,7 +477,7 @@ def search(save: Save, hero_id: str, status: dict, req: Request, keep: int = 100
             raise ValueError(f"{hero.name}'s {name.upper()} deals no damage, so no build can be picked by it.")
     pool = candidates(save, hero_id, unit, req)
     found = _Search(unit, pool, req, keep)
-    best, complete = found.run(None if seconds is None else time.monotonic() + seconds)
+    best, complete = found.run(None if seconds is None else time.monotonic() + seconds, stop)
     builds = []
     for row in best:
         items = [pool[s][base[k]] for s, base, k in zip(GEAR_SLOTS, found.base, row)]
@@ -575,8 +576,8 @@ class _Search:
     def bar(self) -> float:
         return self.scores[-1] if len(self.scores) >= self.keep else -1
 
-    def run(self, deadline: float | None):
-        self.deadline = deadline
+    def run(self, deadline: float | None, stop: threading.Event | None = None):
+        self.deadline, self.stop = deadline, stop
         if min(self.sizes):
             self.pairs()
             if not len(self.left):  # the gear can't make the asked sets
@@ -601,7 +602,7 @@ class _Search:
         return self.bar > (0 if self.goal is None else 1.1 * self.aim if self.req.sort in RATINGS else np.inf)
 
     def late(self) -> bool:
-        return self.deadline is not None and time.monotonic() > self.deadline
+        return (self.deadline is not None and time.monotonic() > self.deadline) or (self.stop is not None and self.stop.is_set())
 
     # -- sets --
 
@@ -872,7 +873,8 @@ class _Search:
             for t in threads:
                 t.start()
             for t in threads:
-                t.join(None if self.deadline is None else max(0, self.deadline - time.monotonic()))
+                while t.is_alive() and not self.late():
+                    t.join(0.05)
             late = self.late()
             if late:
                 stop.value = 1

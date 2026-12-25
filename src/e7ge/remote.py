@@ -22,7 +22,7 @@ GET = {"/", "/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/api/shop/
        "/api/fleet/heroes", "/shared.js", "/api/optimize/heroes"}
 ICONS = re.compile(r"/icons/(banner|hero|set)/[\w.%-]+\.png")  # game pictures, from fixed addresses
 POST = {f"/api/{run}/{what}" for run in ("shop", "fleet") for what in ("start", "stop", "resume")}
-POST |= {"/api/optimize", "/api/optimize/use"}
+POST |= {"/api/optimize", "/api/optimize/cancel", "/api/optimize/use"}
 
 
 def allowed(settings: dict, headers, method: str, path: str) -> bool:

@@ -114,7 +114,7 @@ def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):
         {**hero, "slots": [{"current": {"ingameId": "7", "name": "x"}}, {"current": None}]}]})
     assert json.loads(ask(base, "/api/optimize/heroes", PHONE)[1]) == {
         "loaded": True, "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
-    monkeypatch.setattr(state, "optimize", lambda hero_id, form: {"heroId": hero_id, "form": form})
+    monkeypatch.setattr(state, "optimize", lambda hero_id, form, search, search_id: {"heroId": hero_id, "form": form})
     assert json.loads(ask(base, "/api/optimize", PHONE, {"heroId": "a", "form": None})[1]) == {"heroId": "a", "form": None}
 
 

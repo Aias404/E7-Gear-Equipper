@@ -187,6 +187,20 @@ def test_the_form_can_be_wrong(app):
     assert app("/api/optimize", {"heroId": "kise", "form": old})[1]["builds"]
 
 
+def test_the_settings_come_without_a_search_and_a_search_can_be_stopped(app, monkeypatch):
+    first = app("/api/optimize", {"heroId": "kise", "form": None, "search": False})[1]
+    whole = app("/api/optimize", {"heroId": "kise", "form": None})[1]
+    assert first["form"] == whole["form"] and "builds" not in first
+
+    def search(*args, stop, **kwargs):  # goes on until the page's Cancel
+        assert app("/api/optimize/cancel", {"id": "another"})[0] == 200 and not stop.is_set()
+        assert app("/api/optimize/cancel", {"id": "mine"})[0] == 200 and stop.is_set()
+        return opt.Result([], False, {})
+    monkeypatch.setattr(opt, "search", search)
+    got = app("/api/optimize", {"heroId": "kise", "form": first["form"], "id": "mine"})[1]
+    assert got["complete"] is False and not app.state._searches
+
+
 def test_every_piece_has_the_forced_substats(app):
     form = asdict(opt.Request(forced={"HealthPercent": 10, "Speed": None}, forced_count=2, lower_ranked_only=False))
     got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
