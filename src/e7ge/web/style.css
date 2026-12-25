@@ -302,6 +302,8 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .now, .kept-note { display: flex; gap: 4px 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .now button, .kept-note button { padding: 1px 9px; font-size: 13px; }
 .kept-note { color: var(--ok); }
+.swap-note { color: var(--mod); }
+.subs li s { color: var(--muted); }
 .done-toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 @container (max-width: 400px) {
   .slot-body { grid-template-columns: auto minmax(0, 1fr); }
@@ -376,6 +378,22 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .reforge-table .rf-hide { font-size: 12px; padding: 2px 8px; opacity: 0; }
 .reforge-table tr:hover .rf-hide, .reforge-table tr.rf-off .rf-hide, .rf-hide:focus { opacity: 1; }
 .rf-more { margin-top: 12px; }
+.rf-main b { display: block; font-weight: 600; color: var(--text); white-space: nowrap; }
+.score { margin-left: 8px; font: 500 14px var(--narrow); color: var(--muted); font-feature-settings: "tnum"; white-space: nowrap; }
+
+/* ---- gear to enhance ---- */
+.enh-table tbody tr:not([data-hero]) { cursor: default; }
+.enh-table .num { font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
+.enh-piece { max-width: calc(100% - 50px); display: inline-grid; vertical-align: middle; margin-left: 10px; font: 14px/1.35 var(--narrow); }
+.enh-subs span, .enh-hits span { display: inline-block; margin-right: 12px; white-space: nowrap; font: 14px var(--narrow); }
+.enh-subs span { color: var(--muted); }
+.enh-subs .useful, .enh-hits b { color: var(--ok); }
+.tag.enh-enhance { background: rgba(79,191,127,.16); color: var(--ok); }
+.tag.enh-try { background: rgba(224,178,79,.16); color: var(--warn); }
+.tag.enh-stop { color: var(--muted); }
+.enh-table .rf-cell { min-width: 210px; }
+#enhGoal { vertical-align: middle; width: 200px; }
+#enhGoalOut { display: inline-block; min-width: 28px; font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
 
 /* ---- Optimizer: rank and setup, one hero, several heroes ---- */
 .opt-tabs { margin: -12px 0 18px; border-bottom: 1px solid var(--border); }
@@ -431,7 +449,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 #optSave { display: flex; flex-wrap: wrap; gap: 6px; }
 .opt-saved .link { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .opt-results { max-height: 380px; overflow: auto; margin-bottom: 16px; }
-.opt-results .reforge-table :is(th, td) { padding: 4px 6px; white-space: nowrap; text-align: right; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
+.opt-results .reforge-table :is(th, td) { padding: 4px 5px; white-space: nowrap; text-align: right; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
 .opt-results thead { position: sticky; top: 0; background: var(--bg); }
 .opt-results :is(th[aria-sort=descending] button, td.by) { color: var(--accent); font-weight: 600; }
 .opt-results tbody tr.on { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }

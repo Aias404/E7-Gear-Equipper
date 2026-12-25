@@ -20,14 +20,14 @@ import os
 import threading
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from e7ge.overview import reforgeable
 from e7ge.save import Item, Save
-from e7ge.stats import GEAR_SLOTS, SET_NAMES
+from e7ge.stats import GEAR_SLOTS, NEVER_ON, REFORGE_GAIN, REFORGED_MAIN, SET_NAMES, SUBSTAT_TYPES
 
 STATS = ("atk", "hp", "def", "spd", "cr", "cd", "eff", "res")
 ATK, HP, DEF, SPD, CR, CD, EFF, RES = range(8)
@@ -53,20 +53,22 @@ FOUR_PIECE = {"AttackSet", "SpeedSet", "DestructionSet", "LifestealSet", "Counte
 DAMAGE_SETS = {"RageSet", "PenetrationSet", "TorrentSet", "FervorSet"}
 TARGET_DEFENSE = 1500  # of the target that skill damage and the Penetration set are worked out on
 
-# Reforging level 85 gear to 90: the new main stat, and what each substat gains by its number of rolls.
-REFORGED_MAIN = {
-    "Attack": 525, "Health": 2835, "Defense": 310, "Speed": 45, "CriticalHitChancePercent": 60,
-    "CriticalHitDamagePercent": 70, "AttackPercent": 65, "HealthPercent": 65, "DefensePercent": 65,
-    "EffectivenessPercent": 65, "EffectResistancePercent": 65,
+# A Greater Modification Gem swaps one substat of a +15 item for another one. The new value lies in a range that
+# depends on how often the old substat was rolled (1 to 5 times here; at 6 a swap only loses). An Epic gem always gives
+# the highest. The values are from players' tables (arca.live/b/epic7/22399789, the same in later guides); their table
+# for reforged gear is this one plus REFORGE_GAIN.
+_PERCENT_GEM = ((4, 8), (7, 11), (10, 14), (13, 17), (15, 18))
+GEM = {
+    "Attack": ((33, 47), (50, 77), (68, 101), (79, 109), (94, 129)),
+    "Health": ((158, 203), (235, 336), (322, 422), (378, 461), (435, 578)),
+    "Defense": ((28, 35), (32, 61), (51, 76), (60, 80), (73, 97)),
+    "Speed": ((2, 4), (3, 5), (4, 6), (5, 8), (6, 9)),
+    "CriticalHitChancePercent": ((2, 4), (3, 6), (5, 8), (7, 10), (9, 11)),
+    "CriticalHitDamagePercent": ((4, 7), (6, 9), (8, 12), (11, 15), (13, 16)),
+    "AttackPercent": _PERCENT_GEM, "HealthPercent": _PERCENT_GEM, "DefensePercent": _PERCENT_GEM,
+    "EffectivenessPercent": _PERCENT_GEM, "EffectResistancePercent": _PERCENT_GEM,
 }
-_PERCENT_GAIN = (0, 1, 3, 4, 5, 7, 8)
-REFORGE_GAIN = {
-    "Attack": (0, 11, 22, 33, 44, 55, 66), "Health": (0, 56, 112, 168, 224, 280, 336),
-    "Defense": (0, 9, 18, 27, 36, 45, 54), "Speed": (0, 0, 1, 2, 3, 4, 4),
-    "CriticalHitChancePercent": (0, 1, 2, 3, 4, 5, 6), "CriticalHitDamagePercent": (0, 1, 2, 3, 4, 6, 7),
-    "AttackPercent": _PERCENT_GAIN, "HealthPercent": _PERCENT_GAIN, "DefensePercent": _PERCENT_GAIN,
-    "EffectivenessPercent": _PERCENT_GAIN, "EffectResistancePercent": _PERCENT_GAIN,
-}
+GEM_ROLLS = {"low": min, "mid": lambda r: sum(r) // 2, "high": max}  # what to count on from the gem
 
 SKILLS = ("s1", "s2", "s3")
 RATINGS = ("ehp", "hpps", "ehpps", "dmg", "dmgps", "mcdmg", "mcdmgps", "dmgh", "dmgd", *SKILLS, "cp")
@@ -125,6 +127,11 @@ class Request:
     forced_count: int = 1  # ...must have at least this many of them, main stat included
     keep_current: bool = False  # keep the pieces the hero has planned, search the other slots
     sort: str = "spd"  # the stat or rating to maximize
+    mods: int = 0  # how many pieces may get a substat modification
+    gem: str = "mid"  # the roll to count on, see GEM_ROLLS
+    mod_rolls: int = 2  # only swap substats rolled at most this often: the more rolls, the more a swap loses
+    mod_to: list[str] = field(default_factory=list)  # gear stats to swap to, empty = any
+    mod_keep: list[str] = field(default_factory=list)  # gear stats never to swap away, empty = see `kept_substats`
 
     @classmethod
     def from_fribbels(cls, q: dict, sort: str = "spd") -> "Request":
@@ -187,11 +194,17 @@ class Request:
                 forced={known([s], STAT_OF, "substat")[0]: number(v) for s, v in (d.get("forced") or {}).items()},
                 forced_count=number(d.get("forced_count")) or 1,  # not in searches the page stored before
                 **{k: bool(d[k]) for k in ("reforge", "locked", "equipped", "lower_ranked_only", "keep_current")},
-                sort=known([d["sort"]], STATS + RATINGS, "stat")[0])
+                sort=known([d["sort"]], STATS + RATINGS, "stat")[0],
+                # Not in forms the page stored before there were modifications.
+                mods=number(d.get("mods")) or 0, gem=known([d.get("gem", "mid")], GEM_ROLLS, "gem roll")[0],
+                mod_rolls=number(d.get("mod_rolls", 2)), mod_to=known(d.get("mod_to", []), GEM, "substat"),
+                mod_keep=known(d.get("mod_keep", []), GEM, "substat"))
         except (KeyError, TypeError, AttributeError, OverflowError) as e:
             raise ValueError("The search form didn't arrive whole. Reload the page.") from e
         if req.top is None or not 0 < req.top <= 100:
             raise ValueError("Top % must be between 1 and 100.")
+        if req.mods not in range(7) or req.mod_rolls not in range(1, 6):
+            raise ValueError("Modifications: 0 to 6 pieces, and substats with 1 to 5 rolls.")
         return req
 
 
@@ -206,7 +219,7 @@ def item_stats(item: Item, reforge: bool = True) -> dict:
     for s in item.substats:
         kind, value = s.get("type"), s.get("value") or 0
         if after and kind in REFORGE_GAIN:
-            value += REFORGE_GAIN[kind][min(max(int(s.get("rolls") or 1), 1), 6)]
+            value += REFORGE_GAIN[kind][_rolls(s)]
         out[kind] += value
     return dict(out)
 
@@ -235,6 +248,44 @@ class Skill:
         if self.crits:
             terms.append(_term(self.more_crit, cd=1 / 100))
         return Product(tuple(terms), sets=True, through=self.through)
+
+
+def _rolls(substat: dict) -> int:
+    return min(max(int(substat.get("rolls") or 1), 1), 6)
+
+
+# --- Substat modifications ---------------------------------------------------------------------------------
+
+def kept_substats(req: Request) -> set:
+    """The gear stats never to swap away. Unless chosen, those of a stat with a priority, but not flat attack, health
+    and defense: these are what people use the gems on."""
+    return set(req.mod_keep) or {k for k, (i, _) in STAT_OF.items()
+                                 if req.priority.get(STATS[i], 0) > 0 and k not in ("Attack", "Health", "Defense")}
+
+
+def swaps(item: Item, req: Request) -> list[tuple]:
+    """Every modification the item can get: (which substat, the new stat, its value on the item as it is now). None
+    that leaves too few forced substats."""
+    if item.enhance < 15:
+        return []
+    keep, have = kept_substats(req), {item.main.get("type"), *(s.get("type") for s in item.substats)}
+    new = [k for k in req.mod_to or SUBSTAT_TYPES if k not in have and k not in NEVER_ON.get(item.gear, ())]
+    changed = [s for s in item.substats if s.get("modified")]  # the game only lets the same substat be changed again
+    out = []
+    for n, s in enumerate(item.substats):
+        rolls = _rolls(s)
+        if s.get("type") in GEM and s["type"] not in keep and rolls <= req.mod_rolls and (not changed or s in changed):
+            out += [(n, k, GEM_ROLLS[req.gem](GEM[k][rolls - 1]) + (REFORGE_GAIN[k][rolls] if item.level == 90 else 0))
+                    for k in new]
+    return [w for w in out if has_forced(swapped(item, w), req)] if req.forced else out
+
+
+def swapped(item: Item, swap: tuple) -> Item:
+    """The item once it's modified."""
+    n, kind, value = swap
+    subs = list(item.substats)
+    subs[n] = {"type": kind, "value": value, "rolls": _rolls(subs[n]), "modified": True}
+    return replace(item, substats=subs)
 
 
 class Unit:
@@ -409,24 +460,43 @@ _NONE = -1e9  # fills up a half-empty leaf: never good enough
 
 @dataclass
 class Result:
-    builds: list[dict]  # best first: {"items": [Item per slot], "stats": {stat or rating: value}}
+    builds: list[dict]  # best first: {"items": [Item per slot], "stats": {stat or rating: value}, "mods": {item ID: swap}}
     complete: bool  # False = stopped by the time limit, there may be better builds
     candidates: dict[str, int]  # slot -> items searched
 
 
 def search(save: Save, hero_id: str, status: dict, req: Request, keep: int = 100,
            seconds: float | None = None) -> Result:
-    """The `keep` best builds by `req.sort` for one hero. `status`: see `Unit`."""
+    """The `keep` best builds by `req.sort` for one hero. `status`: see `Unit`. With modifications, every six items
+    are in it once, with the swaps that make them best (`mods`, see `swaps`; `stats` count them)."""
     hero = next(h for h in save.heroes if h.id == hero_id)
     unit = Unit(status, hero.raw)
     for name in SKILLS:
         if name not in unit.skills and (req.sort == name or req.limits.get(name, (None,))[0] is not None):
             raise ValueError(f"{hero.name}'s {name.upper()} deals no damage, so no build can be picked by it.")
     pool = candidates(save, hero_id, unit, req)
-    best, complete = _Search(unit, pool, req, keep).run(None if seconds is None else time.monotonic() + seconds)
-    builds = [[pool[s][k] for s, k in zip(GEAR_SLOTS, row)] for row in best]
-    return Result([{"items": b, "stats": build_stats(unit, b, req.reforge)} for b in builds], complete,
-                  {s: len(p) for s, p in pool.items()})
+    found = _Search(unit, pool, req, keep)
+    best, complete = found.run(None if seconds is None else time.monotonic() + seconds)
+    builds = []
+    for row in best:
+        items = [pool[s][base[k]] for s, base, k in zip(GEAR_SLOTS, found.base, row)]
+        mods = {i.id: swap for i, all_swaps, k in zip(items, found.swaps, row) if (swap := all_swaps[k])}
+        builds.append(_described(unit, items, mods, req))
+    return Result(builds, complete, {s: len(p) for s, p in pool.items()})
+
+
+def _described(unit: Unit, items: list[Item], mods: dict, req: Request) -> dict:
+    """One found build. Swaps it doesn't need are left out: the search takes any of several equally good ones."""
+    def stats(mods):
+        return build_stats(unit, [swapped(i, mods[i.id]) if i.id in mods else i for i in items], req.reforge)
+    now = stats(mods)
+    for n in list(mods):
+        fewer = stats({k: v for k, v in mods.items() if k != n})
+        if fewer[req.sort] >= now[req.sort] and all((lo is None or fewer[k] >= lo) and (hi is None or fewer[k] <= hi)
+                                                    for k, (lo, hi) in req.limits.items()):
+            del mods[n]
+            now = fewer
+    return {"items": items, "stats": now, "mods": mods}
 
 
 class _Search:
@@ -434,6 +504,8 @@ class _Search:
         self.unit, self.req, self.keep = unit, req, keep
         self.sizes = [len(pool[s]) for s in GEAR_SLOTS]
         self.gear = [np.array([unit.gear(i, req.reforge) for i in pool[s]]).reshape(-1, 8) for s in GEAR_SLOTS]
+        self.base = [np.arange(n) for n in self.sizes]  # row -> item: an item has a row for every swap worth trying
+        self.swaps = [[None] * n for n in self.sizes]
         # Only sets that are asked for, or that the free slots can complete, matter; the rest is class 0.
         self.patterns = set_patterns(req)
         free = 6 - min(p.total() for p in self.patterns)
@@ -448,6 +520,55 @@ class _Search:
         self.band, self.other = _ALL, None  # see `bands`
         self.best = np.zeros((0, 6), int)
         self.scores = np.zeros(0)
+        if req.mods:
+            for n, s in enumerate(GEAR_SLOTS):
+                self.add_swaps(n, pool[s])
+        self.changes = [np.array([w is not None for w in rows], int) for rows in self.swaps]
+
+    def add_swaps(self, slot: int, items: list[Item]):
+        """A row for every swap of every item, except those another row of the same item makes pointless: one that is
+        at least as good in every stat the search looks at, without a swap where this one needs one."""
+        used, capped = np.zeros(8, bool), np.zeros(8, bool)
+        for names, stats in ((self.req.sort, *(n for n, _ in self.lows)), used), ([n for n, _ in self.highs], capped):
+            for n in names:
+                stats |= self.uses(n)
+        used |= capped
+        rows, base, all_swaps = [self.gear[slot]], [self.base[slot]], list(self.swaps[slot])
+        for n, item in enumerate(items):
+            found = swaps(item, self.req)
+            if not capped.any():
+                found = [w for w in found if used[STAT_OF[w[1]][0]]]
+            if not found:
+                continue
+            gear = np.array([self.gear[slot][n], *(self.unit.gear(swapped(item, w), self.req.reforge) for w in found)])
+            # Of equal ones the first stays, so: no swap first, then what is worth most by the priorities.
+            worth = [priority_score(self.unit, swapped(item, w), self.req) for w in found]
+            order = np.append(0, 1 + np.argsort(-np.array(worth), kind="stable"))
+            seen = gear[order][:, used]
+            same = capped[used]
+            beats = ((seen[:, None] >= seen[None]) & (~same | (seen[:, None] == seen[None]))).all(-1)  # [a, b]: a beats b
+            equal = beats & beats.T
+            beats &= ~equal | (np.arange(len(seen))[:, None] < np.arange(len(seen)))
+            left = order[~beats.any(0)]
+            left = left[left > 0]
+            rows.append(gear[left])
+            base.append(np.full(len(left), n))
+            all_swaps += [found[k - 1] for k in left]
+        self.gear[slot], self.base[slot], self.swaps[slot] = np.concatenate(rows), np.concatenate(base), all_swaps
+        self.kinds[slot] = self.kinds[slot][self.base[slot]]
+
+    def uses(self, name: str) -> np.ndarray:
+        """Which hero stats a stat or rating counts."""
+        if name in STATS:
+            return np.arange(8) == STATS.index(name)
+        products = _CP if name == "cp" else [p] if (p := self.product(name)) else []
+        return sum((self.line(p, np.full(8, 100.))[0][:8] for p in products), np.zeros(8)) != 0
+
+    def product(self, name: str) -> Product | None:
+        """A rating other than combat power as a product. None = a skill that deals no damage."""
+        if name in SKILLS:
+            return self.unit.skills[name].product if name in self.unit.skills else None
+        return _PRODUCT[name]
 
     # What a build must beat: whole numbers, so more than the worst one kept.
     @property
@@ -507,8 +628,8 @@ class _Search:
         mixes = full[first]
         bonus = self.start + mixes @ np.array([self.unit.set_bonus(s) for s in self.sets]).reshape(-1, 8)
         factor = np.array([damage_factor({s: k * pieces(s) for s, k in zip(self.sets, m)}) for m in mixes.tolist()]).reshape(-1, 2)
-        # Stats without gear, log of what the damage sets multiply by, is Penetration on.
-        self.mixes = np.column_stack([bonus, np.log(factor[:, 0]), factor[:, 1]])
+        # Stats without gear, log of what the damage sets multiply by, is Penetration on, pieces with a swap (counted down).
+        self.mixes = np.column_stack([bonus, np.log(factor[:, 0]), factor[:, 1], np.zeros(len(mixes))])
         self.mix, self.factor = which, factor[which]
 
     # -- bounds --
@@ -516,8 +637,8 @@ class _Search:
     @staticmethod
     def line(product: Product, centre: np.ndarray):
         """(row, constant): the logarithm of the product is never more than row @ sums + constant. A product never lies
-        above its tangent in logarithms, drawn at `centre`. Sums: the stats and the last two columns of `mixes`."""
-        row, constant = np.zeros(10), 0.0
+        above its tangent in logarithms, drawn at `centre`. Sums: the stats and the columns of `mixes` after them."""
+        row, constant = np.zeros(11), 0.0
         for a, weights in product.terms:
             at = max(a + weights @ centre, 1e-9)
             row[:8] += weights / at
@@ -533,17 +654,16 @@ class _Search:
             row[CD] += slope / k / 100
             constant += math.log(1 + t * t / 4) - slope * t + product.crit * slope / k
         if product.sets:
-            row[8:] = 1, math.log(penetration(product.through))
+            row[8:10] = 1, math.log(penetration(product.through))
         return row, constant
 
     def tangent(self, name: str, value: float, centre: np.ndarray, least: float | None = None):
         """(row, need): every build with `name` >= value has row @ sums (see `line`) >= need. The row stays the same for
         higher values with the same `least`."""
         if name in STATS:
-            return np.eye(10)[STATS.index(name)], value - .002
+            return np.eye(11)[STATS.index(name)], value - .002
         if name != "cp":
-            product = self.unit.skills[name].product if name in SKILLS else _PRODUCT[name]
-            row, constant = self.line(product, centre)
+            row, constant = self.line(self.product(name), centre)
             return row, math.log(max(value - .002, 1e-9)) - constant
         # A sum of two products, at most e^x + e^y with x and y from `line`. In a band of y, a wanted build lies beyond
         # the straight line through the two ends of the curve e^x + e^y = value (the area below the curve is convex).
@@ -587,7 +707,7 @@ class _Search:
         """The sums the search follows, each a row of `W` over the sums (see `line`), and what a
         build has to reach in them (`need`): the 8 stats, then the limits as weighted sums, and last one sum
         that weighs the goal against all limits at once (the strongest: it sees that no gear has it all)."""
-        rows, need = list(np.eye(10)[:8]), [-np.inf] * 8
+        rows, need = list(np.eye(11)[:8]), [-np.inf] * 8
         for n, lo in self.lows:
             if n in STATS:
                 need[STATS.index(n)] = lo - .002
@@ -600,11 +720,13 @@ class _Search:
             need += [self.band[0] - constant, constant - self.band[1]]
         for n, hi in self.highs:
             if n in STATS:
-                rows.append(-np.eye(10)[STATS.index(n)]), need.append(-(hi + 1.0))
+                rows.append(-np.eye(11)[STATS.index(n)]), need.append(-(hi + 1.0))
+        if 0 < self.req.mods < 6:
+            rows.append(np.eye(11)[10]), need.append(-self.req.mods - .002)
         rows, need = np.array(rows), np.array(need)
         limits = need > -np.inf
         A, b = rows[limits], need[limits]
-        gear = [np.pad(g, ((0, 0), (0, 2))) for g in self.gear]
+        gear = [np.column_stack([g, np.zeros((len(g), 2)), -c]) for g, c in zip(self.gear, self.changes)]
         spread = np.sqrt(sum((g @ A.T).var(0) for g in gear))
         spread[spread < 1e-9] = 1  # the same for all gear: it can't tell builds apart
         goal = self.tangent(self.req.sort, self.bar + 1, centre) if self.bar > 0 else None
@@ -847,15 +969,20 @@ class _Search:
         factor, stat = self.factor[pair], total.T.__getitem__
         score = measure(self.req.sort, stat, factor, self.unit.skills)
         ok = score > self.bar
+        if self.req.mods:
+            ok &= sum(c[k] for c, k in zip(self.changes, ids.T)) <= self.req.mods
         for n, lo in self.lows:
             ok &= measure(n, stat, factor, self.unit.skills) >= lo
         for n, hi in self.highs:
             ok &= measure(n, stat, factor, self.unit.skills) <= hi
         if not ok.any():
             return
-        ids, first = np.unique(np.concatenate([self.best, ids[ok]]), axis=0, return_index=True)
-        score = np.concatenate([self.scores, score[ok]])[first]
-        order = np.argsort(-score, kind="stable")[:self.keep]
+        ids, score = np.concatenate([self.best, ids[ok]]), np.concatenate([self.scores, score[ok]])
+        swaps = sum(c[k] for c, k in zip(self.changes, ids.T))
+        order = np.lexsort((*ids.T[::-1], swaps, -score))
+        # Every six items once, with their best swaps.
+        first = np.unique(np.column_stack([b[k] for b, k in zip(self.base, ids[order].T)]), axis=0, return_index=True)[1]
+        order = order[np.sort(first)[:self.keep]]
         self.best, self.scores = ids[order], score[order]
         self.update_need()
 

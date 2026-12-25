@@ -21,10 +21,11 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import unquote
 
-from e7ge import appdata, desktop, fribbels, gamedata, moves, pictures, remote, scanner, screen, setups
-from e7ge.overview import build_overview, item_summary
+from e7ge import appdata, desktop, fribbels, gamedata, gearscore, moves, pictures, remote, scanner, screen, setups
+from e7ge.overview import build_overview, item_summary, reforgeable
 from e7ge.save import Item, Save, default_save_dir, default_save_path, load_save, parse_save
 from e7ge.scanner.capture import CaptureError
+from e7ge.stats import SUBSTAT_TYPES, format_stat
 
 _SCREEN_NAME = re.compile(r"(read-)?[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?\.png")
 _CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -55,6 +56,14 @@ def _base_stats(hero) -> dict:
     return status
 
 
+def _swaps_text(build: dict) -> dict:
+    """The modifications a build found by the optimizer counts on, by item ID: gear stat `from` -> `to`, and the new
+    substat as text."""
+    items = {i.id: i for i in build["items"]}
+    return {i: {"from": items[i].substats[n]["type"], "to": to, "text": format_stat(to, value)}
+            for i, (n, to, value) in build["mods"].items()}
+
+
 def _by_owner(items: list[Item]) -> dict:
     """hero ID -> the gear planned for it."""
     out: dict = {}
@@ -83,6 +92,7 @@ class AppState:
         self.equip_key = None
         self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
         self.shop = None  # reader.shoprun.ShopRun while the Secret Shop is refreshed
+        self._enhance_lock = threading.Lock()
         # One start at a time (see `_starting`); `_runs_lock` guards swapping the runs and the
         # "Stop pressed while a start was being prepared" flag.
         self._start_lock = threading.Lock()
@@ -170,10 +180,11 @@ class AppState:
     def overview(self) -> dict:
         with self._lock:
             save = self._current_save()
-            error = self._save_error
+            error, changed = self._save_error, self._save_mtime
         settings = self.settings(save)
         ov = build_overview(save or NO_SAVE, scanner.load_scan(), settings)
         ov["saveError"] = error
+        ov["saveTime"] = changed
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         waiting = settings if save else {}  # for the export; without Fribbels nothing waits for it
         ov["moveCount"] = len(waiting.get("moves") or [])
@@ -256,7 +267,12 @@ class AppState:
         if save is None:
             save = self.save()
         settings = appdata.load_settings()
-        if moves.reconcile(save, settings):
+        changed = moves.reconcile(save, settings)
+        mods = settings.get("mods")
+        if mods and not (save is None and self._save_error):  # without the plan nobody knows
+            settings["mods"] = moves.valid_mods(moves.planned(self.full_save(settings), settings), scanner.load_scan(), mods)
+            changed |= settings["mods"] != mods
+        if changed:
             appdata.save_settings(settings)
         return settings
 
@@ -278,6 +294,20 @@ class AppState:
             raise ValueError("That hero isn't in your Fribbels optimizer.")
         return {**setups.describe(hero.raw, gamedata.lookup(hero.name), gamedata.artifact_data()),
                 "heroId": hero_id, "own": hero_id in (settings.get("setups") or {})}
+
+    def enhance(self, goal: float) -> dict:
+        """Every piece below +15 with what enhancing it can bring (gearscore.py), for the Enhance page. Numbers
+        come from the latest gear load, else from the Fribbels save, like the overview."""
+        _optimizer()  # says so when numpy is missing
+        scan = scanner.load_scan()
+        save = None if scan else self.save()
+        gear = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)] if scan else save.items if save else []
+        gear = [i for i in gear if i.enhance < 15]
+        listed = [i for i in gear if gearscore.can_forecast(i)]
+        with self._enhance_lock:  # several at once take far longer than one after the other
+            roles = [gearscore.forecast(i, goal, reforgeable(i)) for i in listed]
+        return {"goal": goal, "worth": gearscore.WORTH, "useful": gearscore.ROLES, "leftOut": len(gear) - len(listed),
+                "items": [{**item_summary(i), "storage": i.storage, "roles": r} for i, r in zip(listed, roles)]}
 
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
     def optimize(self, hero_id: str, form: dict | None) -> dict:
@@ -329,7 +359,7 @@ class AppState:
         shown.update({i.id: i for b in found.builds for i in b["items"]})
         return {**out, "seconds": round(took, 2), "complete": found.complete, "candidates": found.candidates,
                 "itemCount": len(gear.items), "leftOut": left_out,
-                "builds": [{"items": [i.id for i in b["items"]], "stats": b["stats"]} for b in found.builds],
+                "builds": [{"items": [i.id for i in b["items"]], "stats": b["stats"], "mods": _swaps_text(b)} for b in found.builds],
                 "items": described(shown)}
 
     def optimize_several(self, forms: dict):
@@ -363,13 +393,14 @@ class AppState:
                 req.exclude_heroes = [*req.exclude_heroes, *done]
                 found = opt.search(gear, hero.id, status, req, seconds=SEARCH_SECONDS)
                 # Of equally good builds the planned one, else one that takes nothing from other heroes, else the one
-                # that takes the fewest pieces (of the 100 found: often many more are equally good).
+                # that takes the fewest pieces (of the 100 found: often many more are equally good), else the one with
+                # the fewest modifications.
                 kept = opt.search(Save(None, gear.heroes, own), hero.id, status, req).builds
                 free = [i for p in opt.candidates(gear, hero.id, unit, req).values() for i in p if i.equipped_by_id in (None, hero.id)]
                 free = opt.search(Save(None, gear.heroes, free), hero.id, status, replace(req, top=100), keep=1,
                                   seconds=SEARCH_SECONDS).builds
                 pick = max(kept + free + found.builds, default=None, key=lambda b: (
-                    b["stats"][req.sort], -sum(i.equipped_by_id not in (None, hero.id) for i in b["items"])))
+                    b["stats"][req.sort], -sum(i.equipped_by_id not in (None, hero.id) for i in b["items"]), -len(b["mods"])))
                 if pick is None:
                     raise ValueError(f"Nothing found within {SEARCH_SECONDS} seconds." if not found.complete else
                                      "No build fits the filters" + (" with the gear left." if done else "."))
@@ -386,7 +417,7 @@ class AppState:
                                                 replace(i, equipped_by_id=owner.get(i.id)) for i in gear.items])
             done.append(hero.id)
             chosen.add(hero.id)
-            yield {**out, "stats": pick["stats"], "complete": found.complete, "same": same,
+            yield {**out, "stats": pick["stats"], "complete": found.complete, "same": same, "mods": _swaps_text(pick),
                    "items": [{**item_summary(i), "storage": i.storage} for i in items]}
         after = _by_owner(gear.items)
         yield {"losers": [{"heroId": h, "left": len(after.get(h, []))} for h, items in before.items()
@@ -1063,6 +1094,12 @@ def _make_handler(state: AppState):
                         self._json(state.optimize(str(body.get("heroId") or ""), body.get("form")))
                     except ValueError as e:
                         self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                elif path == "/api/enhance":
+                    goal = self._body_json().get("goal")
+                    if isinstance(goal, bool) or not isinstance(goal, int) or not 0 <= goal <= 200:
+                        self._error("The goal must be a whole number from 0 to 200.", HTTPStatus.UNPROCESSABLE_ENTITY)
+                    else:
+                        self._json(state.enhance(goal))
                 elif path == "/api/optimize/several":
                     self._optimize_several(self._body_json())
                 elif path == "/api/fribbels/path":
@@ -1191,6 +1228,7 @@ def _make_handler(state: AppState):
                     settings["nicknames"].pop(uid, None)
             if "move" in body:
                 target = self._move(settings, body["move"])
+                moves.follow_mods(settings, {str(body["move"].get("fromHeroId") or ""): target})
             if "addHero" in body:
                 target = self._add_heroes(settings, None if body["addHero"].get("all") else str(body["addHero"]["unitId"]))
             if "removeHero" in body:
@@ -1216,6 +1254,9 @@ def _make_handler(state: AppState):
                     now = {i.ingame_id for i in moves.planned(full, settings).items if i.equipped_by_id == hero_id}
                     if now != {str(d["ingameId"]) for d in gear.values()}:
                         moves.add_keep(full, settings, hero_id, gear)
+                    self._plan_swaps(settings, hero_id, gear, keep.get("mods"))
+            if "undoMod" in body:
+                (settings.get("mods") or {}).pop(str(body["undoMod"].get("ingameId") or ""), None)
             if "undoKeep" in body:
                 settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], str(body["undoKeep"].get("heroId") or ""),
                                                     body["undoKeep"].get("slot") or None)
@@ -1339,6 +1380,10 @@ def _make_handler(state: AppState):
             full = state.full_save(settings)
             if isinstance(keep.get("gear"), dict) and keep["gear"]:
                 worn = self._chosen(full, scan, keep["gear"])
+                self._plan_swaps(settings, hero_id, worn, keep.get("mods"))
+                if keep.get("mods") and {str(d["ingameId"]) for d in worn.values()} <= {
+                        i.ingame_id for i in moves.planned(full, settings).items if i.equipped_by_id == hero_id}:
+                    return  # its planned gear, only with modifications
             elif not hero_id or not unit_id:
                 raise ValueError("Pick a hero that has an optimizer build and is in your gear load.")
             else:
@@ -1346,6 +1391,18 @@ def _make_handler(state: AppState):
                         if isinstance(d, dict) and str(d.get("ingameEquippedId") or "") == unit_id}
             slots = keep.get("slots")
             moves.add_keep(full, settings, hero_id, worn, list(slots) if slots else None)
+
+        @staticmethod
+        def _plan_swaps(settings: dict, hero_id: str, gear: dict, mods: dict | None) -> None:
+            """Remember the substat modifications a chosen build counts on (in-game item ID -> {from, to}, the gear
+            stats), for its hero's page. What was planned for these pieces before goes; see `moves.valid_mods`."""
+            ids = {str(d["ingameId"]) for d in gear.values()}
+            planned = {i: m for i, m in (settings.get("mods") or {}).items() if i not in ids}
+            for i, m in (mods or {}).items():
+                if i not in ids or m["from"] not in SUBSTAT_TYPES or m["to"] not in SUBSTAT_TYPES:
+                    raise ValueError("Your gear changed since this search. Search again.")
+                planned[i] = {"heroId": hero_id, "from": m["from"], "to": m["to"]}
+            settings["mods"] = planned
 
         @staticmethod
         def _chosen(full, scan: dict, gear: dict) -> dict:

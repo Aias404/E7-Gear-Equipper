@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from e7ge import gamedata, moves as build_moves, setups
+from e7ge import gamedata, gearscore, moves as build_moves, setups
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
 from e7ge.stats import GEAR_SLOTS, format_stat, set_label, stat_label
@@ -63,6 +63,7 @@ def upgrades(item: Item) -> list[str]:
 def item_summary(item: Item) -> dict:
     main = item.main or {}
     set_key = item.set[:-3].lower() if item.set and item.set.endswith("Set") else None
+    needs = upgrades(item)
     return {
         "id": item.id,
         "ingameId": item.ingame_id,
@@ -79,7 +80,9 @@ def item_summary(item: Item) -> dict:
                       **({"modified": True} if s.get("modified") else {})}
                      for s in item.substats if s.get("type")],
         "locked": item.locked,
-        "needs": upgrades(item),
+        "needs": needs,
+        "score": gearscore.score(item),  # the game's Equipment Score
+        **({"reforgedScore": gearscore.score(item, reforged=True)} if reforge_now(needs) else {}),
     }
 
 
@@ -177,6 +180,14 @@ def _locate(entry: dict, location) -> None:
     if location is not None:
         entry["location"] = {"sortBy": location.substat, "sortByLabel": stat_label(location.substat),
                              "index": location.index, "total": location.total}
+
+
+def _planned_swap(item: Item, swap: dict | None) -> dict | None:
+    """The substat modification the item's build counts on (chosen under Find a build), until the gear load shows it."""
+    old = next((s for s in item.substats if swap and s.get("type") == swap["from"]), None)
+    if old is None or any(s.get("type") == swap["to"] for s in item.substats):
+        return None
+    return {"from": format_stat(old["type"], old.get("value")), "to": stat_label(swap["to"])}
 
 
 def _own_stats(hero: Hero, info: dict, items: list[Item]) -> dict:
@@ -300,6 +311,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
                 fresh = by_ingame.get(target.ingame_id) if target.ingame_id else None
                 shown = fresh or target
                 entry["item"] = item_summary(shown)
+                entry["swap"] = _planned_swap(shown, (settings.get("mods") or {}).get(shown.ingame_id))
                 if not target.ingame_id:
                     entry["status"] = NOT_SCANNED
                 elif fresh is None:
