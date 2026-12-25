@@ -16,7 +16,10 @@ from e7ge.stats import GEAR_SLOTS, SET_NAMES  # noqa: E402
 STATUS = {"lv60SixStarFullyAwakened": {"atk": 1000, "hp": 6000, "def": 600, "spd": 110, "chc": .15, "chd": 1.5,
                                        "eff": 0, "efr": .3, "bonusMaxHpPercent": 10},
           "lv50FiveStarFullyAwakened": {"atk": 800, "hp": 5000, "def": 500, "spd": 105, "chc": .15, "chd": 1.5,
-                                        "eff": 0, "efr": .18}}
+                                        "eff": 0, "efr": .18},
+          "skills": {"s1": {"hitTypes": ["crit", "normal"], "pow": .95, "rate": .9, "selfHpScaling": .08},
+                     "s3": {"hitTypes": ["normal"], "pow": 1, "rate": .5, "selfDefScaling": .7, "selfSpdScaling": .0015,
+                            "penetration": .5}}}
 MAINS = {"Weapon": ["Attack"], "Helmet": ["Health"], "Armor": ["Defense"],
          "Necklace": ["CriticalHitDamagePercent", "CriticalHitChancePercent", "HealthPercent"],
          "Ring": ["HealthPercent", "AttackPercent", "EffectivenessPercent"], "Boots": ["Speed", "HealthPercent"]}
@@ -62,8 +65,8 @@ def every_build(save, req):
     held = {s: (names == s).sum(1) for s in SET_NAMES}
     for s, n in held.items():
         total = total + (n // opt.pieces(s))[:, None] * unit.set_bonus(s)
-    factor = (np.where(held["PenetrationSet"] >= 2, 8 / 7, 1)
-              * (1 + .3 * (held["RageSet"] >= 4) + .1 * (held["TorrentSet"] // 2) + .2 * (held["FervorSet"] >= 2)))
+    factor = np.column_stack([1 + .3 * (held["RageSet"] >= 4) + .1 * (held["TorrentSet"] // 2) + .2 * (held["FervorSet"] >= 2),
+                              held["PenetrationSet"] >= 2])
     asked = [g for g in req.sets if g]
     ok = np.zeros(len(index), bool)
     for choice in itertools.product(*asked):
@@ -72,9 +75,9 @@ def every_build(save, req):
             need[s] += opt.pieces(s)
         ok |= np.logical_and.reduce([held[s] >= n for s, n in need.items()] or [np.ones(len(index), bool)])
     for name, (lo, hi) in req.limits.items():
-        value = opt.measure(name, total.T.__getitem__, factor)
+        value = opt.measure(name, total.T.__getitem__, factor, unit.skills)
         ok &= (value >= (lo or 0)) & (value <= (hi or 1e12))
-    score = opt.measure(req.sort, total.T.__getitem__, factor)
+    score = opt.measure(req.sort, total.T.__getitem__, factor, unit.skills)
     if req.mods:
         ok &= sum((k >= len(six[s])).astype(int) for s, k in zip(GEAR_SLOTS, index.T)) <= req.mods
         same = sum(np.array([six[s].index(i.id) for i in pool[s]])[k] * 10 ** n
@@ -99,8 +102,9 @@ def random_request(r):
         "spd": (r.randint(120, 190), r.choice([None, None, 200])), "cr": (r.randint(20, 60), r.choice([None, 100])),
         "ehp": (r.randint(30, 60) * 1000, None), "mcdmg": (r.randint(2, 6) * 1000, r.choice([None, 9000])),
         "hp": (r.randint(8, 14) * 1000, None), "dmg": (2500, None), "eff": (None, 40),
-        "ehpps": (6000, None)}.items() if r.random() < .3}
-    return opt.Request(sets=sets, limits=limits, sort=r.choice(opt.STATS + opt.RATINGS))
+        "ehpps": (6000, None), "cp": (r.randint(40, 70) * 1000, r.choice([None, 90000])), "s1": (1500, None),
+        "s3": (r.randint(5, 10) * 100, r.choice([None, 1500]))}.items() if r.random() < .3}
+    return opt.Request(sets=sets, limits=limits, sort=r.choice([s for s in opt.STATS + opt.RATINGS if s != "s2"]))
 
 
 @pytest.fixture(params=["C", "numpy"])
@@ -131,10 +135,12 @@ def test_with_modifications_too(seed, engine, monkeypatch):
     monkeypatch.setattr(opt, "SEEDS", (2,))
     r = random.Random(seed)
     limits = {n: v for n, v in {"spd": (r.randint(120, 160), r.choice([None, 175])), "cr": (r.randint(15, 45), r.choice([None, 60])),
-                                "ehp": (25000, None), "eff": (None, 30), "mcdmg": (None, 6000)}.items() if r.random() < .3}
-    req = opt.Request(limits=limits, sort=r.choice(opt.STATS + opt.RATINGS), mods=r.randint(1, 6), gem=r.choice(list(opt.GEM_ROLLS)),
+                                "ehp": (25000, None), "eff": (None, 30), "mcdmg": (None, 6000), "s3": (300, r.choice([None, 900])),
+                                "cp": (30000, r.choice([None, 60000])), "s2": (None, 100)}.items() if r.random() < .3}
+    req = opt.Request(limits=limits, sort=r.choice([s for s in opt.STATS + opt.RATINGS if s != "s2"]), mods=r.randint(1, 6), gem=r.choice(list(opt.GEM_ROLLS)),
                       mod_rolls=r.randint(1, 2), mod_to=r.sample(list(opt.GEM), 2), mod_keep=r.sample(list(opt.GEM), 3),
-                      priority={"atk": 1, "spd": 2}, reforge=r.random() < .5)
+                      priority={"atk": 1, "spd": 2}, reforge=r.random() < .5,
+                      forced=r.choice([{}, {"Speed": None, "Health": None, "AttackPercent": None}]))
     save = account(2, seed, ["HealthSet", "SpeedSet", "PenetrationSet"])
     found = opt.search(save, "h", STATUS, req, keep=25)
     assert found.complete
@@ -169,6 +175,8 @@ def test_which_modifications_an_item_can_get():
     after = opt.swapped(item(level=85), (3, "HealthPercent", 11))
     assert opt.item_stats(after)["HealthPercent"] == 14 and "AttackPercent" not in opt.item_stats(after)
     assert not opt.swaps(item(level=85, enhance=12), req)
+    # Enough forced substats must stay.
+    assert {n for n, *_ in opt.swaps(item(level=85), replace(req, forced={"Health": None}))} == {2}
     # Without a choice, substats with a priority are kept, but not the flat ones.
     kept = opt.kept_substats(opt.Request(priority={"atk": 2, "hp": -1, "spd": 1}))
     assert kept == {"AttackPercent", "Speed"}
@@ -230,7 +238,37 @@ def test_stats_of_a_build():
     assert got["ehp"] == int(16722 * (910 / 300 + 1))
     assert got["mcdmg"] == int(1745 * 2.2)
     assert got["dmg"] == int(1745 * (1 + .2 * 1.2))
+    assert got["cp"] == int((1745 * 1.6 * (1 + .2 * 2.2) * (1 + 152.5 * .02) + 16722 + 910 * 9.3) * (1 + .3 / 4))
+    assert got["s1"] == int((1745 * .9 + 16722 * .08) * .95 * 1.871 * 2.2 / 6)  # 1500 defense divides damage by 6
+    assert got["s2"] == 0  # not in the data: it deals no damage
+    assert got["s3"] == int((1745 * .5 + 910 * .7) * (1 + 197.5 * .0015) * 1.871 / 3.5)  # half the defense, never crits
     assert opt.Unit(STATUS, {"stars": 5}).start.tolist() == [800, 5000, 500, 105, 15, 150, 0, 18]
+
+
+def test_skill_damage_is_what_another_calculator_gives(monkeypatch):
+    """Ras with 3250 attack, 13000 health and 250% crit damage on 1000 defense:
+    https://www.hideoutgacha.com/games/epic-seven/tools/damage-calculator shows 4280, 5262 and 4841 (rounded)."""
+    monkeypatch.setattr(opt, "TARGET_DEFENSE", 1000)
+    crits = {"hitTypes": ["crit", "crushing", "normal", "miss"], "pow": 1}
+    status = {**STATUS, "skills": {"s1": {**crits, "rate": .9, "selfHpScaling": .08}, "s2": {**crits, "rate": 1.5},
+                                   "s3": {**crits, "rate": .9, "selfHpScaling": .12}}}
+    skills = opt.Unit(status, {}).skills
+    total = np.array([3250, 13000, 1000, 100, 100, 250, 0, 0], float)
+    got = [opt.measure(n, total.__getitem__, np.array([1, 0]), skills) for n in opt.SKILLS]
+    assert got == pytest.approx([4280, 5262, 4841], abs=1)
+
+
+def test_the_penetration_set_does_less_for_a_skill_that_ignores_defense():
+    assert opt.penetration() == pytest.approx(6 / 5.25) and opt.penetration(.5) == pytest.approx(3.5 / 3.125)
+    assert opt.penetration(0) == 1
+
+
+def test_a_skill_without_damage_cannot_pick_a_build():
+    save = account(2, 1)
+    for req in (opt.Request(sort="s2"), opt.Request(limits={"s2": (100, None)}), opt.Request(limits={"s2": (0, None)})):
+        with pytest.raises(ValueError, match="S2 deals no damage"):
+            opt.search(save, "h", STATUS, req)
+    assert opt.search(save, "h", STATUS, opt.Request(limits={"s2": (None, 100)})).builds
 
 
 def test_level_85_gear_counts_as_reforged():
@@ -260,6 +298,9 @@ def test_which_gear_may_be_used():
     assert ids(keep_current=True) == [5]
     assert ids(priority={"spd": 1}, top=25) == [8, 1]  # 25% of all 8 boots
     assert ids(priority={"spd": 1, "hp": 1.9}, top=1) == [8] and ids(priority={"spd": 1, "hp": 2.1}, top=1) == [6]  # weights in between count
+    assert ids(forced={"Speed": None}) == [1, 3, 5, 7, 8]  # as the main stat or a substat
+    assert ids(forced={"Speed": 50}) == [8] and ids(forced={"Speed": None, "HealthPercent": 60}) == [1, 3, 5, 6, 7, 8]
+    assert ids(forced={"Speed": None, "HealthPercent": None}, forced_count=2) == []
     assert ids(sets=[["SpeedSet"], ["HealthSet"]]) == [1, 3, 5, 6, 8]  # no free slots: only those sets
     assert 7 in ids(sets=[["SpeedSet"]])
 

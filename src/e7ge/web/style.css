@@ -425,12 +425,15 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 #optSetup summary { cursor: pointer; }
 .extra-stats { grid-template-columns: 1fr 1fr; margin-top: 10px; }
 .opt-grid { display: flex; flex-wrap: wrap; gap: 14px 72px; align-items: flex-start; margin-bottom: 14px; }
-.opt-col { flex: 0 1 auto; max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
+.opt-col { flex: 0 1 auto; max-width: 460px; display: flex; flex-direction: column; gap: 6px; }
 .opt-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .opt-label { width: 70px; color: var(--muted); }
 .opt-pick select, .opt-chip { padding: 3px 8px; }
 .opt-pick select { width: 170px; }
 .opt-chip { border-color: var(--accent); }
+.opt-forced { display: inline-flex; gap: 4px; }
+.opt-forced input { width: 62px; padding: 3px 6px; }
+.opt-pick label select { width: auto; }
 .opt-checks { display: grid; gap: 4px; margin: 8px 0; }
 .opt-checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .opt-limits { border-collapse: collapse; }
@@ -446,7 +449,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 #optSave { display: flex; flex-wrap: wrap; gap: 6px; }
 .opt-saved .link { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .opt-results { max-height: 380px; overflow: auto; margin-bottom: 16px; }
-.opt-results .reforge-table :is(th, td) { padding: 4px 6px; white-space: nowrap; text-align: right; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
+.opt-results .reforge-table :is(th, td) { padding: 4px 5px; white-space: nowrap; text-align: right; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
 .opt-results thead { position: sticky; top: 0; background: var(--bg); }
 .opt-results :is(th[aria-sort=descending] button, td.by) { color: var(--accent); font-weight: 600; }
 .opt-results tbody tr.on { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }

@@ -117,7 +117,10 @@ def _summary(v: dict) -> dict:
         "role": v.get("role") if v.get("role") in ROLES else None,
         "rarity": v.get("rarity"),
         "icon": icon if icon.startswith(RAW_BASE) else None,
-        "status": v.get("calculatedStatus"),  # base stats, for the optimizer
+        # For the optimizer: base stats, and what the damage of each skill that deals any is made of (s1, s2, s3).
+        "status": {**v["calculatedStatus"], "skills": {
+            n.lower(): s for n, s in (v.get("skills") or {}).items() if n in ("S1", "S2", "S3") and s.get("pow")
+            and any(s.get(k) for k in ("rate", "selfHpScaling", "selfDefScaling"))}} if v.get("calculatedStatus") else None,
         "imprint": v.get("self_devotion"),  # {type, grades: {grade: value}}
         "ee": (next(iter(v.get("ex_equip") or []), None) or {}).get("stat"),  # exclusive equipment: {type, lowest value}
     }
