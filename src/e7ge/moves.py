@@ -224,7 +224,7 @@ def apply_moves(save: Save, moves: list) -> Save:
             item = replace(item, equipped_by_id=hid, equipped_by_name=name)
         items.append(item)
     touched = {m["sourceHeroId"] for m in moves} | {m["targetHeroId"] for m in moves}
-    heroes = [replace(h, equipment={}) if h.id in touched else h for h in save.heroes]
+    heroes = [replace(h, equipment={}, stats={}) if h.id in touched else h for h in save.heroes]
     return Save(path=save.path, heroes=heroes, items=items)
 
 

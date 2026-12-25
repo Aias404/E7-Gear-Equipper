@@ -304,7 +304,7 @@ function statSheet(hero) {
   const s = hero.stats || {}, worn = hero.wornStats || {};
   const rows = SHEET.filter(([, k]) => typeof s[k] === "number").map(([label, k, short, unit]) => {
     const change = k in worn ? optDiff(s[k] - worn[k]) : "";
-    return `<div><dt>${picture("stat", STAT_KEY[short])}${label}</dt><dd>${change ? `<span class="change" title="With the gear ${esc(hero.displayName)} wears now, and what the planned gear changes">${change}<span>now ${optNum(worn[k])}</span></span>` : ""}
+    return `<div><dt>${picture("stat", STAT_KEY[short])}${label}</dt><dd>${change ? `<span class="change" title="With the gear ${esc(hero.displayName)} wears now, and what the planned gear changes. When Fribbels' stats count gear as reforged, so do these.">${change}<span>now ${optNum(worn[k])}</span></span>` : ""}
       <span>${optNum(s[k])}${unit ? `<small>${unit}</small>` : ""}</span></dd></div>`; });
   return rows.length ? `<dl class="stat-sheet" title="${statTip(hero)}">${rows.join("")}</dl>` : "";
 }

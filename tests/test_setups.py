@@ -233,4 +233,5 @@ def test_what_the_planned_gear_changes():
     for reforged in (False, True):  # as Fribbels worked them out
         got = shown({k: v for k, v in opt.build_stats(unit, six, reforged).items() if k in opt.STATS})
         assert {k: v - got["wornStats"][k] for k, v in got["stats"].items()} == {**dict.fromkeys(opt.STATS, 0), "spd": 3 if not reforged else -2}
+    assert shown(dict.fromkeys(opt.STATS, 0))["stats"]["spd"] == opt.build_stats(unit, six, False)["spd"]  # Fribbels has none
     assert shown({}, on=True)["wornStats"] == {}  # everything is on: nothing changes

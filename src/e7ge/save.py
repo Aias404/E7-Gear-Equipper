@@ -77,6 +77,8 @@ class Hero:
     @classmethod
     def from_json(cls, d: dict) -> "Hero":
         stats = {k: d.get(k) for k in ("atk", "hp", "def", "spd", "cr", "cd", "eff", "res")}
+        if not stats["hp"]:  # Fribbels saves zeros for a hero without six pieces
+            stats = {}
         return cls(
             id=str(d.get("id") or ""),
             name=d.get("name") or "Unknown hero",

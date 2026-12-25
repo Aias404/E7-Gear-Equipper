@@ -25,6 +25,7 @@ def test_move_build_to_another_hero(save_dict):
     ov = build_overview(save, None, {"moves": m})
     assert _planned(ov, "Kise") == ruele_build  # Kise has every Ruele piece; Kise's own pieces are off the plan
     assert _planned(ov, "Ruele of Light") == {}
+    assert _hero(before, "Kise")["stats"] and _hero(ov, "Kise")["stats"] == {}  # Fribbels' stats were for the old build
     assert _hero(ov, "Kise")["movedFrom"] == "Ruele of Light"
     assert _hero(ov, "Ruele of Light")["movedTo"] == "Kise"
     assert not set(kise_old.values()) & set(_planned(ov, "Kise").values())
