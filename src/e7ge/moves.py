@@ -102,6 +102,7 @@ def reconcile(save: Save | None, settings: dict) -> bool:
         return False
     settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
     settings["keeps"], settings["setups"], settings["builds"], settings["heroOrder"] = new
+    follow_mods(settings, adopted)
     return True
 
 
@@ -342,6 +343,23 @@ def add_keep(full: Save, settings: dict, hero_id: str, worn: dict, slots=None) -
     because its move is done only fits without that move."""
     settings["moves"], keeps = active(full, settings.get("moves") or [], settings.get("keeps") or [])
     settings["keeps"] = make_keep(apply_moves(full, settings["moves"]), keeps, hero_id, worn, slots)
+
+
+def follow_mods(settings: dict, heroes: dict) -> None:
+    """The substat modifications planned for a hero's build go with it (old hero ID -> new)."""
+    for m in (settings.get("mods") or {}).values():
+        m["heroId"] = heroes.get(m.get("heroId"), m.get("heroId"))
+
+
+def valid_mods(plan: Save, scan: dict | None, mods: dict) -> dict:
+    """The planned substat modifications (in-game item ID -> {heroId, from, to}) that still apply: the piece is planned
+    for that hero in `plan` (see `planned`), and the gear load doesn't show the substat changed yet."""
+    owner = {i.ingame_id: i.equipped_by_id for i in plan.items if i.ingame_id in mods}
+    subs = {i.ingame_id: i.substats for i in plan.items if i.ingame_id in mods}
+    subs |= {str(d["ingameId"]): d.get("substats") or [] for d in (scan or {}).get("items") or []
+             if isinstance(d, dict) and str(d.get("ingameId")) in mods}
+    return {g: m for g, m in mods.items() if m.get("heroId") and owner.get(g) == m["heroId"]
+            and m["from"] in (have := {s.get("type") for s in subs[g]}) and m["to"] not in have}
 
 
 def valid_keeps(save: Save, keeps: list) -> list:

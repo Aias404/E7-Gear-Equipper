@@ -265,7 +265,12 @@ class AppState:
         if save is None:
             save = self.save()
         settings = appdata.load_settings()
-        if moves.reconcile(save, settings):
+        changed = moves.reconcile(save, settings)
+        mods = settings.get("mods")
+        if mods and not (save is None and self._save_error):  # without the plan nobody knows
+            settings["mods"] = moves.valid_mods(moves.planned(self.full_save(settings), settings), scanner.load_scan(), mods)
+            changed |= settings["mods"] != mods
+        if changed:
             appdata.save_settings(settings)
         return settings
 
@@ -1201,6 +1206,7 @@ def _make_handler(state: AppState):
                     settings["nicknames"].pop(uid, None)
             if "move" in body:
                 target = self._move(settings, body["move"])
+                moves.follow_mods(settings, {str(body["move"].get("fromHeroId") or ""): target})
             if "addHero" in body:
                 target = self._add_heroes(settings, None if body["addHero"].get("all") else str(body["addHero"]["unitId"]))
             if "removeHero" in body:
@@ -1226,7 +1232,7 @@ def _make_handler(state: AppState):
                     now = {i.ingame_id for i in moves.planned(full, settings).items if i.equipped_by_id == hero_id}
                     if now != {str(d["ingameId"]) for d in gear.values()}:
                         moves.add_keep(full, settings, hero_id, gear)
-                    self._plan_swaps(settings, gear, keep.get("mods"))
+                    self._plan_swaps(settings, hero_id, gear, keep.get("mods"))
             if "undoMod" in body:
                 (settings.get("mods") or {}).pop(str(body["undoMod"].get("ingameId") or ""), None)
             if "undoKeep" in body:
@@ -1352,7 +1358,7 @@ def _make_handler(state: AppState):
             full = state.full_save(settings)
             if isinstance(keep.get("gear"), dict) and keep["gear"]:
                 worn = self._chosen(full, scan, keep["gear"])
-                self._plan_swaps(settings, worn, keep.get("mods"))
+                self._plan_swaps(settings, hero_id, worn, keep.get("mods"))
                 if keep.get("mods") and {str(d["ingameId"]) for d in worn.values()} <= {
                         i.ingame_id for i in moves.planned(full, settings).items if i.equipped_by_id == hero_id}:
                     return  # its planned gear, only with modifications
@@ -1365,15 +1371,15 @@ def _make_handler(state: AppState):
             moves.add_keep(full, settings, hero_id, worn, list(slots) if slots else None)
 
         @staticmethod
-        def _plan_swaps(settings: dict, gear: dict, mods: dict | None) -> None:
+        def _plan_swaps(settings: dict, hero_id: str, gear: dict, mods: dict | None) -> None:
             """Remember the substat modifications a chosen build counts on (in-game item ID -> {from, to}, the gear
-            stats), for its hero's page. What was planned for these pieces before goes."""
+            stats), for its hero's page. What was planned for these pieces before goes; see `moves.valid_mods`."""
             ids = {str(d["ingameId"]) for d in gear.values()}
             planned = {i: m for i, m in (settings.get("mods") or {}).items() if i not in ids}
             for i, m in (mods or {}).items():
                 if i not in ids or m["from"] not in SUBSTAT_TYPES or m["to"] not in SUBSTAT_TYPES:
                     raise ValueError("Your gear changed since this search. Search again.")
-                planned[i] = {"from": m["from"], "to": m["to"]}
+                planned[i] = {"heroId": hero_id, "from": m["from"], "to": m["to"]}
             settings["mods"] = planned
 
         @staticmethod

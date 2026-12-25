@@ -51,7 +51,7 @@ const state = {
   setup: null, // the hero setup on the Rank and setup page, and what can be chosen (server.py: hero_setup)
   saving: Promise.resolve(), // the last change made there
   rankSearch: "",
-  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, own }
+  opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, own, filter }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
   manyOn: new Set(stored("manyOn", [])), // optimizer heroes ticked there
   shop: null, // refreshing the Secret Shop: { running, seq, st }
@@ -1091,6 +1091,7 @@ async function searchBuilds(hero, form) {
     o.form = form || r.form;
     o.result = r;
     o.error = r.error || null;
+    if (o.filter) o.pick = "0"; // Filter pressed meanwhile picked a row of the old list
   } catch (err) {
     if (state.opt !== o) return;
     o.result = null; o.error = err.message;
@@ -1311,8 +1312,11 @@ function renderFilterForm() {
     <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th></tr></thead><tbody>${OPT_RATINGS.map((s) => `<tr>${limit(s)}</tr>`).join("")}</tbody></table>
   </div>
   <div class="page-tools"><button type="submit" class="primary" title="Find the best builds with these filters. It never changes anything in Fribbels or the game.">Search</button>
+    <button type="button" id="optFilter" title="Hide the builds below that don't fit Min and Max, without a new search. Every other setting needs a Search.">Filter</button>
     <span id="optFrom" class="page-tools"></span></div>`;
 }
+
+const fitsLimits = (stats, limits) => Object.entries(limits).every(([k, [lo, hi]]) => (lo === null || stats[k] >= lo) && (hi === null || stats[k] <= hi));
 
 function renderBuilds() {
   const box = $("optBuilds"), o = state.opt;
@@ -1326,26 +1330,28 @@ function renderBuilds() {
   const problem = o.error ? `<div class="read-msg bad">${esc(o.error)}</div>` : "";
   if (!r) { box.innerHTML = problem; return; }
   const builds = r.builds || [];
+  const fits = builds.map((b, n) => n).filter((n) => !o.filter || fitsLimits(builds[n].stats, o.filter));
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
   const gone = !r.savedGone.length ? "" : `<div class="opt-pick opt-gone" title="They use gear that isn't in your gear load, or were saved in Fribbels with substat modifications, which the app can't read. Without a ✕: change it in Fribbels."><span class="muted">Saved builds that can't be used here:</span>
     ${r.savedGone.map((b, n) => b.key ? `<button type="button" class="opt-chip" data-opt-gone="${n}" title="Remove ${esc(b.name)}">${esc(b.name)} ✕</button>` : `<span>${esc(b.name)}</span>`).join("")}</div>`;
   const waiting = o.busy && !r.candidates; // the search before this one gave an error
   const late = o.error || waiting || r.complete ? "" : `<div class="note-box">Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds. A higher minimum or a lower Top % makes the search faster.</div>`;
   const sort = o.form.sort;
-  const found = waiting ? `<p class="muted">Searching…</p>` : o.error ? problem : builds.length
+  const found = waiting ? `<p class="muted">Searching…</p>` : o.error ? problem : builds.length && o.filter
+    ? `<p class="muted"><b>${fits.length || "None"} of the ${builds.length} builds found</b> ${fits.length === 1 ? "fits" : "fit"} Min and Max.${out} <b>Search</b> looks for more that do.${o.busy ? " Searching…" : ""}</p>` : builds.length
     ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${out} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
     : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
-  if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
+  if (!fits.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
   const cells = (stats) => OPT_COLUMNS.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
   const taken = (b) => b.items.filter((id) => { const w = r.items[id].ownerId; return w && w !== selectedHero().heroId; }).length;
   const swaps = builds.some(swapCount);
   const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td>${swaps ? `<td>${swapCount(b) || ""}</td>` : ""}</tr>`;
-  if (!pickedBuild()) o.pick = builds.length ? "0" : r.current ? "now" : "s0";
+  if (!pickedBuild() || (builds[o.pick] && !fits.includes(Number(o.pick)))) o.pick = fits.length ? String(fits[0]) : r.current ? "now" : "s0";
   box.innerHTML = `${late}${found}${gone}
     <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${OPT_COLUMNS.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th>${swaps ? `<th title="Pieces this build wants a substat modification on">Modify</th>` : ""}</tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear below.`, "opt-current") : ""}</thead>
       <tbody>${r.saved.map((b, n) => row("s" + n, b, "★ " + b.name, "A build you saved. Click to show its gear below.", "opt-saved")).join("")}
-      ${builds.map((b, n) => row(n, b, n + 1, "Show this build's gear below")).join("")}</tbody></table></div>
+      ${fits.map((n) => row(n, builds[n], n + 1, "Show this build's gear below")).join("")}</tbody></table></div>
     <div id="optBuild"></div>`;
   renderBuild();
 }
@@ -1551,6 +1557,13 @@ function optClick(t) {
   if (t.id === "optReset") {
     localStorage.removeItem("e7ge:optimize:" + selectedHero().heroId);
     return searchBuilds(selectedHero(), null);
+  }
+  if (t.id === "optFilter") { // like Fribbels' Filter button: a Search shows every build again
+    const o = state.opt;
+    o.filter = Object.values(o.form.limits).flat().some((v) => v !== null) ? structuredClone(o.form.limits) : null;
+    o.own = true;
+    store("optimize:" + o.heroId, o.form);
+    return renderBuilds();
   }
   if (t.dataset.optDel === "min_enhance") { state.opt.form.min_enhance = 0; return renderFilterForm(); }
   if (t.dataset.optDel) {
@@ -2155,7 +2168,7 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "rankUndo") return setRank({ reset: true });
   const rankRow = e.target.closest("tr[data-rank-hero]");
   if (rankRow && !e.target.matches("input")) return pickRank(rankRow.dataset.rankHero);
-  const opt = e.target.closest("#optUse, #optUnsave, #optSetupReset, #optReset, [data-opt-gone], [data-opt-del], [data-opt-sort], [data-opt-pick]");
+  const opt = e.target.closest("#optUse, #optUnsave, #optSetupReset, #optReset, #optFilter, [data-opt-gone], [data-opt-del], [data-opt-sort], [data-opt-pick]");
   if (opt) return optClick(opt);
   if (e.target.id === "chibiReset") return saveChibi({ size: 1, speed: 1, dashAt: null });
   const mouse = e.target.closest("button[data-mouse]");

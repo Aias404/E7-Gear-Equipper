@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -97,6 +99,38 @@ def test_a_build_that_counts_on_modifications(app):
     assert not any(s.get("swap") for h in app("/api/settings", {})[1]["heroes"] for s in h["slots"])
 
     assert app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {"999": {"from": "Speed", "to": "Health"}}}})[0] == 422
+
+
+def test_planned_modifications_stay_with_the_build_they_were_chosen_for(app):
+    def to_modify(ov):
+        return {(h["heroId"], s["item"]["ingameId"]) for h in ov["heroes"] for s in h["slots"] if s.get("swap")}
+
+    def use(gear):
+        """Aki's pieces on Kise, all but one with a modification."""
+        mods = {g: {"from": "Speed", "to": "Health"} for g in ids[1:]}
+        ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": gear, "mods": mods}})[1]
+        assert to_modify(ov) == {("kise", g) for g in ids[1:]}
+
+    ids = [str(n) for n in range(113, 119)]
+    akis, free = dict(zip(server.moves.GEAR_SLOTS, ids)), {s: str(n) for n, s in enumerate(server.moves.GEAR_SLOTS, 119)}
+    use(akis)
+    ov = app("/api/settings", {"undoKeep": {"heroId": "kise"}})[1]
+    assert not to_modify(ov) and hero(ov, "aki")["slots"][1]["item"]["ingameId"] == ids[1]  # Aki's again, nobody chose it for Aki
+    use(akis)
+    assert not to_modify(app("/api/settings", {"keep": {"heroId": "kise", "gear": free}})[1])
+    assert not to_modify(app("/api/settings", {"keep": {"heroId": "kise", "gear": akis}})[1])  # and they don't come back
+    # A build given to another hero takes them along, also back.
+    use(akis)
+    assert to_modify(app("/api/settings", {"move": {"fromHeroId": "kise", "toHeroId": "tama"}})[1]) == {("tama", g) for g in ids[1:]}
+    assert to_modify(app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "kise"}})[1]) == {("kise", g) for g in ids[1:]}
+
+    def load(kind):
+        items = [dict(i) for i in account()["items"]]
+        items[13]["substats"] = [items[13]["substats"][0], {"type": kind, "value": 4, "rolls": 1, "modified": True}]
+        scanner.save_scan({"heroes": [], "items": items}, "scanner")
+        return to_modify(app("/api/settings", {})[1])
+    assert load("Health") == {("kise", g) for g in ids[2:]}
+    assert load("Speed") == {("kise", g) for g in ids[2:]}  # done once, also when the substat is changed back later
 
 
 def test_several_heroes_with_modifications(app):
@@ -233,6 +267,17 @@ def test_the_page_offers_every_set():
     page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
     assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node to run the page's code")
+def test_filter_keeps_the_builds_within_min_and_max():
+    page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    code = re.search(r"const fitsLimits = .*;", page)[0]
+    limits = [{}, {"spd": [200, None]}, {"spd": [201, None]}, {"spd": [None, 200]}, {"spd": [None, 199]},
+              {"spd": [None, None], "hp": [1, 9]}, {"spd": [200, 200], "hp": [10, None]}]
+    out = subprocess.run(["node", "-e", f"{code} console.log(JSON.stringify({json.dumps(limits)}.map((l) => fitsLimits({{spd: 200, hp: 9}}, l))))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [True, True, False, True, False, True, False]
 
 
 # --- several heroes in rank order ---
