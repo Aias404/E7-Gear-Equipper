@@ -169,14 +169,14 @@ async function runSearch(o, heroId, gotForm) {
     Object.assign(o, { form: r.form, fromFribbels: r.fromFribbels });
     gotForm();
   }
-  return call("/api/optimize", { heroId, form: o.form, id: o.id, search: !o.cancelled }); // Cancel can come before there is a search to stop
+  return call("/api/optimize", { heroId, form: o.form, id: o.id, search: !o.cancelled }); // given up before there was a search to stop
 }
-// The search answers with the builds it has found so far.
+// Nobody waits for this search any more: another one starts, or the page is left.
 function cancelSearch(o) {
   o.cancelled = true;
   call("/api/optimize/cancel", { id: o.id }).catch(() => {}); // it ends by itself after its time limit
 }
-const stoppedText = (o) => o.cancelled ? "You stopped the search, so there may be better builds." : `Stopped after ${Math.round(o.result.seconds)} seconds, so there may be better builds.`;
+const stoppedText = (r) => `Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds.`;
 // The numbers Fribbels shows next to his search: every way to pick six of the pieces searched. BigInt: more than a number can hold exactly.
 const permutations = (r) => Object.values(r.candidates).reduce((n, c) => n * BigInt(c), 1n).toLocaleString("en-US");
 const swapCount = (b) => Object.keys(b.mods || {}).length;
