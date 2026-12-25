@@ -1496,7 +1496,8 @@ async function saveBuild() {
     const data = await call("/api/settings", { saveBuild: { heroId: hero.heroId, gear: buildGear(b, r.items), name } });
     hideMessage();
     setOverview(data);
-    if (name === null) b.savedAs = r.saved.splice(r.saved.findIndex((s) => s.items.every((id) => b.items.includes(id))), 1)[0].name; else r.saved.push({ ...b, name });
+    const at = r.saved.findIndex((s) => s.items.every((id) => b.items.includes(id))); // looked up again: it can be pressed twice
+    if (name !== null) { if (at < 0) r.saved.push({ ...b, name }); } else if (at >= 0) b.savedAs = r.saved.splice(at, 1)[0].name;
     if (busy || state.opt !== o) searchAgain(hero); else renderBuilds(); // a search under way may not know this change
   } catch (err) { showMessage(err.message); if (state.opt === o) renderBuilds(); }
   if ($("optSave")) $("optSave").focus({ preventScroll: true });
