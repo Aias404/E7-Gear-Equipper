@@ -211,3 +211,19 @@ All roadmap steps are done (user, 2026-12-05). README is kept short for humans; 
 - Keep the README up to date with user-facing changes. Write it in plain English, for a non-developer.
 - Commit to `main` and push after each finished feature, with tests passing.
 - After each change, check the page in a browser.
+
+## Agent skills
+
+For [Matt Pocock's engineering skills](https://github.com/mattpocock/skills) (`/triage`, `/to-spec`, `/to-tickets`, ...).
+
+### Issue tracker
+
+GitHub issues of this repo, which are public. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The skills' five default labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the root, made when first needed. See `docs/agents/domain.md`.
