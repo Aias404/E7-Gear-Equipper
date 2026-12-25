@@ -76,7 +76,7 @@ def test_a_build_that_counts_on_modifications(app):
     code, got = app("/api/optimize", {"heroId": "kise", "form": form})
     best = got["builds"][0]
     assert code == 200 and set(best["items"]) == set(got["current"]["items"]) and len(best["mods"]) == 2
-    assert all(m == {"from": "Speed", "to": "Health", "text": "Health 259"} for m in best["mods"].values())  # level 90
+    assert all(m == {"from": "Speed", "to": "Health", "text": "Health 259", "was": 3} for m in best["mods"].values())  # level 90
     assert best["stats"]["hp"] > got["current"]["stats"]["hp"]
 
     ids = {got["items"][i]["ingameId"]: m for i, m in best["mods"].items()}
@@ -155,6 +155,9 @@ def test_a_substat_rolled_again_for_a_higher_value(app):
         return note(app("/api/settings", {})[1])
     assert load(3, True) == todo  # modified with nothing gained: still to do
     assert load(4, True) == []
+    # Chosen on a page that was still open from before that gear load: done, so nothing to do.
+    again = {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {ingame: m}}}
+    assert note(app("/api/settings", again)[1]) == []
 
 
 def test_several_heroes_with_modifications(app):
