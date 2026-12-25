@@ -20,10 +20,12 @@ from e7ge import appdata
 RAW_BASE = "https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/"
 HERODATA_URL = RAW_BASE + "data/cache/herodata.json"
 ARTIFACTS_URL = RAW_BASE + "data/cache/artifactdata.json"
-HERODATA_MAX_AGE = 7 * 24 * 3600
+HERODATA_MAX_AGE = 24 * 3600  # a hero just released can be added to the plan the next day
 MAX_BYTES = 20_000_000  # a picture or list is never bigger
 MISSING_RETRY = 3600  # a hero not in the data: download it again at most this often
-ELEMENT_FILE = {"fire": "fire", "ice": "ice", "wind": "earth", "earth": "earth", "light": "light", "dark": "dark"}
+ELEMENT_FILE = {"fire": "fire", "ice": "ice", "wind": "earth", "earth": "earth", "light": "light", "dark": "dark",
+                "aether": "aether"}
+AETHER_ICON = "https://raw.githubusercontent.com/CeciliaBot/E7Assets-Temp/main/assets/img/cm_icon_proaether.png"  # Fribbels has none
 ROLES = {"warrior", "knight", "assassin", "ranger", "mage", "manauser"}
 GEARS = {"weapon", "helmet", "armor", "necklace", "ring", "boots"}
 _SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -60,7 +62,7 @@ def _cache_dir() -> Path:
 
 
 def _cached_json(url: str, force: bool = False) -> dict:
-    """The file at `url`, downloaded again once a week or with `force`. {} when offline with no copy."""
+    """The file at `url`, downloaded again once a day or with `force`. {} when offline with no copy."""
     path = _cache_dir() / url.rsplit("/", 1)[1]
     if force or not path.is_file() or time.time() - path.stat().st_mtime >= HERODATA_MAX_AGE:
         try:
@@ -88,7 +90,7 @@ def artifact_data() -> dict:
 def hero_data(force: bool = False) -> dict:
     """name -> {code, element, role, rarity, icon, status}. Empty when offline with no cache.
 
-    Downloaded again once a week, or right away (`force`) when a hero isn't in it: a newly
+    Downloaded again once a day, or right away (`force`) when a hero isn't in it: a newly
     released hero shows up as soon as Fribbels' repository has it."""
     global _heroes, _heroes_loaded_at
     with _lock:
@@ -157,13 +159,15 @@ def lookup(name: str, code: str | None = None) -> dict:
 
 
 def icon_url(kind: str, key: str) -> str | None:
-    """Only builds URLs inside Fribbels' repository, never from arbitrary input."""
+    """Only builds URLs inside Fribbels' repository (and one fixed one), never from arbitrary input."""
     if not _SAFE.match(key or ""):
         return None
     if kind == "set":
         return RAW_BASE + f"app/assets/set{key.lower()}.png"
     if kind == "gear" and key.lower() in GEARS:
         return RAW_BASE + f"app/assets/gear{key.lower()}.png"
+    if (kind, key) == ("element", "aether"):
+        return AETHER_ICON
     if kind == "element" and key in set(ELEMENT_FILE.values()):
         return RAW_BASE + f"app/assets/element{key}.png"
     if kind == "class" and key in ROLES:

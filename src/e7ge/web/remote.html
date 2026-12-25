@@ -13,7 +13,7 @@
 <style>
   :root { --bg: #0f1320; --panel: #171c2c; --panel-2: #20263a; --border: #2c344d; --text: #e8e9f1; --muted: #98a0b8;
     --accent: #deb055; --ok: #4fbf7f; --bad: #e46a6a; --mod: #4fd1c5;
-    --fire: #f08a6a; --ice: #7cc4f5; --earth: #8fcf7a; --light: #f1d27a; --dark: #c49af2; color-scheme: dark; accent-color: var(--accent); }
+    --fire: #f08a6a; --ice: #7cc4f5; --earth: #8fcf7a; --light: #f1d27a; --dark: #c49af2; --aether: #d0e3fe; color-scheme: dark; accent-color: var(--accent); }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.4 system-ui, sans-serif; }
@@ -53,7 +53,7 @@
   input[type=search], select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
     min-height: 44px; padding: 6px 10px; min-width: 0; }
   #findHero { width: 100%; }
-  .el-fire { --el: var(--fire); } .el-ice { --el: var(--ice); } .el-earth { --el: var(--earth); } .el-light { --el: var(--light); } .el-dark { --el: var(--dark); }
+  .el-fire { --el: var(--fire); } .el-ice { --el: var(--ice); } .el-earth { --el: var(--earth); } .el-light { --el: var(--light); } .el-dark { --el: var(--dark); } .el-aether { --el: var(--aether); }
   #picker { display: grid; gap: 14px; } #heroCards { display: grid; gap: 8px; }
   #heroCards button { display: flex; align-items: center; gap: 12px; padding: 6px 12px; line-height: 1.2; } #heroCards small { margin-left: auto; white-space: nowrap; }
   .portrait-wrap { position: relative; flex: none; width: 44px; height: 44px; } .portrait { width: 44px; height: 44px; border-radius: 8px; } .portrait-wrap > img { position: absolute; inset: 0; }

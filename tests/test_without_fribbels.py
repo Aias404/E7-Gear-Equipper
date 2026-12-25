@@ -6,9 +6,10 @@ import pytest
 
 pytest.importorskip("numpy")
 
-from e7ge import appdata, moves, scanner, setups  # noqa: E402
+from e7ge import appdata, gamedata, moves, scanner, setups  # noqa: E402
 from e7ge.save import default_save_path, parse_save  # noqa: E402
 from e7ge.stats import GEAR_SLOTS  # noqa: E402
+from test_optimizer import STATUS  # noqa: E402
 from test_optimize_page import account, app, chosen, hero, running  # noqa: E402, F401
 
 UNITS = [{"unitId": u, "name": n, "code": n[:4], "stars": 6, "awaken": 6} for u, n in (("1", "Tamarinne"), ("2", "Kise"), ("3", "Aki"))]
@@ -91,6 +92,37 @@ def test_a_hero_added_here_can_be_removed_but_not_by_undoing_a_move(app):  # noq
     s = appdata.load_settings()
     assert code == 200 and unit(ov, "4")["heroId"] is None and not (s["createdHeroes"] or s["keeps"] or s["builds"] or s["moves"])
     assert app("/api/settings", {"removeHero": {"heroId": "kise"}})[0] == 422  # Fribbels' own
+
+
+def test_add_a_hero_you_do_not_own(app):  # noqa: F811
+    load_gear()
+    gamedata.set_hero_data({**gamedata.hero_data(), "Ruele of Light": {"code": "c2002", "status": STATUS}})
+    code, ov = app("/api/settings", {"addHero": {"name": "Ruele of Light"}})
+    ruele = hero(ov, ov["moveTargetHeroId"])
+    assert code == 200 and ruele["name"] == "Ruele of Light" and ruele["createdHere"] and ruele["notScanned"]
+    assert ruele["rank"] == 4 and not worn(ruele)
+    assert app("/api/settings", {"addHero": {"name": "Ruele of Light"}})[1]["moveTargetHeroId"] == ruele["heroId"]  # pressed twice
+    assert app("/api/settings", {"addHero": {"name": "Nobody"}})[0] == 422
+    assert len(appdata.load_settings()["createdHeroes"]) == 1
+    # It can get a build, and a later gear load that has the hero links it.
+    got = app("/api/optimize", {"heroId": ruele["heroId"], "form": None})[1]
+    got = app("/api/optimize", {"heroId": ruele["heroId"], "form": {**got["form"], "sort": "hp"}})[1]
+    app("/api/settings", {"keep": {"heroId": ruele["heroId"], "gear": chosen(got)}})
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": [*UNITS, {"unitId": "5", "name": "Ruele of Light", "code": "c2002", "stars": 5, "awaken": 0}], "items": scan["items"]}, "scanner")
+    ov = app.state.overview()
+    assert unit(ov, "5")["heroId"] == ruele["heroId"] and worn(unit(ov, "5")) == chosen(got) and "u:5" in ov["toChange"]
+    # A second copy later on doesn't take the build, or leave it with nobody.
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": [*({**u, "awaken": 6, "stars": 6} for u in scan["heroes"]), {**scan["heroes"][-1], "unitId": "6", "awaken": 6, "stars": 6}],
+                       "items": scan["items"]}, "scanner")
+    ov = app.state.overview()
+    assert unit(ov, "5")["heroId"] == ruele["heroId"] and unit(ov, "6")["heroId"] is None
+
+
+def test_add_by_name_a_hero_of_the_gear_load(bare):
+    ov = bare("/api/settings", {"addHero": {"name": "Kise"}})[1]
+    assert unit(ov, "2")["heroId"] == ov["moveTargetHeroId"] and unit(ov, "2")["equipped"] == 6
 
 
 def test_adding_a_hero_takes_nothing_from_the_plan():
