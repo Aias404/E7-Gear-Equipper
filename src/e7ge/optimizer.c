@@ -10,7 +10,7 @@
 #define API
 #endif
 #define SLOTS 6
-#define WIDTH 32 /* most columns: 8 stats, a minimum per rating (9) and a maximum per stat (8), the weighted sum */
+#define WIDTH 32 /* most columns: 8 stats, a minimum per rating (13), a band (2), a maximum per stat (8), the weighted sum */
 
 typedef void (*found_fn)(int count, const int *picks, const int *pair);
 

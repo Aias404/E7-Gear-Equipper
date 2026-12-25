@@ -349,12 +349,15 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 #optSetup summary { cursor: pointer; }
 .extra-stats { grid-template-columns: 1fr 1fr; margin-top: 10px; }
 .opt-grid { display: flex; flex-wrap: wrap; gap: 14px 72px; align-items: flex-start; margin-bottom: 14px; }
-.opt-col { flex: 0 1 auto; max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
+.opt-col { flex: 0 1 auto; max-width: 460px; display: flex; flex-direction: column; gap: 6px; }
 .opt-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .opt-label { width: 70px; color: var(--muted); }
 .opt-pick select, .opt-chip { padding: 3px 8px; }
 .opt-pick select { width: 170px; }
 .opt-chip { border-color: var(--accent); }
+.opt-forced { display: inline-flex; gap: 4px; }
+.opt-forced input { width: 62px; padding: 3px 6px; }
+.opt-pick label select { width: auto; }
 .opt-checks { display: grid; gap: 4px; margin: 8px 0; }
 .opt-checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .opt-limits { border-collapse: collapse; }

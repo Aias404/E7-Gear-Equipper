@@ -970,8 +970,11 @@ const OPT_RATINGS = [["ehp", "EHP", "Effective HP: health × (defense ÷ 300 + 1
   ["ehpps", "EHP/s", "Effective HP × speed ÷ 1000"], ["dmg", "Dmg", "Average damage: attack with crit chance and crit damage counted, and damage sets"],
   ["dmgps", "Dmg/s", "Average damage × speed ÷ 1000"], ["mcdmg", "MaxCrit", "Damage when every hit crits: attack × crit damage, and damage sets"],
   ["mcdmgps", "MaxCrit/s", "Damage when every hit crits × speed ÷ 1000"], ["dmgh", "HP dmg", "For damage from health: health ÷ 10 × crit damage"],
-  ["dmgd", "Def dmg", "For damage from defense: defense × crit damage"]];
+  ["dmgd", "Def dmg", "For damage from defense: defense × crit damage"],
+  ...[1, 2, 3].map((n) => [`s${n}`, `S${n}`, `Skill ${n} damage: one crit with the skill fully enhanced on a target with 1,500 defense, damage sets included. Buffs, elements, soulburn and artifacts aren't counted. A skill that can't crit counts as a normal hit`]),
+  ["cp", "CP", "Combat power: from the stats alone. The game adds a share for skill levels, artifact and exclusive equipment, the same for every build"]];
 const OPT_COLUMNS = [...OPT_STATS, ...OPT_RATINGS];
+const optFits = (hero) => ([k]) => !/^s\d$/.test(k) || !hero || hero.skills.includes(k); // no column for a skill without damage
 const OPT_LABEL = Object.fromEntries(OPT_COLUMNS.map(([k, , tip]) => [k, tip.split(":")[0]]));
 const SLOT_NAMES = ["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"];
 const SETS_4 = ["Speed", "Attack", "Destruction", "Lifesteal", "Counter", "Rage", "Revenge", "Injury", "Protection", "Reversal", "Riposte", "Warfare", "Weakening"];
@@ -982,6 +985,7 @@ const MAIN_LABEL = { AttackPercent: "Attack %", HealthPercent: "Health %", Defen
 const FLAT = ["Attack", "Health", "Defense"], SHARE = ["AttackPercent", "HealthPercent", "DefensePercent"];
 const MAINS = { Necklace: ["CriticalHitChancePercent", "CriticalHitDamagePercent", ...SHARE, ...FLAT],
   Ring: [...SHARE, "EffectivenessPercent", "EffectResistancePercent", ...FLAT], Boots: ["Speed", ...SHARE, ...FLAT] };
+const FORCED_TIP = "Every piece must have one of these substats, or as many of them as you ask for, each with at least the value you type. The main stat counts too, so boots with Speed as main stat have Speed.";
 const setName = (key) => key.replace(/Set$/, "");
 const heroLabel = (id) => (state.overview.optimizerHeroes.find((h) => h.heroId === id) || {}).label || "a hero that's gone";
 function setIcons(items) { // full sets only, like the game counts them
@@ -1189,6 +1193,7 @@ function renderFilterForm() {
   if (!box) return;
   if (!f) { box.innerHTML = `<p class="muted">${state.opt && state.opt.busy ? "Searching…" : ""}</p>`; return; }
   while (f.sets.length < 3) f.sets.push([]);
+  f.forced = f.forced || {}; // not in searches stored before
   const sets = [["4 pieces", SETS_4.map((s) => s + "Set")], ["2 pieces", SETS_2.map((s) => s + "Set")]];
   const num = (path, value, tip, extra = "") => `<input type="number" step="any" data-opt-num="${path}" value="${esc(value)}" aria-label="${esc(tip)}" title="${esc(tip)}" ${extra}>`;
   const slide = (path, value, tip, min, max, step) => `<span class="opt-slide" title="${esc(tip)}"><input type="range" data-opt-num="${path}" class="${Number(value) ? "" : "zero"}" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${esc(value)}" aria-label="${esc(tip)}"><output>${esc(value)}</output></span>`;
@@ -1198,10 +1203,15 @@ function renderFilterForm() {
   const without = [...f.exclude_sets.map((s) => optChip("exclude_sets", s, `no ${setName(s)}`)),
     ...f.exclude_heroes.map((h) => optChip("exclude_heroes", h, `not from ${heroLabel(h)}`)),
     ...(f.min_enhance > 0 ? [optChip("min_enhance", "", `only +${f.min_enhance} or higher`)] : [])];
+  const forced = Object.keys(f.forced).length;
   box.innerHTML = `<div class="opt-grid">
     <div class="opt-col">
       ${[0, 1, 2].map((n) => optPicker(`sets.${n}`, n ? "and" : "Sets", f.sets[n], sets, setName, "The build must have one of these sets. Pick the same 2-piece set in two rows for 4 pieces of it. Leave a row on any for free pieces.")).join("")}
       ${Object.entries(MAINS).map(([slot, kinds]) => optPicker(`mains.${slot}`, slot, f.mains[slot] || [], [["", kinds]], (k) => MAIN_LABEL[k] || k, `Main stat of the ${slot.toLowerCase()}: one of these`)).join("")}
+      <div class="opt-pick" title="${FORCED_TIP}"><span class="opt-label">Substats</span>
+        ${Object.entries(f.forced).map(([s, least]) => `<span class="opt-forced">${optChip("forced", s, MAIN_LABEL[s])}${num(`forced.${s}`, least, `Lowest ${MAIN_LABEL[s]} on a piece. Empty = any.`, `min="0" placeholder="any"`)}</span>`).join("")}
+        <select data-opt-add="forced" aria-label="Substats every piece must have: add"><option value="">${forced ? "or…" : "any"}</option>${Object.entries(MAIN_LABEL).filter(([s]) => !(s in f.forced)).map(([s, label]) => `<option value="${s}">${label}</option>`).join("")}</select>
+        ${forced > 1 ? `<label>at least <select data-opt-num="forced_count" aria-label="How many of these substats every piece must have">${Array.from({ length: Math.min(forced, 5) }, (_, n) => `<option ${n + 1 === Math.min(f.forced_count || 1, forced) ? "selected" : ""}>${n + 1}</option>`).join("")}</select> per piece</label>` : ""}</div>
       <div class="opt-checks">
         ${check("reforge", "Count gear as reforged", "Level 85 gear at +15 counts with the stats it gets once you reforge it")}
         ${check("equipped", "Use gear planned for other heroes", "Off: only gear that isn't in any hero's build")}
@@ -1214,7 +1224,7 @@ function renderFilterForm() {
     <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th><th title="How much each substat is worth when the gear is ranked for Top %. 0 = nothing, negative = unwanted.">Priority</th></tr></thead>
       <tbody>${OPT_STATS.map((s) => `<tr>${limit(s)}<td>${slide(`priority.${s[0]}`, f.priority[s[0]] || 0, `How much ${s[2]} counts when the gear is ranked for the top %. 0 = nothing, below 0 = unwanted.`, -1, 3, 0.1)}</td></tr>`).join("")}
       <tr><th scope="row" colspan="3" title="Only the best part of each slot's gear is searched, ranked by the priorities above. At 100 all gear is searched and the priorities make no difference.">Search the top % by priority</th><td>${slide("top", f.top, "Top % of each slot's gear to search", 1, 100, 1)}</td></tr></tbody></table>
-    <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th></tr></thead><tbody>${OPT_RATINGS.map((s) => `<tr>${limit(s)}</tr>`).join("")}</tbody></table>
+    <table class="opt-limits"><thead><tr><th></th><th>Min</th><th>Max</th></tr></thead><tbody>${OPT_RATINGS.filter(optFits(selectedHero())).map((s) => `<tr>${limit(s)}</tr>`).join("")}</tbody></table>
   </div>
   <div class="page-tools"><button type="submit" class="primary" title="Find the best builds with these filters. It never changes anything in Fribbels or the game.">Search</button>
     <span id="optFrom" class="page-tools"></span></div>`;
@@ -1225,7 +1235,7 @@ function renderBuilds() {
   if (!box || !o) return;
   if ($("optFrom") && !o.busy) $("optFrom").innerHTML = `<button type="button" id="optReset" title="${o.fromFribbels ? "Fill the filters in from this hero's last search in Fribbels again" : "Clear every filter"}">${o.fromFribbels ? "Reset to Fribbels' search" : "Clear filters"}</button>
     <span class="muted">${o.own ? "Your last search here." : o.fromFribbels
-      ? "Filled in from this hero's last search in Fribbels. Not copied: his filters on gear score, CP, skill damage and substat modifications."
+      ? "Filled in from this hero's last search in Fribbels. Not copied: his filters on gear score, CP, skill damage, forced substats and substat modifications."
       : "No saved search in Fribbels for this hero."}</span>`;
   const r = o.result;
   if (o.busy && (!r || !o.form)) { box.innerHTML = o.form ? `<p class="muted">Searching…</p>` : ""; return; }
@@ -1242,12 +1252,13 @@ function renderBuilds() {
     ? `<p class="muted">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${out} Click a column to find the best builds by it.${o.busy ? " Searching…" : ""}</p>`
     : `<div class="empty-note"><b>No build fits these filters.</b> Gear left to choose from: ${SLOT_NAMES.map((s) => `${s} ${r.candidates[s]}`).join(", ")}. Lower a minimum, allow more main stats or raise Top %.${out}</div>`;
   if (!builds.length && !r.saved.length && !r.current) { box.innerHTML = late + found + gone; return; }
-  const cells = (stats) => OPT_COLUMNS.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
+  const columns = OPT_COLUMNS.filter(optFits(selectedHero()));
+  const cells = (stats) => columns.map(([k]) => `<td class="${k === sort ? "by" : ""}">${optNum(stats[k])}</td>`).join("");
   const taken = (b) => b.items.filter((id) => { const w = r.items[id].ownerId; return w && w !== selectedHero().heroId; }).length;
   const row = (pick, b, label, tip, cls = "") => `<tr data-opt-pick="${pick}" class="${cls}"><td><button type="button" class="link" title="${esc(tip)}">${esc(label)}</button></td><td>${setIcons(b.items.map((id) => r.items[id]))}</td>${cells(b.stats)}<td>${taken(b) || ""}</td></tr>`;
   if (!pickedBuild()) o.pick = builds.length ? "0" : r.current ? "now" : "s0";
   box.innerHTML = `${late}${found}${gone}
-    <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${OPT_COLUMNS.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th></tr>
+    <div class="table-wrap opt-results"><table class="reforge-table"><thead><tr><th></th><th>Sets</th>${columns.map(([k, label, tip]) => `<th aria-sort="${k === sort ? "descending" : "none"}"><button type="button" class="link" data-opt-sort="${k}" title="${esc(tip)}. Click to find the best builds by this.">${label}${k === sort ? " ↓" : ""}</button></th>`).join("")}<th title="Pieces planned for other heroes now">Taken</th></tr>
       ${r.current ? row("now", r.current, "Now", `The build this hero has planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6 pieces)` : ""}. Click to show its gear below.`, "opt-current") : ""}</thead>
       <tbody>${r.saved.map((b, n) => row("s" + n, b, "★ " + b.name, "A build you saved. Click to show its gear below.", "opt-saved")).join("")}
       ${builds.map((b, n) => row(n, b, n + 1, "Show this build's gear below")).join("")}</tbody></table></div>
@@ -1269,7 +1280,7 @@ function renderBuild() {
   const now = r.current;
   const planned = pick === "now" || (now && now.items.length === 6 && b.items.every((id) => now.items.includes(id)));
   const saved = r.saved[savedLike(b)];
-  const stats = OPT_COLUMNS.map(([k, label, tip]) => { const d = now ? b.stats[k] - now.stats[k] : 0;
+  const stats = OPT_COLUMNS.filter(optFits(hero)).map(([k, label, tip]) => { const d = now ? b.stats[k] - now.stats[k] : 0;
     return `<span class="stat" title="${esc(tip)}${now ? `. Planned now: ${optNum(now.stats[k])}` : ""}"><span class="k">${label}</span> <b>${optNum(b.stats[k])}</b>${optDiff(d)}</span>`; }).join("");
   const cards = b.items.map((id) => { const i = r.items[id];
     const note = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>` : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">${esc(heroLabel(i.ownerId))}'s</span>` : "";
@@ -1328,7 +1339,7 @@ function renderMany() {
     const hero = state.overview.heroes.find((h) => h.heroId === r.heroId), sort = r.form && r.form.sort;
     const name = `<td><a href="#/optimize/${encodeURIComponent(hero ? hero.key : "")}" title="Open this hero under Find a build, to change its filters or pick another build">${esc(heroLabel(r.heroId))}</a></td>`;
     const by = `<td>${r.form ? `<select data-many-sort="${esc(r.heroId)}" ${busy ? "disabled" : ""} aria-label="Best by" title="What the best build is picked by. After a change, search again.">
-      ${OPT_COLUMNS.map(([k]) => `<option value="${k}" ${k === sort ? "selected" : ""}>${esc(OPT_LABEL[k])}</option>`).join("")}</select>` : ""}</td>`;
+      ${OPT_COLUMNS.filter(optFits(hero)).map(([k]) => `<option value="${k}" ${k === sort ? "selected" : ""}>${esc(OPT_LABEL[k])}</option>`).join("")}</select>` : ""}</td>`;
     if (r.error) return `<tr>${name}${by}<td colspan="${OPT_STATS.length + 3}" class="many-note"><span class="down">${esc(r.error)}</span></td></tr>`;
     const stored = r.items.filter((i) => i.storage).length;
     const note = [r.same ? "planned already" : "", stored ? `${stored} in storage` : "", r.complete ? "" : "stopped early, there may be better"].filter(Boolean).join(", ");
@@ -1420,7 +1431,7 @@ function optChange(el) {
   const f = state.opt.form;
   if (el.dataset.optCheck) f[el.dataset.optCheck] = el.checked;
   else if (el.dataset.optAdd) {
-    optList(el.dataset.optAdd).push(el.value);
+    if (el.dataset.optAdd === "forced") f.forced[el.value] = null; else optList(el.dataset.optAdd).push(el.value);
     renderFilterForm();
     document.querySelector(`[data-opt-add="${el.dataset.optAdd}"]`).focus();
   } else {
@@ -1440,6 +1451,7 @@ function optClick(t) {
     return searchBuilds(selectedHero(), null);
   }
   if (t.dataset.optDel === "min_enhance") { state.opt.form.min_enhance = 0; return renderFilterForm(); }
+  if (t.dataset.optDel === "forced") { delete state.opt.form.forced[t.dataset.value]; return renderFilterForm(); }
   if (t.dataset.optDel) {
     const list = optList(t.dataset.optDel);
     list.splice(list.indexOf(t.dataset.value), 1);

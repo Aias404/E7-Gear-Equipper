@@ -98,6 +98,20 @@ def test_the_form_can_be_wrong(app):
     assert "New" in app("/api/optimize", {"heroId": "kise", "form": {**form, "sets": [["NewSet"]]}})[1]["error"]
     assert "numbers" in app("/api/optimize", {"heroId": "kise", "form": {**form, "limits": {"spd": ["9", None]}}})[1]["error"]
     assert "Reload" in app("/api/optimize", {"heroId": "kise", "form": {}})[1]["error"]
+    assert "substat" in app("/api/optimize", {"heroId": "kise", "form": {**form, "forced": {"Luck": None}}})[1]["error"]
+    assert "Kise's S2 deals no damage" in app("/api/optimize", {"heroId": "kise", "form": {**form, "sort": "s2"}})[1]["error"]
+    old = {k: v for k, v in form.items() if not k.startswith("forced")}  # a search the page stored before forced substats
+    assert app("/api/optimize", {"heroId": "kise", "form": old})[1]["builds"]
+
+
+def test_every_piece_has_the_forced_substats(app):
+    form = asdict(opt.Request(forced={"HealthPercent": 10, "Speed": None}, forced_count=2, lower_ranked_only=False))
+    got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+    used = [got["items"][i] for b in got["builds"] for i in b["items"]]
+    assert {i["ownerId"] for i in used if i["gear"] != "Ring"} == {"tama", "aki"}  # 30% and 12%, the others have 8% and 4%
+    assert {i["ownerId"] for i in used if i["gear"] == "Ring"} == {"tama", "kise", "aki", None}  # Health % is their main stat
+    skills = {h["heroId"]: h["skills"] for h in app.state.overview()["heroes"]}
+    assert skills["kise"] == ["s1", "s3"]  # the page has no column for S2
     assert app("/api/optimize", {"heroId": "nobody", "form": None})[0] == 422
     gamedata.set_hero_data({"Kise": {"code": "c1047"}})
     code, got = app("/api/optimize", {"heroId": "kise", "form": None})

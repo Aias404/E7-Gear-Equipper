@@ -50,3 +50,11 @@ def test_artifact_data_is_asked_for_once_when_offline(monkeypatch):
         raise OSError("offline")
     monkeypatch.setattr(fresh, "_download", offline)
     assert fresh.artifact_data() == {} == fresh.artifact_data() and len(calls) == 1
+
+
+def test_only_skills_that_deal_damage_are_kept_for_the_optimizer():
+    heal = {"hitTypes": [], "options": [{"name": "S2 heal", "pow": 0, "rate": 0, "selfHpScaling": .2}]}
+    hero = {"calculatedStatus": {"a": 1}, "skills": {"S1": {"pow": 1, "rate": .9}, "S2": heal, "S3": {"pow": 1, "rate": 0}}}
+    assert gamedata._summary(hero)["status"] == {"a": 1, "skills": {"s1": {"pow": 1, "rate": .9}}}
+    assert gamedata._summary({"calculatedStatus": {"a": 1}})["status"] == {"a": 1, "skills": {}}
+    assert gamedata._summary({})["status"] is None
