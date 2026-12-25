@@ -218,7 +218,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .hero-stats { display: flex; gap: 4px 18px; flex-wrap: wrap; margin-bottom: 14px; font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
 .hero-stats .k { white-space: nowrap; color: color-mix(in srgb, var(--text) 62%, transparent); }
 .hero-stats b { font-weight: 600; }
-.hero-stats .up { color: var(--ok); } .hero-stats .down { color: var(--bad); }
+:is(.hero-stats, .stat-sheet) .up { color: var(--ok); } :is(.hero-stats, .stat-sheet) .down { color: var(--bad); }
 
 /* ---- behind the Gear page: a place in the game, with the hero standing in it ---- */
 #stage { position: fixed; z-index: -1; inset: var(--top) 0 0; overflow: hidden; pointer-events: none; }
@@ -280,15 +280,16 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .slot { background: var(--panel); border-radius: 6px; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; container-type: inline-size; }
 
 /* Gear page: the final stats first, the six pieces as short rows beside them */
-.build { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 14px; align-items: start; max-width: 1200px; }
+.build { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 14px; align-items: start; max-width: 1200px; }
 .build:has(> .stat-sheet) > .slots { display: flex; flex-direction: column; gap: 7px; }
 .stat-sheet { margin: 0; padding: 8px 20px 10px; border-radius: 6px; background: var(--panel); font-family: var(--narrow); }
 .stat-sheet > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; }
 .stat-sheet > div + div { border-top: 1px solid var(--border); }
 .stat-sheet dt { display: flex; align-items: center; font-size: 18px; font-weight: 500; color: color-mix(in srgb, var(--text) 80%, transparent); }
 .stat-sheet .stat-pic { width: 22px; height: 22px; margin-right: 10px; opacity: 1; }
-.stat-sheet dd { margin: 0; font-size: 32px; font-weight: 600; line-height: 1.2; font-feature-settings: "tnum"; }
+.stat-sheet dd { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 32px; font-weight: 600; line-height: 1.2; font-feature-settings: "tnum"; }
 .stat-sheet small { font-size: 21px; font-weight: 500; color: var(--muted); }
+.stat-sheet .change { display: flex; flex-direction: column; align-items: flex-end; font-size: 15px; font-weight: 500; white-space: nowrap; color: var(--muted); }
 .build .slot { display: block; padding: 7px 12px; }
 .build :is(summary, .bare) { display: flex; flex-direction: row; align-items: center; gap: 10px; }
 .build summary { cursor: pointer; list-style: none; } .build summary::-webkit-details-marker { display: none; }
