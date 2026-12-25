@@ -2313,7 +2313,7 @@ $("detail").addEventListener("change", async (e) => {
   }
 });
 $("detail").addEventListener("click", (e) => {
-  if (e.target.id === "optHero" && !$("optHeroes").matches(":popover-open")) { e.target.select(); return openHeroPick(); }
+  if (e.target.id === "optHero" && !$("optHeroes").matches(":popover-open")) { openHeroPick(); return setTimeout(() => e.target.select()); } // later: a click on selected text puts the cursor there
   if (e.target.closest("[data-hero-pick]")) return pickHero(e.target.closest("[data-hero-pick]"));
   if (state.route.page === "settings" && packTarget(e)) return packClick(packTarget(e));
   if (START_BUTTONS.includes(e.target.id)) {
