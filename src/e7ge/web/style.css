@@ -6,7 +6,7 @@
   --text: #e8e9f1; --muted: #98a0b8; --accent: #deb055; --on-accent: #1b1408; --accent-2: #7fb0ff;
   --mod: #4fd1c5; --ok: #4fbf7f; --warn: #e0b24f; --bad: #e46a6a; --info: #6fa8ff;
   --rank-epic: #e5484d; --rank-heroic: #a970ff; --rank-low: #4c9aff;
-  --fire: #f08a6a; --ice: #7cc4f5; --earth: #8fcf7a; --light: #f1d27a; --dark: #c49af2;
+  --fire: #f08a6a; --ice: #7cc4f5; --earth: #8fcf7a; --light: #f1d27a; --dark: #c49af2; --aether: #d0e3fe;
   --narrow: "Barlow Semi Condensed", "Bahnschrift", "Segoe UI", sans-serif; /* headings, tabs and numbers */
   --top: 52px;
   color-scheme: dark; accent-color: var(--accent);
@@ -172,7 +172,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .portrait-wrap > img.portrait { position: absolute; inset: 0; }
 .portrait.initials { display: inline-flex; align-items: center; justify-content: center; font: 600 15px var(--narrow); color: var(--el, var(--muted)); border: 1px solid var(--border); }
 .portrait.big.initials { font-size: 28px; }
-.el-fire { --el: var(--fire); } .el-ice { --el: var(--ice); } .el-earth { --el: var(--earth); } .el-light { --el: var(--light); } .el-dark { --el: var(--dark); }
+.el-fire { --el: var(--fire); } .el-ice { --el: var(--ice); } .el-earth { --el: var(--earth); } .el-light { --el: var(--light); } .el-dark { --el: var(--dark); } .el-aether { --el: var(--aether); }
 
 /* Six squares in the game's gear layout: green = on, brass = to equip, orange ring = can't be equipped yet */
 .pips { display: inline-grid; grid-template-columns: repeat(2, 7px); grid-template-rows: repeat(3, 7px); grid-auto-flow: column; gap: 2px; flex: none; }
