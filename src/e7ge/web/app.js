@@ -54,6 +54,7 @@ const state = {
   rankSearch: "",
   rankSort: { by: "rank", up: true }, // a stat sorts highest first (up: false) until its column is clicked again
   rankOrder: null, // hero IDs as just ranked, until that is saved: a refresh meanwhile still has the old order
+  rankCols: stored("rankCols", ["setup", ...OPT_STATS.map(([k]) => k)]), // the columns shown there
   rankDrag: null, // the hero being dragged to another rank: { key, over: the row under it, after }
   opt: null, // the Optimize page: { heroId, form, result, busy, error, pick, fromFribbels, filter, id, cancelled, drawn }
   many: null, // the last search on the "Optimize several heroes" page: { rows, busy, stale, losers, error, ctl }
@@ -1245,12 +1246,12 @@ function heroPickKey(e) {
 const rankAdd = (outside, six) => !outside.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan. They join with the lowest rank and the gear they wear now. Until then their gear counts as free.">
   <option value="">Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
   ${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</select>`;
-const RANK_STATS = [["Atk", "atk"], ["Def", "def"], ["HP", "hp"], ["Spd", "spd"], ["CC", "cr"], ["CD", "cd"], ["Eff", "eff"], ["Res", "res"]];
+const rankStat = (h, k) => h.stats[k] ?? h.ratings[k];
 function sortedRanks() {
   const { by, up } = state.rankSort, heroes = rankHeroes();
   if (by === "rank") return heroes;
-  const known = heroes.filter((h) => h.stats[by] != null); // heroes without the stat go last both ways
-  return [...known.sort((a, b) => (a.stats[by] - b.stats[by]) * (up ? 1 : -1)), ...heroes.filter((h) => h.stats[by] == null)];
+  const known = heroes.filter((h) => rankStat(h, by) != null); // heroes without the stat go last both ways
+  return [...known.sort((a, b) => (rankStat(a, by) - rankStat(b, by)) * (up ? 1 : -1)), ...heroes.filter((h) => rankStat(h, by) == null)];
 }
 function renderRanks() {
   if (state.rankDrag) return; // the row in the hand stays; the drop draws the list again
@@ -1262,28 +1263,34 @@ function renderRanks() {
   }
   if (!$("rankList")) {
     $("detail").innerHTML = `${optTabs("ranks")}<div class="ranks"><section><div class="page-tools">
-        <input id="rankSearch" type="search" placeholder="Search heroes" aria-label="Search heroes" value="${esc(state.rankSearch)}"><span id="rankAdd"></span><span id="rankReset"></span></div>
+        <input id="rankSearch" type="search" placeholder="Search heroes" aria-label="Search heroes" value="${esc(state.rankSearch)}"><span id="rankAdd"></span><span id="rankReset"></span>
+        <button type="button" id="rankColumns" popovertarget="rankCols" title="Choose which columns the table shows: the setup, stats, and what Find a build works out, like EHP and MaxCrit">Columns</button><div id="rankCols" class="pop" popover></div></div>
       <div id="rankList" class="table-wrap"></div></section><aside id="rankPanel"></aside></div>`;
   }
   put($("rankAdd"), rankAdd(outside, six));
   put($("rankReset"), state.overview.rankChanged ? `<button type="button" id="rankUndo" title="Forget the ranks changed here and use the order of Fribbels' Heroes tab again">Back to Fribbels' order</button>` : "");
   const { by, up } = state.rankSort, byRank = by === "rank";
+  const setup = state.rankCols.includes("setup"), columns = OPT_COLUMNS.filter(([k]) => k === by || state.rankCols.includes(k));
   const row = (h) => { const [artifact, rest] = setupLines(h.setup);
     return `<tr data-rank-hero="${esc(h.key)}" class="${h === hero ? "on" : ""}" ${byRank ? `draggable="true"` : ""}>
       <td class="rank-place"><span class="grip" title="Drag ${esc(h.displayName)} to another place"></span><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
       <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<button type="button" class="link name" title="Click for ${esc(h.displayName)}'s setup on the right, double-click to find a build">${esc(h.displayName)}</button></span></td>
-      <td class="rank-setup" title="${esc([artifact, rest].filter(Boolean).join(", "))}">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>
-      ${RANK_STATS.map(([, k]) => `<td class="rank-stat ${k === by ? "by" : ""}">${h.stats[k] == null ? "" : optNum(h.stats[k])}</td>`).join("")}
-      <td class="rank-go"><button type="button" data-rank-go="${esc(h.key)}" title="Find a build for ${esc(h.displayName)}">Optimize</button></td></tr>`; };
+      ${!setup ? "" : `<td class="rank-setup" title="${esc([artifact, rest].filter(Boolean).join(", "))}">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>`}
+      ${columns.map(([k]) => `<td class="rank-stat ${k === by ? "by" : ""}">${rankStat(h, k) == null ? "" : optNum(rankStat(h, k))}</td>`).join("")}</tr>`; };
   const shown = sortedRanks().filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
-  if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th aria-sort="${byRank ? "ascending" : "none"}"><button type="button" class="link" data-rank-sort="rank" title="${byRank ? "1 gets its gear first. Drag a hero or type another number: the others move along." : "Sort by rank again. Then you can drag heroes to another place."}">Rank</button></th><th>Hero</th><th class="rank-setup">Setup</th>
-    ${RANK_STATS.map(([n, k]) => `<th class="rank-stat" aria-sort="${k !== by ? "none" : up ? "ascending" : "descending"}"><button type="button" class="link" data-rank-sort="${k}" title="${k !== by ? `Sort by ${n}, highest first` : up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${statName(n)}</button></th>`).join("")}<th class="rank-go"></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
+  if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th aria-sort="${byRank ? "ascending" : "none"}"><button type="button" class="link" data-rank-sort="rank" title="${byRank ? "1 gets its gear first. Drag a hero or type another number: the others move along." : "Sort by rank again. Then you can drag heroes to another place."}">Rank</button></th><th>Hero</th>${setup ? `<th class="rank-setup">Setup</th>` : ""}
+    ${columns.map(([k, n, tip]) => `<th class="rank-stat" aria-sort="${k !== by ? "none" : up ? "ascending" : "descending"}"><button type="button" class="link" data-rank-sort="${k}" title="${esc(tip)}. ${k !== by ? "Click to sort by it, highest first." : up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${STAT_KEY[n] ? statName(n) : n}</button></th>`).join("")}</tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
   if (at && !at.isConnected) { // the focus goes with the hero's row
-    const now = document.querySelector(at.dataset.rankSort ? `[data-rank-sort=${at.dataset.rankSort}]` : `tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : at.matches(".name") ? ".name" : "[data-rank-go]"}`);
+    const now = document.querySelector(at.dataset.rankSort ? `[data-rank-sort=${at.dataset.rankSort}]` : `tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : ".name"}`);
     if (now) { now.focus(); if (now.select) now.select(); }
   }
   renderSetup(hero);
+}
+function renderRankColumns() {
+  const { by } = state.rankSort, on = state.rankCols;
+  const tick = ([k, label, tip]) => columnTick(`data-rank-col="${k}"`, label, `${tip}${k === by ? ". The heroes are sorted by this, so it always shows." : ""}`, k === by || on.includes(k), k === by);
+  $("rankCols").innerHTML = `<div class="ticks"><div>${[["setup", "Setup", "Artifact, imprint and exclusive equipment"], ...OPT_STATS].map(tick).join("")}</div><div>${OPT_RATINGS.map(tick).join("")}</div></div>`;
 }
 function pickRank(key) { // stays in place: no new page, so no jump to the top
   state.selected = state.route.key = key;
@@ -1457,9 +1464,10 @@ function shader(all, k) {
 
 // The columns left out of the table, per hero. The one the builds are sorted by always shows.
 const hiddenColumns = () => stored("optHidden:" + state.opt.heroId, []);
+const columnTick = (attr, label, tip, on, fixed) => `<label class="tick" title="${esc(tip)}"><input type="checkbox" ${attr} ${on ? "checked" : ""} ${fixed ? "disabled" : ""}><span>${STAT_KEY[label] ? statName(label) : label}</span></label>`;
 function renderColumnPicker() {
   const hidden = hiddenColumns(), sort = state.opt.form.sort;
-  const tick = ([k, label, tip]) => `<label class="tick" title="${esc(tip)}${k === sort ? ". The builds are sorted by this, so it always shows." : ""}"><input type="checkbox" data-opt-col="${k}" ${k === sort || !hidden.includes(k) ? "checked" : ""} ${k === sort ? "disabled" : ""}><span>${OPT_STATS.some(([s]) => s === k) ? statName(label) : label}</span></label>`;
+  const tick = ([k, label, tip]) => columnTick(`data-opt-col="${k}"`, label, `${tip}${k === sort ? ". The builds are sorted by this, so it always shows." : ""}`, k === sort || !hidden.includes(k), k === sort);
   $("optCols").innerHTML = `<div class="ticks">${[OPT_STATS, OPT_RATINGS.filter(optFits(selectedHero()))].map((list) => `<div>${list.map(tick).join("")}</div>`).join("")}</div>
     <button type="button" id="optColsAll" ${hidden.length ? "" : "disabled"} title="Show every column again for this hero">Show all</button>`;
 }
@@ -2249,6 +2257,11 @@ $("detail").addEventListener("input", (e) => {
 $("detail").addEventListener("change", async (e) => {
   if (e.target.closest("#optForm")) return optChange(e.target);
   if (e.target.dataset.optCol) return hideColumn(e.target.dataset.optCol, !e.target.checked);
+  if (e.target.dataset.rankCol) {
+    const k = e.target.dataset.rankCol;
+    store("rankCols", state.rankCols = [...state.rankCols.filter((c) => c !== k), ...(e.target.checked ? [k] : [])]);
+    return renderRanks();
+  }
   if (e.target.closest("#optSetup")) { // a newly chosen artifact starts at the highest level
     const level = e.target.name === "artifact" && e.target.form.elements.level;
     if (level) level.value = e.target.value ? level.value || 30 : "";
@@ -2336,6 +2349,7 @@ $("detail").addEventListener("click", (e) => {
   const rankGo = e.target.closest("button[data-rank-go]");
   if (rankGo) return go("#/optimize/" + encodeURIComponent(rankGo.dataset.rankGo));
   if (e.target.id === "rankUndo") return setRank({ reset: true });
+  if (e.target.id === "rankColumns") return renderRankColumns(); // the button itself opens it
   const rankRow = e.target.closest("tr[data-rank-hero]");
   if (rankRow && !e.target.matches("input")) return e.detail === 2 ? go("#/optimize/" + encodeURIComponent(rankRow.dataset.rankHero)) : pickRank(rankRow.dataset.rankHero);
   const rankSort = e.target.closest("button[data-rank-sort]");
