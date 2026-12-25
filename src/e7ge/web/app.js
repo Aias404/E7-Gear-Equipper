@@ -2124,6 +2124,7 @@ $("detail").addEventListener("change", async (e) => {
     const rank = parseInt(e.target.value, 10);
     e.target.defaultValue = e.target.value; // done typing
     $("rankList").shown = null; // the number typed may not be the one it gets
+    await new Promise((done) => setTimeout(done)); // Tab moves the focus after this: then the redraw takes it along
     const all = rankHeroes(), moved = all.find((h) => h.heroId === e.target.dataset.rank);
     return rank > 0 && moved ? moveRank(moved, all.filter((h) => h !== moved)[rank - 1]) : render();
   }
