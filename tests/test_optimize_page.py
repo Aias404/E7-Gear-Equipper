@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -158,6 +160,18 @@ def test_new_gear_from_the_scan_can_be_used(app):
     assert next(i for i in out["items"] if i.get("ingameId") == "555")["equippedById"] == "kise"
 
 
+def test_the_page_can_look_up_who_wears_a_piece(app):
+    """"Worn by" on Find a build matches `items` with what each hero wears in the overview, by in-game ID; the plan
+    can say another hero."""
+    items = [{**i, "id": i["ingameId"], "ingameEquippedId": "7" if i["equippedById"] == "aki" else ""} for i in account()["items"]]
+    appdata.write_json(appdata.SCAN_FILE, {"items": items, "heroes": [{"unitId": "7", "name": "Tamarinne", "stars": 6, "awaken": 6}]})
+    got = app("/api/optimize", {"heroId": "kise", "form": None})[1]
+    ov = json.loads(urllib.request.urlopen(app.url + "/api/overview").read())
+    wearer = {s["current"]["ingameId"]: h["displayName"] for h in ov["heroes"] for s in h["slots"] if s["current"]}
+    assert {wearer.get(got["items"][i]["ingameId"]) for i in got["builds"][0]["items"]} == {"Tamarinne"}
+    assert {got["items"][i]["ownerId"] for i in got["builds"][0]["items"]} == {"aki"}
+
+
 def test_taking_back_the_own_piece_another_hero_was_given():
     """Aki was given Kise's planned ring; choosing that ring for Kise again must take it off Aki."""
     save = parse_save(account())
@@ -186,6 +200,17 @@ def test_the_page_offers_every_set():
     page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     four, two = ({s + "Set" for s in json.loads(re.search(rf"const SETS_{n} = (\[.*\]);", page)[1])} for n in (4, 2))
     assert four == opt.FOUR_PIECE and two == set(SET_NAMES) - opt.FOUR_PIECE
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node to run the page's code")
+def test_filter_keeps_the_builds_within_min_and_max():
+    page = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    code = re.search(r"const fitsLimits = .*;", page)[0]
+    limits = [{}, {"spd": [200, None]}, {"spd": [201, None]}, {"spd": [None, 200]}, {"spd": [None, 199]},
+              {"spd": [None, None], "hp": [1, 9]}, {"spd": [200, 200], "hp": [10, None]}]
+    out = subprocess.run(["node", "-e", f"{code} console.log(JSON.stringify({json.dumps(limits)}.map((l) => fitsLimits({{spd: 200, hp: 9}}, l))))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [True, True, False, True, False, True, False]
 
 
 # --- several heroes in rank order ---

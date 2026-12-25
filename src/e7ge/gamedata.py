@@ -6,6 +6,7 @@ Fribbels' repository has no license, so nothing from it is copied into this one.
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import threading
@@ -20,6 +21,7 @@ RAW_BASE = "https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer
 HERODATA_URL = RAW_BASE + "data/cache/herodata.json"
 ARTIFACTS_URL = RAW_BASE + "data/cache/artifactdata.json"
 HERODATA_MAX_AGE = 7 * 24 * 3600
+MAX_BYTES = 20_000_000  # a picture or list is never bigger
 MISSING_RETRY = 3600  # a hero not in the data: download it again at most this often
 ELEMENT_FILE = {"fire": "fire", "ice": "ice", "wind": "earth", "earth": "earth", "light": "light", "dark": "dark"}
 ROLES = {"warrior", "knight", "assassin", "ranger", "mage", "manauser"}
@@ -34,10 +36,21 @@ _artifacts: dict | None = None
 _artifacts_loaded_at = 0.0
 
 
-def _download(url: str, timeout: float = 20) -> bytes:
+def _download(url: str, timeout: float = 20, limit: float = 120) -> bytes:
+    """`timeout` is for each read, `limit` for the whole download. An answer that breaks off is a URLError too."""
     req = urllib.request.Request(url, headers={"User-Agent": "E7GearEquipper"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    end, data = time.monotonic() + limit, bytearray()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            while part := r.read1(65536):
+                data += part
+                if time.monotonic() > end or len(data) > MAX_BYTES:
+                    raise urllib.error.URLError("too slow or too big")
+            if r.length:
+                raise urllib.error.URLError("the answer broke off")
+    except http.client.HTTPException as e:
+        raise urllib.error.URLError(e) from e
+    return bytes(data)
 
 
 def _cache_dir() -> Path:
