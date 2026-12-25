@@ -296,12 +296,16 @@ function statLine(hero) {
   return shown.length ? `<div class="hero-stats" title="${statTip(hero)}">${shown.map(([k, v, u]) => `<span class="stat"><span class="k">${statName(k)}</span> <b>${esc(v)}${u || ""}</b></span>`).join("")}</div>` : "";
 }
 
-// The Gear page's biggest part: the stats with the planned gear on, in the order of the game's own hero screen.
+// The Gear page's biggest part: the stats with the planned gear on, in the order of the game's own hero screen,
+// and what changes from the gear worn now.
 const SHEET = [["Attack", "atk", "Atk"], ["Defense", "def", "Def"], ["Health", "hp", "HP"], ["Speed", "spd", "Spd"],
   ["Crit chance", "cr", "CC", "%"], ["Crit damage", "cd", "CD", "%"], ["Effectiveness", "eff", "Eff", "%"], ["Effect resistance", "res", "Res", "%"]];
 function statSheet(hero) {
-  const s = hero.stats || {}, rows = SHEET.filter(([, k]) => typeof s[k] === "number").map(([label, k, short, unit]) =>
-    `<div><dt>${picture("stat", STAT_KEY[short])}${label}</dt><dd>${optNum(s[k])}${unit ? `<small>${unit}</small>` : ""}</dd></div>`);
+  const s = hero.stats || {}, worn = hero.wornStats || {};
+  const rows = SHEET.filter(([, k]) => typeof s[k] === "number").map(([label, k, short, unit]) => {
+    const change = k in worn ? optDiff(s[k] - worn[k]) : "";
+    return `<div><dt>${picture("stat", STAT_KEY[short])}${label}</dt><dd>${change ? `<span class="change" title="With the gear ${esc(hero.displayName)} wears now, and what the planned gear changes. When Fribbels' stats count gear as reforged, so do these.">${change}<span>now ${optNum(worn[k])}</span></span>` : ""}
+      <span>${optNum(s[k])}${unit ? `<small>${unit}</small>` : ""}</span></dd></div>`; });
   return rows.length ? `<dl class="stat-sheet" title="${statTip(hero)}">${rows.join("")}</dl>` : "";
 }
 
