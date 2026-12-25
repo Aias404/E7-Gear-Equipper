@@ -1428,7 +1428,7 @@ function hideColumn(k, hide) {
 // What was searched, counted like Fribbels' "Filter/Search details".
 function searchNumbers(r) {
   const slot = (s) => { const n = r.candidates[s], all = r.slotItems[s], share = all ? Math.round(100 * n / all) : 0;
-    return `<span title="${s}: ${optNum(n)} of your ${optNum(all)} fit the settings and were searched (${share}%)">${icon("gear", s.toLowerCase())}<b>${optNum(n)}</b> / ${optNum(all)} (${share}%)</span>`; };
+    return `<span title="${s}: ${optNum(n)} of your ${optNum(all)} pieces are left to pick from after your settings (${share}%)">${icon("gear", s.toLowerCase())}<b>${optNum(n)}</b> / ${optNum(all)} (${share}%)</span>`; };
   const all = permutations(r);
   return `<p class="opt-numbers">${SLOT_NAMES.map(slot).join("")}
     <span title="Every way to pick one of these pieces per slot: the numbers multiplied, like in Fribbels">Permutations <b>${all}</b></span>
@@ -1448,7 +1448,7 @@ function renderBuilds() {
   const out = r.leftOut ? ` <span title="Sold, extracted or in storage since Fribbels' last import, or entered in Fribbels by hand: Equip couldn't find them.">${optNum(r.leftOut)} that aren't in your gear load left out.</span>` : "";
   const late = o.busy || o.error || r.complete ? "" : ` <span class="warn">${stoppedText(o)}${o.cancelled ? "" : " A higher minimum or a lower Top % makes the search faster."}</span>`;
   const sort = o.form.sort;
-  const numbers = o.busy || o.error || !r.candidates ? "" : searchNumbers(r);
+  const numbers = o.error || !r.candidates ? "" : searchNumbers(r);
   const found = o.busy ? searching : o.error ? `<div class="read-msg bad">${esc(o.error)}</div>` : builds.length && o.filter
     ? `<p class="opt-found"><b>${fits.length || "None"} of the ${builds.length} builds found</b> ${fits.length === 1 ? "fits" : "fit"} Min and Max.${late}${out} <b>Search</b> looks for more that do.</p>` : builds.length
     ? `<p class="opt-found">The ${builds.length === 1 ? "only build that fits" : `best ${builds.length} builds by <b>${esc(OPT_LABEL[sort])}</b>`}, from ${optNum(r.itemCount)} items.${late || " Click a column to find the best builds by it."}${out}</p>` : !r.complete
