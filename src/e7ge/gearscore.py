@@ -52,7 +52,7 @@ def score(item: Item, reforged: bool = False) -> int:
     """The piece's Equipment Score as the game shows it; `reforged`: once level 85 gear at +15 is reforged."""
     points = MAIN_POINTS if reforged else _main_points(item)
     for s in item.substats:
-        kind, value = s.get("type"), s.get("value") or 0
+        kind, value = s.get("type"), float(s.get("value") or 0)
         if kind in WEIGHT:
             if reforged:
                 value += REFORGE_GAIN[kind][_rolls(s)]
@@ -61,7 +61,7 @@ def score(item: Item, reforged: bool = False) -> int:
 
 
 def _main_points(item: Item) -> float:
-    return MAIN_POINTS * (item.main.get("value") or 0) / REFORGED_MAIN.get(item.main.get("type"), math.inf)
+    return MAIN_POINTS * float(item.main.get("value") or 0) / REFORGED_MAIN.get(item.main.get("type"), math.inf)
 
 
 def _rolls(substat: dict) -> int:
@@ -78,7 +78,7 @@ def forecast(item: Item, goal: float, reforge: bool) -> dict:
     counting only the stats that role uses; `chance` of at least `goal`; and `hits`: at each stop on the way
     there, how many of the new rolls must have gone into those stats to go on (0: go on anyway, None: stop)."""
     return _forecast(item.gear, item.rank, item.level, item.enhance // 3, item.main["type"],
-                     tuple((s["type"], s.get("value") or 0, _rolls(s)) for s in item.substats), goal, reforge)
+                     tuple((s["type"], float(s.get("value") or 0), _rolls(s)) for s in item.substats), goal, reforge)
 
 
 def rolled(roll, percent, quality):

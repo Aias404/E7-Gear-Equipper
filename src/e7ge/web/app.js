@@ -904,8 +904,8 @@ function enhanceHtml(row, useful) {
     <td class="enh-hits">${row.advice === "stop" ? "" : hits.map(([at, n]) => `<span>+${at}: <b>${n}</b></span>`).join("") || `<span class="muted">Always</span>`}</td></tr>`;
 }
 function renderEnhance() {
-  const ov = state.overview, key = `${state.enhanceGoal}|${ov.scan ? ov.scan.scannedAt : ""}`;
-  if (!state.enhance || state.enhance.key !== key) loadEnhance(key);
+  const ov = state.overview, key = `${state.enhanceGoal}|${ov.scan ? ov.scan.scannedAt : ov.saveTime}`;
+  if (!state.enhance || (state.enhance.key !== key && !state.enhance.busy)) loadEnhance(key); // one at a time: its answer asks for the newest goal
   if (!$("enhList")) $("detail").innerHTML = `${upgradeTabs("enhance")}
     ${pageHead("Gear to enhance", "What your gear below +15 can still become, by the game's own published chances.")}
     <div class="page-tools">
@@ -2562,5 +2562,8 @@ load().then(() => {
 setInterval(() => {
   if (state.fleet && state.fleet.running) return; // the page polls the run; the list changes as heroes finish
   const typing = document.activeElement && document.activeElement.closest("#detail") && document.activeElement.matches("input, select");
-  if (!document.hidden && state.overview && !$("fribbelsDialog").open && !typing) load();
+  if (!document.hidden && state.overview && !$("fribbelsDialog").open && !typing) {
+    if (state.enhance && state.enhance.error) state.enhance = null; // try again
+    load();
+  }
 }, 5000);

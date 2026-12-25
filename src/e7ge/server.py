@@ -83,6 +83,7 @@ class AppState:
         self.equip_key = None
         self.fleet = None  # reader.navigate.Fleet while several heroes are being equipped
         self.shop = None  # reader.shoprun.ShopRun while the Secret Shop is refreshed
+        self._enhance_lock = threading.Lock()
         # One start at a time (see `_starting`); `_runs_lock` guards swapping the runs and the
         # "Stop pressed while a start was being prepared" flag.
         self._start_lock = threading.Lock()
@@ -170,10 +171,11 @@ class AppState:
     def overview(self) -> dict:
         with self._lock:
             save = self._current_save()
-            error = self._save_error
+            error, changed = self._save_error, self._save_mtime
         settings = self.settings(save)
         ov = build_overview(save or NO_SAVE, scanner.load_scan(), settings)
         ov["saveError"] = error
+        ov["saveTime"] = changed
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         waiting = settings if save else {}  # for the export; without Fribbels nothing waits for it
         ov["moveCount"] = len(waiting.get("moves") or [])
@@ -288,9 +290,10 @@ class AppState:
         gear = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)] if scan else save.items if save else []
         gear = [i for i in gear if i.enhance < 15]
         listed = [i for i in gear if gearscore.can_forecast(i)]
+        with self._enhance_lock:  # several at once take far longer than one after the other
+            roles = [gearscore.forecast(i, goal, reforgeable(i)) for i in listed]
         return {"goal": goal, "worth": gearscore.WORTH, "useful": gearscore.ROLES, "leftOut": len(gear) - len(listed),
-                "items": [{**item_summary(i), "storage": i.storage, "roles": gearscore.forecast(i, goal, reforgeable(i))}
-                          for i in listed]}
+                "items": [{**item_summary(i), "storage": i.storage, "roles": r} for i, r in zip(listed, roles)]}
 
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
     def optimize(self, hero_id: str, form: dict | None) -> dict:

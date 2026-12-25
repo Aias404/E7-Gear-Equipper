@@ -24,7 +24,7 @@ def piece(main, subs, gear="Boots", enhance=15, level=85, rank="Epic", rolls=())
                      for n, (k, v) in enumerate(subs.items())]})
 
 
-# (main stat, substats, the Equipment Score on the game's screen)
+# (main stat, substats, the Equipment Score on the game's screen), from public guides and test_reader.py
 SCREENS = [
     (("cd", 11), {"hp%": 7, "atk%": 7, "spd": 4, "cc": 4}, 32),
     (("cd", 20), {"hp%": 11, "atk%": 7, "spd": 4, "cc": 4}, 39),
@@ -48,6 +48,10 @@ SCREENS = [
 @pytest.mark.parametrize("main, subs, shown", SCREENS)
 def test_score_is_the_games(main, subs, shown):
     assert gearscore.score(piece(main, subs)) == shown
+
+
+def test_score_of_numbers_stored_as_text():
+    assert item_summary(piece(("atk", "500"), {"spd": "4"}))["score"] == 32
 
 
 def test_reforged_score():
