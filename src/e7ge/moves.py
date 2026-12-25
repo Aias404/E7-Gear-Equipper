@@ -353,13 +353,20 @@ def follow_mods(settings: dict, heroes: dict) -> None:
 
 def valid_mods(plan: Save, scan: dict | None, mods: dict) -> dict:
     """The planned substat modifications (in-game item ID -> {heroId, from, to}) that still apply: the piece is planned
-    for that hero in `plan` (see `planned`), and the gear load doesn't show the substat changed yet."""
+    for that hero in `plan` (see `planned`), and the gear load doesn't show the substat changed yet. `from` = `to` is a
+    substat rolled again for a higher value than `was`."""
     owner = {i.ingame_id: i.equipped_by_id for i in plan.items if i.ingame_id in mods}
     subs = {i.ingame_id: i.substats for i in plan.items if i.ingame_id in mods}
     subs |= {str(d["ingameId"]): d.get("substats") or [] for d in (scan or {}).get("items") or []
              if isinstance(d, dict) and str(d.get("ingameId")) in mods}
-    return {g: m for g, m in mods.items() if m.get("heroId") and owner.get(g) == m["heroId"]
-            and m["from"] in (have := {s.get("type") for s in subs[g]}) and m["to"] not in have}
+
+    def to_do(m, substats):
+        have = {s.get("type"): s for s in substats}
+        if m["from"] != m["to"]:
+            return m["from"] in have and m["to"] not in have
+        # shortcut: reforging gear that was modified before also changes the value, so its note goes too early
+        return (s := have.get(m["to"])) is not None and not (s.get("modified") and s.get("value") != m.get("was"))
+    return {g: m for g, m in mods.items() if m.get("heroId") and owner.get(g) == m["heroId"] and to_do(m, subs[g])}
 
 
 def valid_keeps(save: Save, keeps: list) -> list:

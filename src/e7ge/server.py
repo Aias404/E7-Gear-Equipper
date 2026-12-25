@@ -1466,12 +1466,14 @@ def _make_handler(state: AppState):
         def _plan_swaps(settings: dict, hero_id: str, gear: dict, mods: dict | None) -> None:
             """Remember the substat modifications a chosen build counts on (in-game item ID -> {from, to}, the gear
             stats), for its hero's page. What was planned for these pieces before goes; see `moves.valid_mods`."""
-            ids = {str(d["ingameId"]) for d in gear.values()}
+            ids = {str(d["ingameId"]): d for d in gear.values()}
             planned = {i: m for i, m in (settings.get("mods") or {}).items() if i not in ids}
             for i, m in (mods or {}).items():
                 if i not in ids or m["from"] not in SUBSTAT_TYPES or m["to"] not in SUBSTAT_TYPES:
                     raise ValueError("Your gear changed since this search. Search again.")
                 planned[i] = {"heroId": hero_id, "from": m["from"], "to": m["to"]}
+                if m["from"] == m["to"]:
+                    planned[i]["was"] = next((s.get("value") for s in ids[i].get("substats") or [] if s.get("type") == m["to"]), None)
             settings["mods"] = planned
 
         @staticmethod

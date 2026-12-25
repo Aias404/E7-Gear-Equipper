@@ -139,7 +139,7 @@ def test_with_modifications_too(seed, engine, monkeypatch):
                                 "ehp": (25000, None), "eff": (None, 30), "mcdmg": (None, 6000), "s3": (300, r.choice([None, 900])),
                                 "cp": (30000, r.choice([None, 60000])), "s2": (None, 100)}.items() if r.random() < .3}
     req = opt.Request(limits=limits, sort=r.choice([s for s in opt.STATS + opt.RATINGS if s != "s2"]), mods=r.randint(1, 6), gem=r.choice(list(opt.GEM_ROLLS)),
-                      mod_rolls=r.randint(1, 2), mod_to=r.sample(list(opt.GEM), 2), mod_keep=r.sample(list(opt.GEM), 3),
+                      mod_rolls=r.randint(1, 2), mod_to=r.sample(list(opt.GEM), 2), mod_keep=r.sample(list(opt.GEM), 3), mod_from=r.choice([[], r.sample(list(opt.GEM), 6)]),
                       priority={"atk": 1, "spd": 2}, reforge=r.random() < .5,
                       forced=r.choice([{}, {"Speed": None, "Health": None, "AttackPercent": None}]))
     save = account(2, seed, ["HealthSet", "SpeedSet", "PenetrationSet"])
@@ -166,7 +166,7 @@ def test_which_modifications_an_item_can_get():
     got = opt.swaps(item(level=85), req)
     assert {n for n, *_ in got} == {0, 2}  # Speed was rolled too often, Attack % is to be kept
     # No main stat, nothing it has, and no Defense on a weapon; on a helmet that's fine.
-    assert {k for _, k, _ in got} == {"HealthPercent", "CriticalHitDamagePercent", "EffectivenessPercent", "EffectResistancePercent"}
+    assert {k for n, k, _ in got if n == 2} == {"HealthPercent", "CriticalHitDamagePercent", "EffectivenessPercent", "EffectResistancePercent"}
     assert "Defense" in {k for _, k, _ in opt.swaps(item("Helmet"), req)}
     # The gem's best value for one roll; on reforged gear it includes the reforge.
     assert (0, "HealthPercent", 8) in got and (0, "HealthPercent", 9) in opt.swaps(item(level=90), req)
@@ -177,10 +177,25 @@ def test_which_modifications_an_item_can_get():
     assert opt.item_stats(after)["HealthPercent"] == 14 and "AttackPercent" not in opt.item_stats(after)
     assert not opt.swaps(item(level=85, enhance=12), req)
     # Enough forced substats must stay.
-    assert {n for n, *_ in opt.swaps(item(level=85), replace(req, forced={"Health": None}))} == {2}
-    # Without a choice, substats with a priority are kept, but not the flat ones.
-    kept = opt.kept_substats(opt.Request(priority={"atk": 2, "hp": -1, "spd": 1}))
-    assert kept == {"AttackPercent", "Speed"}
+    assert {n for n, k, _ in opt.swaps(item(level=85), replace(req, forced={"Health": None})) if k != "Health"} == {2}
+    # Without a choice any substat may go, also one with a priority; `mod_from` names the ones that may.
+    assert {n for n, *_ in opt.swaps(item(level=85), opt.Request(mods=1, priority={"atk": 2, "spd": 1}, mod_rolls=3))} == {0, 1, 2, 3}
+    assert {n for n, k, _ in opt.swaps(item(level=85), replace(req, mod_from=["CriticalHitChancePercent", "AttackPercent"]))
+            if k == "EffectivenessPercent"} == {2}
+
+
+def test_the_same_substat_again_for_a_higher_value():
+    boots = Item.from_json(gear(1, "Boots", level=85, subs=[("Attack", 40, 1), ("AttackPercent", 8, 1), ("CriticalHitChancePercent", 6, 2)]))
+
+    def again(**more):
+        return [(boots.substats[n]["type"], v) for n, k, v in opt.swaps(boots, opt.Request(**{"mods": 1, "gem": "high", **more}))
+                if k == boots.substats[n]["type"]]
+    assert again() == [("Attack", 47)]  # the others are at the gem's best already
+    assert again(mod_keep=["Attack"], mod_from=["Speed"]) == [("Attack", 47)]  # it doesn't go, so it may
+    assert not again(mod_to=["Speed"]) and not again(gem="mid")
+    assert again(mod_to=["Attack"]) == [("Attack", 47)]
+    boots.substats[1]["modified"] = True
+    assert not again()
 
 
 def test_a_modified_item_can_only_change_that_substat_again():

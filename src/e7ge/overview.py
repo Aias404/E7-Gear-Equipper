@@ -185,9 +185,10 @@ def _locate(entry: dict, location) -> None:
 def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     """The substat modification the item's build counts on (chosen under Find a build), until the gear load shows it."""
     old = next((s for s in item.substats if swap and s.get("type") == swap["from"]), None)
-    if old is None or any(s.get("type") == swap["to"] for s in item.substats):
+    again = old is not None and swap["to"] == swap["from"]  # rolled again for a higher value
+    if old is None or not again and any(s.get("type") == swap["to"] for s in item.substats):
         return None
-    return {"from": format_stat(old["type"], old.get("value")), "to": stat_label(swap["to"])}
+    return {"from": format_stat(old["type"], old.get("value")), "to": ("higher " if again else "") + stat_label(swap["to"])}
 
 
 def _own_stats(hero: Hero, info: dict, items: list[Item], reforge: bool = False, least: int = 6) -> dict:

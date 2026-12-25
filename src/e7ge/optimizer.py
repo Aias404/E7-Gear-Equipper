@@ -131,7 +131,8 @@ class Request:
     gem: str = "mid"  # the roll to count on, see GEM_ROLLS
     mod_rolls: int = 2  # only swap substats rolled at most this often: the more rolls, the more a swap loses
     mod_to: list[str] = field(default_factory=list)  # gear stats to swap to, empty = any
-    mod_keep: list[str] = field(default_factory=list)  # gear stats never to swap away, empty = see `kept_substats`
+    mod_keep: list[str] = field(default_factory=list)  # gear stats that never make way for another one
+    mod_from: list[str] = field(default_factory=list)  # gear stats that may, empty = any not in `mod_keep`
 
     @classmethod
     def from_fribbels(cls, q: dict, sort: str = "spd") -> "Request":
@@ -198,7 +199,7 @@ class Request:
                 # Not in forms the page stored before there were modifications.
                 mods=number(d.get("mods")) or 0, gem=known([d.get("gem", "mid")], GEM_ROLLS, "gem roll")[0],
                 mod_rolls=number(d.get("mod_rolls", 2)), mod_to=known(d.get("mod_to", []), GEM, "substat"),
-                mod_keep=known(d.get("mod_keep", []), GEM, "substat"))
+                mod_keep=known(d.get("mod_keep", []), GEM, "substat"), mod_from=known(d.get("mod_from", []), GEM, "substat"))
         except (KeyError, TypeError, AttributeError, OverflowError) as e:
             raise ValueError("The search form didn't arrive whole. Reload the page.") from e
         if req.top is None or not 0 < req.top <= 100:
@@ -256,27 +257,25 @@ def _rolls(substat: dict) -> int:
 
 # --- Substat modifications ---------------------------------------------------------------------------------
 
-def kept_substats(req: Request) -> set:
-    """The gear stats never to swap away. Unless chosen, those of a stat with a priority, but not flat attack, health
-    and defense: these are what people use the gems on."""
-    return set(req.mod_keep) or {k for k, (i, _) in STAT_OF.items()
-                                 if req.priority.get(STATS[i], 0) > 0 and k not in ("Attack", "Health", "Defense")}
-
-
 def swaps(item: Item, req: Request) -> list[tuple]:
-    """Every modification the item can get: (which substat, the new stat, its value on the item as it is now). None
-    that leaves too few forced substats."""
+    """Every modification the item can get: (which substat, the new stat, its value on the item as it is now). The new
+    stat can be the old one, for a higher value: then the substat doesn't go, so `mod_keep` and `mod_from` don't stop
+    it. None that leaves too few forced substats."""
     if item.enhance < 15:
         return []
-    keep, have = kept_substats(req), {item.main.get("type"), *(s.get("type") for s in item.substats)}
+    have = {item.main.get("type"), *(s.get("type") for s in item.substats)}
     new = [k for k in req.mod_to or SUBSTAT_TYPES if k not in have and k not in NEVER_ON.get(item.gear, ())]
     changed = [s for s in item.substats if s.get("modified")]  # the game only lets the same substat be changed again
     out = []
     for n, s in enumerate(item.substats):
-        rolls = _rolls(s)
-        if s.get("type") in GEM and s["type"] not in keep and rolls <= req.mod_rolls and (not changed or s in changed):
-            out += [(n, k, GEM_ROLLS[req.gem](GEM[k][rolls - 1]) + (REFORGE_GAIN[k][rolls] if item.level == 90 else 0))
-                    for k in new]
+        old, rolls = s.get("type"), _rolls(s)
+        if old not in GEM or rolls > req.mod_rolls or (changed and s not in changed):
+            continue
+        goes = old not in req.mod_keep and (not req.mod_from or old in req.mod_from)
+        for k in [*(new if goes else ()), *([old] if not req.mod_to or old in req.mod_to else ())]:
+            value = GEM_ROLLS[req.gem](GEM[k][rolls - 1]) + (REFORGE_GAIN[k][rolls] if item.level == 90 else 0)
+            if k != old or value > (s.get("value") or 0):
+                out.append((n, k, value))
     return [w for w in out if has_forced(swapped(item, w), req)] if req.forced else out
 
 

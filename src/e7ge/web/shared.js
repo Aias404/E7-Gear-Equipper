@@ -72,7 +72,7 @@ const optNumber = (path, value, tip, extra = `placeholder=" "`) => `<input type=
 // `filterParts` gives its parts, for a page to lay out, with `pick` for the lists; `filterForm` is the phone's way.
 function filterParts(f, hero, pick = optPicker) {
   while (f.sets.length < 3) f.sets.push([]);
-  Object.assign(f, { mods: 0, gem: "mid", mod_rolls: 2, mod_to: [], mod_keep: [], forced: {}, ...f }); // a search stored before there were these
+  Object.assign(f, { mods: 0, gem: "mid", mod_rolls: 2, mod_to: [], mod_keep: [], mod_from: [], forced: {}, ...f }); // a search stored before there were these
   const sets = [["4 pieces", SETS_4.map((s) => s + "Set")], ["2 pieces", SETS_2.map((s) => s + "Set")]];
   const slide = (path, value, tip, min, max, step) => `<span class="opt-slide" title="${esc(tip)}"><input type="range" data-opt-num="${path}" class="${Number(value) ? "" : "zero"}" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${esc(value)}" aria-label="${esc(tip)}"><output>${esc(value)}</output></span>`;
   const limit = ([key, label, tip]) => { const [lo, hi] = f.limits[key] || [];
@@ -84,12 +84,13 @@ function filterParts(f, hero, pick = optPicker) {
   const forced = Object.keys(f.forced).length;
   const choose = (attr, value, options, tip) => `<select ${attr} aria-label="${esc(tip)}" title="${esc(tip)}">${options.map(([v, text]) => `<option value="${v}" ${String(v) === String(value) ? "selected" : ""}>${text}</option>`).join("")}</select>`;
   const kinds = [["", Object.keys(MAIN_LABEL)]], kindName = (k) => MAIN_LABEL[k];
-  const modify = `<div class="opt-pick" title="Count on swapping one substat of a piece with a modification gem. Only for +15 gear. A piece that was modified before can only change that same substat again."><span class="opt-label">Modify</span>
+  const modify = `<div class="opt-pick" title="Count on swapping one substat of a piece with a modification gem. Only for +15 gear. Each piece can have one modified substat, so one that was modified before can only change that same substat again."><span class="opt-label">Modify</span>
       ${choose(`data-opt-num="mods"`, f.mods, [[0, "no pieces"], [1, "1 piece at most"], ...[2, 3, 4, 5, 6].map((n) => [n, `${n} pieces at most`])], "How many pieces of the build may get a substat modification")}</div>
     ${!f.mods ? "" : `<div class="opt-pick"><span class="opt-label">Gem gives</span>${choose(`data-opt-text="gem"`, f.gem, [["low", "lowest value"], ["mid", "average value"], ["high", "highest value (Epic gem)"]], "What to count on. A Greater gem gives a random value in a range, an Epic gem always the highest.")}</div>
     <div class="opt-pick"><span class="opt-label">Substats with</span>${choose(`data-opt-num="mod_rolls"`, f.mod_rolls, [[1, "1 roll"], ...[2, 3, 4, 5].map((n) => [n, `up to ${n} rolls`])], "Only swap substats that were rolled this often, the first roll included. The more rolls a substat has, the more a swap loses.")}</div>
-    ${pick("mod_to", "Swap to", f.mod_to, kinds, kindName, "The new substat: one of these. Any: whatever makes the build better.")}
-    ${pick("mod_keep", "Never swap", f.mod_keep, kinds, kindName, "Substats to leave alone. Without a choice these are the ones with a priority above 0, but not flat Attack, Health and Defense.", "those with a priority")}`}`;
+    ${pick("mod_to", "Swap to", f.mod_to, kinds, kindName, "The new substat: one of these. Any: whatever makes the build better, which can also be the same stat again for a higher value.")}
+    ${pick("mod_from", "Throw away", f.mod_from, kinds, kindName, "Only these substats may make way for another stat. Any: every substat, except the ones under Keep. Rolling a substat again for a higher value is always allowed.")}
+    ${pick("mod_keep", "Keep", f.mod_keep, kinds, kindName, "These substats never make way for another stat, whatever the priorities say. They can still be rolled again for a higher value.", "none")}`}`;
   const table = (stats, cell = () => "", head = "", foot = "") => `<table class="opt-limits ${head ? "" : "wide"}"><thead><tr><th></th><th>Min</th><th>Max</th>${head}</tr></thead><tbody>${stats.map((s) => `<tr>${limit(s)}${cell(s)}</tr>`).join("")}${foot}</tbody></table>`;
   return {
     sets: [0, 1, 2].map((n) => pick(`sets.${n}`, `Set ${n + 1}`, f.sets[n], sets, setName, "The build must have one of the sets you tick here, and one of those under each other Set line. Pick the same 2-piece set in two rows for 4 pieces of it. Leave a row on any for free pieces.", "any", setIcon)).join(""),
