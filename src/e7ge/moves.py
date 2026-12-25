@@ -53,7 +53,7 @@ def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: 
         if "knownIds" not in c or c["id"] in {h.id for h in save.heroes}:
             continue  # made before this check existed, or Fribbels already has ours
         known = set(c["knownIds"])
-        unit = c.get("unitId")
+        unit = links.get(c["id"], c.get("unitId"))  # the link: the copies may have swapped builds since
         found = [h for h in save.heroes if h.name == c["name"] and h.id not in known and h.id not in taken
                  and not (links.get(h.id) and links[h.id] != unit)]  # not linked to another game hero
         if not found:

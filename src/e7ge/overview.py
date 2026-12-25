@@ -284,7 +284,6 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     if not scan:
         names = {e["unitId"]: e["displayName"] for e in entries if e["unitId"]}
 
-    # Which optimizer heroes could be linked to which units (for the link picker).
     same_name_units = defaultdict(list)
     for u in units:
         same_name_units[u["name"]].append(u["unitId"])

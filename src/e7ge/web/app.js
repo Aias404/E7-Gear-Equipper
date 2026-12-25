@@ -693,10 +693,13 @@ function renderDetail() {
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
   if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app${ov.savePath ? ` instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there` : ""}.</span><button type="button" data-unkeep="" title="Forget these pieces, so Fribbels' plan counts again (or nothing is planned, without one)">Undo</button></div>`;
-  if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, give this build to it under <b>Move build</b>.</div>`;
+  if (hero.notScanned) note += `<div class="note-box">Not in your gear load. If you own it, ${hero.assigned > 0 ? "" : "find it a build under <b>Optimize</b> first, then "}give this build to it under <b>Move build</b>.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">Nothing planned for this hero: showing what it wears now. Find it a build under <b>Optimize</b>.</div>`;
+  const row = document.activeElement?.closest("#detail details[data-open] > summary"); // keep the keyboard's place
   $("detail").innerHTML = `${heroHead(hero, "hero")}${note}${gameCheck(hero)}
     <div class="build">${statSheet(hero)}<div class="slots">${hero.slots.map((s) => slotCard(hero, s)).join("")}</div></div>`;
+  const again = row && document.querySelector(`#detail [data-open="${row.parentElement.dataset.open}"] > summary`);
+  if (again) again.focus({ preventScroll: true });
 }
 
 // Which parts show: the hero list only next to a hero's pages, the Sync page instead of #detail.
@@ -1609,8 +1612,9 @@ async function linkCopy(source, target) {
   try {
     const data = await call("/api/settings", { link: { unitId: target.unitId, heroId: source.heroId, previousHeroId: target.heroId, previousUnitId: source.unitId } });
     hideMessage();
-    location.replace("#/hero/" + encodeURIComponent(target.key));
+    // First the data: a source that wasn't in the scan has another key now, and setOverview then rewrites the address.
     setOverview(data);
+    location.replace("#/hero/" + encodeURIComponent(target.key));
   } catch (err) { showMessage(err.message); }
 }
 async function moveTo(body) {
@@ -2126,7 +2130,9 @@ $("detail").addEventListener("change", async (e) => {
     setDone(hero, hero.slots.find((s) => s.slot === e.target.dataset.slot), e.target.checked);
     renderList(); renderDetail();
   } else if (e.target.id === "nicknameInput") {
-    await load("/api/settings", { nickname: { unitId: hero.unitId, name: e.target.value } });
+    // Not the selected hero: with Back the field goes away after the page has moved on to another one.
+    const named = state.overview.heroes.find((h) => h.key === state.renaming);
+    if (named) await load("/api/settings", { nickname: { unitId: named.unitId, name: e.target.value } });
   }
 });
 $("detail").addEventListener("click", (e) => {

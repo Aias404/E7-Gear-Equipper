@@ -88,6 +88,8 @@ def test_created_hero_adopts_only_a_copy_added_after_it(save_dict):
     assert created == [] and mv[0]["targetHeroId"] == "aki-new" and mv[0]["targetName"] == "Aki"
     assert links == {"aki-new": "2002", "aki-old": "2001"}
     assert m[0]["targetHeroId"] == c["id"]  # inputs untouched
+    # The two copies had swapped builds: ours goes to the copy it is linked to now.
+    assert moves.adopt_fribbels_copies(save, [c], m, {c["id"]: "2001", "aki-old": "2002"})[2] == {"aki-new": "2001", "aki-old": "2002"}
 
 
 def test_export_takes_current_stats_from_the_scan(save_dict):
