@@ -1304,7 +1304,7 @@ def _make_handler(state: AppState):
                     if u == uid:
                         settings["links"][h] = ""
                 if link.get("previousHeroId"):
-                    settings["links"][str(link["previousHeroId"])] = ""
+                    settings["links"][str(link["previousHeroId"])] = str(link.get("previousUnitId") or "")  # a swap
                 if hero_id:
                     settings["links"][str(hero_id)] = uid
             appdata.save_settings(settings)
