@@ -440,7 +440,7 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .rank-table tbody tr.on { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
 .rank-table tr[draggable] { cursor: grab; }
 .rank-table img { -webkit-user-drag: none; }
-.rank-table tr.dragged td { opacity: .35; }
+.rank-table tr.dragged { opacity: .35; }
 .rank-table tr.drop-above td { box-shadow: inset 0 3px var(--accent); }
 .rank-table tr.drop-below td { box-shadow: inset 0 -3px var(--accent); }
 .rank-place { white-space: nowrap; }
@@ -451,8 +451,12 @@ tr:not([draggable]) .grip { visibility: hidden; }
 .rank-table :is(th:not([aria-sort=none]) button, td.by) { color: var(--accent); font-weight: 600; }
 .rank-stat { text-align: right !important; font: 500 15px var(--narrow); font-feature-settings: "tnum"; }
 td.rank-setup { font-size: 13px; line-height: 1.35; min-width: 156px; max-width: 0; width: 28%; }
-/* More columns than fit: the heroes stay in view while the stats scroll. */
-.rank-table :is(th, td):nth-child(2) { position: sticky; left: 0; z-index: 1; background: var(--bg); }
+/* The list scrolls by itself, so its sideways scrollbar is in view; the heroes and the headings stay. */
+#rankList { max-height: max(300px, calc(100vh - var(--top) - 130px)); }
+.rank-table thead th { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.rank-table thead th:nth-child(2) { z-index: 3; }
+.rank-table :is(th, td):nth-child(2) { position: sticky; left: 0; background: var(--bg); }
+.rank-table td:nth-child(2) { z-index: 1; }
 .rank-table tbody tr:is(.on, :hover) td:nth-child(2) { background: var(--panel); }
 .rank-setup span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-setup .artifact-pic { float: left; width: 36px; height: 36px; object-fit: cover; object-position: 80% 50%; border-radius: 6px; margin: 1px 10px 0 0; }
@@ -692,6 +696,7 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   .slots { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; }
   #optPage#optPage { display: flex; flex-direction: column; }
   .opt-box { height: auto; padding-bottom: 10px; }
+  #rankList { max-height: none; } /* the setup is below it */
   .rank-setup { display: table-cell; }
   .tick:has([data-rank-col=setup]) { display: flex; }
   td.rank-setup { max-width: none; width: auto; min-width: 170px; }
