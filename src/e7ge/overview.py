@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from e7ge import gamedata, moves as build_moves, setups
+from e7ge import gamedata, gearscore, moves as build_moves, setups
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
 from e7ge.stats import GEAR_SLOTS, format_stat, set_label, stat_label
@@ -63,6 +63,7 @@ def upgrades(item: Item) -> list[str]:
 def item_summary(item: Item) -> dict:
     main = item.main or {}
     set_key = item.set[:-3].lower() if item.set and item.set.endswith("Set") else None
+    needs = upgrades(item)
     return {
         "id": item.id,
         "ingameId": item.ingame_id,
@@ -79,7 +80,9 @@ def item_summary(item: Item) -> dict:
                       **({"modified": True} if s.get("modified") else {})}
                      for s in item.substats if s.get("type")],
         "locked": item.locked,
-        "needs": upgrades(item),
+        "needs": needs,
+        "score": gearscore.score(item),  # the game's Equipment Score
+        **({"reforgedScore": gearscore.score(item, reforged=True)} if reforge_now(needs) else {}),
     }
 
 

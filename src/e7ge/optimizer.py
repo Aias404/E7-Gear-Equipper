@@ -27,7 +27,7 @@ import numpy as np
 
 from e7ge.overview import reforgeable
 from e7ge.save import Item, Save
-from e7ge.stats import GEAR_SLOTS, SET_NAMES, SUBSTAT_TYPES
+from e7ge.stats import GEAR_SLOTS, NEVER_ON, REFORGE_GAIN, REFORGED_MAIN, SET_NAMES, SUBSTAT_TYPES
 
 STATS = ("atk", "hp", "def", "spd", "cr", "cd", "eff", "res")
 ATK, HP, DEF, SPD, CR, CD, EFF, RES = range(8)
@@ -53,21 +53,6 @@ FOUR_PIECE = {"AttackSet", "SpeedSet", "DestructionSet", "LifestealSet", "Counte
 DAMAGE_SETS = {"RageSet", "PenetrationSet", "TorrentSet", "FervorSet"}
 PENETRATION = (1500 / 300 + 1) / (.85 * 1500 / 300 + 1)  # 15% less defense, on a target with 1500
 
-# Reforging level 85 gear to 90: the new main stat, and what each substat gains by its number of rolls.
-REFORGED_MAIN = {
-    "Attack": 525, "Health": 2835, "Defense": 310, "Speed": 45, "CriticalHitChancePercent": 60,
-    "CriticalHitDamagePercent": 70, "AttackPercent": 65, "HealthPercent": 65, "DefensePercent": 65,
-    "EffectivenessPercent": 65, "EffectResistancePercent": 65,
-}
-_PERCENT_GAIN = (0, 1, 3, 4, 5, 7, 8)
-REFORGE_GAIN = {
-    "Attack": (0, 11, 22, 33, 44, 55, 66), "Health": (0, 56, 112, 168, 224, 280, 336),
-    "Defense": (0, 9, 18, 27, 36, 45, 54), "Speed": (0, 0, 1, 2, 3, 4, 4),
-    "CriticalHitChancePercent": (0, 1, 2, 3, 4, 5, 6), "CriticalHitDamagePercent": (0, 1, 2, 3, 4, 6, 7),
-    "AttackPercent": _PERCENT_GAIN, "HealthPercent": _PERCENT_GAIN, "DefensePercent": _PERCENT_GAIN,
-    "EffectivenessPercent": _PERCENT_GAIN, "EffectResistancePercent": _PERCENT_GAIN,
-}
-
 # A Greater Modification Gem swaps one substat of a +15 item for another one. The new value lies in a range that
 # depends on how often the old substat was rolled (1 to 5 times here; at 6 a swap only loses). An Epic gem always gives
 # the highest. The values are from players' tables (arca.live/b/epic7/22399789, the same in later guides); their table
@@ -84,8 +69,6 @@ GEM = {
     "EffectivenessPercent": _PERCENT_GEM, "EffectResistancePercent": _PERCENT_GEM,
 }
 GEM_ROLLS = {"low": min, "mid": lambda r: sum(r) // 2, "high": max}  # what to count on from the gem
-# Substats the game never puts on a slot (the main stat and the item's other substats are out as well).
-NEVER_ON = {"Weapon": ("Defense", "DefensePercent"), "Armor": ("Attack", "AttackPercent")}
 
 RATINGS = ("ehp", "hpps", "ehpps", "dmg", "dmgps", "mcdmg", "mcdmgps", "dmgh", "dmgd")
 
