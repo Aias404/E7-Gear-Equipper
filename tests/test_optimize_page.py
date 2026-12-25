@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -292,6 +294,18 @@ def test_the_page_can_look_up_who_wears_a_piece(app):
     wearer = {s["current"]["ingameId"]: h["displayName"] for h in ov["heroes"] for s in h["slots"] if s["current"]}
     assert {wearer.get(got["items"][i]["ingameId"]) for i in got["builds"][0]["items"]} == {"Tamarinne"}
     assert {got["items"][i]["ownerId"] for i in got["builds"][0]["items"]} == {"aki"}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node to run the page's own code")
+def test_old_gear_of_a_hero_with_a_new_build_is_called_free():
+    """The hero wears it until the next Equip, but it's in nobody's build (Mei Lin's in Hecate's search, 2026-12-25)."""
+    page = (Path(server.__file__).parent / "web" / "shared.js").read_text(encoding="utf-8")
+    code = "\n".join(line for line in page.splitlines() if line.startswith(("const leftBehind", "const wornText")))
+    code += """
+        const hecate = { heroId: "h", displayName: "Hecate" }, mei = { heroId: "m", displayName: "Mei Lin" }, spare = { heroId: null, displayName: "Ras" };
+        console.log(JSON.stringify([[null, mei], ["m", mei], ["h", mei], [null, spare], [null, hecate], [null, undefined]].map(([ownerId, on]) => wornText({ ownerId }, on, hecate))));"""
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == ["Free, still on Mei Lin", "Worn by Mei Lin", "Worn by Mei Lin", "Worn by Ras", "Worn now", "Nobody wears it"]
 
 
 def test_taking_back_the_own_piece_another_hero_was_given():

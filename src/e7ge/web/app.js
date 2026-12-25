@@ -1636,13 +1636,15 @@ function pieceCard(i, swap, hero) {
   const line = (s) => { const [name, value] = pair(s.text);
     if (swap && s.type === swap.from) return `<li class="modified" title="This build counts on changing ${esc(s.text)} with a modification gem. The new value is what the gem setting of the search counts on."><s>${esc(s.text)}</s><b>${esc(swap.text.replace("Effect Res", "Res"))}${MODIFIED_ICON}</b></li>`;
     return s.modified ? `<li class="modified" title="${MODIFIED_TIP}"><span>${name}${MODIFIED_ICON}</span>${value}</li>` : `<li><span>${name}</span>${value}</li>`; };
-  const on = state.overview.scan && wearer(i), wears = on ? on.heroId === hero.heroId ? "Worn now" : `Worn by ${esc(on.displayName)}` : "";
+  const loaded = state.overview.scan, on = loaded && wearer(i), wears = esc(wornText(i, on, hero));
+  const old = leftBehind(i, on, hero); // no portrait then: it would say the piece is still in that hero's build
+  const face = i.ownerId ? state.overview.heroes.find((h) => h.heroId === i.ownerId) : old ? null : on;
   const owner = i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>`
     : i.ownerId ? `<span class="badge on_other_hero" title="It comes off that hero's build if you use this one">Planned for ${esc(heroLabel(i.ownerId))}</span>` : "";
-  return `<section class="piece"><div class="piece-head">${tile(i)}<div><b>${esc(i.gear)}</b><span class="rank ${rankClass(i.rank)}">${esc(i.set)}</span></div>${on ? `<span title="${wears} in the game, by your latest gear load">${portrait(on)}</span>` : ""}</div>
+  return `<section class="piece"><div class="piece-head">${tile(i)}<div><b>${esc(i.gear)}</b><span class="rank ${rankClass(i.rank)}">${esc(i.set)}</span></div>${face ? `<span title="${i.ownerId ? `In ${esc(face.displayName)}'s build` : `${wears} in the game, by your latest gear load`}">${portrait(face)}</span>` : ""}</div>
     <div class="piece-main" title="Main stat"><span>${pair(i.main).join("</span>")}</div><ul>${i.substats.map(line).join("")}</ul>
     <div class="piece-score"><span>Score</span>${scoreOf(i)}</div>
-    <div class="piece-foot">${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span>` : ""}${on && on.heroId !== i.ownerId ? `<span>${wears}</span>` : ""}${owner || on || i.storage || !state.overview.scan ? owner : "<span>Nobody wears it</span>"}</div></section>`;
+    <div class="piece-foot">${i.storage ? `<span class="badge in_storage" title="Move it to your inventory in game before you equip">In storage</span>` : ""}${(on ? !i.ownerId || on.heroId !== i.ownerId : loaded && !owner && !i.storage) ? `<span title="${old ? "In nobody's build. The hero wears it in the game until you equip something else there." : "In the game, by your latest gear load"}">${wears}</span>` : ""}${owner}</div></section>`;
 }
 
 // Keeps the place of a slot the planned build has nothing for, or only a piece the search left out.
