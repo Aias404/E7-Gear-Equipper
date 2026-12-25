@@ -1,5 +1,6 @@
-"""The phone page: equip several heroes and refresh the Secret Shop from a phone (plan of the shop refresh, phase 5:
-https://claude.ai/artifact/VZhNsEA295SYfv6FLt4PuG).
+"""The phone page: equip several heroes, find a build and refresh the Secret Shop from a phone (plans: shop refresh,
+phase 5, https://claude.ai/artifact/VZhNsEA295SYfv6FLt4PuG; gear optimizer, phase 6,
+https://claude.ai/artifact/8gTFh5MAut4Zh41yoU11Df).
 
 The app keeps listening on 127.0.0.1 only. Tailscale Serve, on this PC, passes requests from the owner's own
 devices on to it as https://<pc>.<tailnet>.ts.net:<port>, and puts who asks in `Tailscale-User-Login` (it removes
@@ -18,8 +19,10 @@ import subprocess
 from pathlib import Path
 
 GET = {"/", "/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/api/shop/status", "/api/fleet/status",
-       "/api/fleet/heroes"}
+       "/api/fleet/heroes", "/shared.js", "/api/optimize/heroes"}
+ICONS = re.compile(r"/icons/(banner|set)/[\w.%-]+\.png")  # game pictures, from fixed addresses
 POST = {f"/api/{run}/{what}" for run in ("shop", "fleet") for what in ("start", "stop", "resume")}
+POST |= {"/api/optimize", "/api/optimize/use"}
 
 
 def allowed(settings: dict, headers, method: str, path: str) -> bool:
@@ -27,7 +30,7 @@ def allowed(settings: dict, headers, method: str, path: str) -> bool:
     cfg = settings.get("remote")
     return (bool(cfg) and headers.get("Host", "").lower() == cfg["host"]
             and headers.get("Tailscale-User-Login") == cfg["login"]
-            and path in {"GET": GET, "POST": POST}.get(method, ()))
+            and (path in {"GET": GET, "POST": POST}.get(method, ()) or method == "GET" and bool(ICONS.fullmatch(path))))
 
 
 def _tailscale(*args: str, timeout: float = 20) -> str:

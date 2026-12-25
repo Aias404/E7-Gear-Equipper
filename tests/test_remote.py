@@ -43,17 +43,19 @@ def test_the_phone_gets_its_page_and_the_shop_status(server, allowed_phone):
     assert status == 200 and b"Open game and refresh" in page and b"app.js" not in page
     assert b"app.js" in ask(base, "/")[1]  # on the PC: the app itself
     assert json.loads(ask(base, "/api/shop/status", PHONE)[1])["running"] is False
-    for path in ("/remote.webmanifest", "/icon-192.png", "/icon-512.png"):
+    for path in ("/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/shared.js"):
         assert ask(base, path, PHONE)[0] == 200
 
 
 def test_the_phone_reaches_nothing_else(server, allowed_phone):
     base, _ = server
     for path in ("/api/overview", "/api/equip/status", "/api/fleet/frame.jpg", "/app.js", "/index.html",
-                 "/api/shop/frame.jpg", "/screens/x.png"):
+                 "/api/shop/frame.jpg", "/screens/x.png", "/icons/rig/c1019.png", "/icons/hero/../../app.js",
+                 "/icons/set/speed.png/x"):
         assert ask(base, path, PHONE)[0] == 403, path
     for path in ("/api/fribbels/open", "/api/fribbels/path", "/api/settings", "/api/remote", "/api/startup",
-                 "/api/equip/start", "/api/shop/status", "/api/fleet/heroes", "/api/auto/reload"):
+                 "/api/equip/start", "/api/shop/status", "/api/fleet/heroes", "/api/auto/reload",
+                 "/api/optimize/several", "/api/optimize/heroes", "/api/hero-setup", "/api/enhance", "/icons/set/speed.png"):
         assert ask(base, path, PHONE, {})[0] == 403, path
 
 
@@ -101,6 +103,35 @@ def test_equipping_from_the_phone(server, allowed_phone, monkeypatch):
     assert ask(base, "/api/fleet/resume", body={})[0] == 200
     assert asked == [(["u:1"], True), (["u:1"], False), True, False]
     assert ask(base, "/api/fleet/stop", PHONE, {})[0] == 200
+
+
+def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):
+    base, state = server
+    hero = {"key": "u:1", "heroId": "a", "unitId": "1", "name": "Aki", "displayName": "Aki #1", "rank": 1, "element": "fire",
+            "iconCode": "c1", "skills": ["s1"], "stats": {"atk": 1}}
+    monkeypatch.setattr(state, "overview", lambda: {"savePath": "C:\\private", "scan": {"itemCount": 1}, "heroes": [
+        {**hero, "slots": [{"current": {"ingameId": "7", "name": "x"}}, {"current": None}]}]})
+    assert json.loads(ask(base, "/api/optimize/heroes", PHONE)[1]) == {
+        "loaded": True, "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
+    monkeypatch.setattr(state, "optimize", lambda hero_id, form: {"heroId": hero_id, "form": form})
+    assert json.loads(ask(base, "/api/optimize", PHONE, {"heroId": "a", "form": None})[1]) == {"heroId": "a", "form": None}
+
+
+def test_using_a_build_changes_only_the_plan(server, allowed_phone):
+    base, state = server
+    item = next(i for i in state.save().items if i.ingame_id)
+    hero = next(h.id for h in state.save().heroes if h.id != item.equipped_by_id)
+    before = appdata.load_settings()
+    more = {"chibi": {"on": True}, "gameScreen": {"width": 1024, "height": 576}, "rank": {"heroId": hero, "rank": 1}}
+    status, answer = ask(base, "/api/optimize/use", PHONE, {"heroId": hero, "gear": {item.gear: item.ingame_id}, **more})
+    after = appdata.load_settings()
+    assert (status, json.loads(answer)) == (200, {})  # not the overview: it holds paths
+    assert after["keeps"][0]["heroId"] == hero and after["keeps"][0]["slots"] == {item.gear: item.ingame_id}
+    assert all(after.get(k) == before.get(k) for k in ("chibi", "gameScreen", "heroOrder", "nicknames", "links"))
+    for wrong in ({}, {"heroId": hero, "gear": None}, {"heroId": hero, "gear": {}}, {"heroId": hero, "gear": {item.gear: "gone"}},
+                  {"heroId": hero, "gear": [1]}, {"heroId": hero, "gear": {item.gear: item.ingame_id}, "mods": [1]}):
+        assert ask(base, "/api/optimize/use", PHONE, wrong)[0] == 422, wrong
+    assert appdata.load_settings() == after
 
 
 class Tailscale:
