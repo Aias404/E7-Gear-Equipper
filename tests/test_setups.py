@@ -226,6 +226,9 @@ def test_the_saved_builds_page_shows_every_build_with_its_gear_and_stats(kise):
     mine[1]["substats"][0] = {"type": "Defense", "value": 30, "rolls": 1, "modified": True}  # or changed into something else
     _, normal, modded = saved()
     assert modded["mods"] == {} and modded["stats"] == normal["stats"]
+    mine[1]["substats"] = [{"type": "HealthPercent", "value": 4, "rolls": 1}, {"type": "Speed", "value": 4, "rolls": 1, "modified": True}]  # or another one was
+    _, normal, modded = saved()
+    assert modded["mods"] == {} and modded["stats"] == normal["stats"]
 
     scan = {"items": [{**i, "id": i["ingameId"]} for i in data["items"] if i["id"] != ids[4]], "heroes": []}  # its ring was sold
     appdata.write_json(appdata.SCAN_FILE, scan)

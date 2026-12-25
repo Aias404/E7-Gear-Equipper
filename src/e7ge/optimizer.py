@@ -293,6 +293,8 @@ def swaps_to_do(build: dict, items: list[Item]) -> dict:
         if old not in have or new not in GEM or not isinstance(value, (int, float)) or (new != old and new in (*have, item.main.get("type"))):
             continue
         n = have.index(old)
+        if not item.substats[n].get("modified") and any(s.get("modified") for s in item.substats):
+            continue  # another substat was changed since: the game only lets that one be changed again
         if reforgeable(item):  # his value is the one after the reforge
             value -= REFORGE_GAIN[new][_rolls(item.substats[n])]
         if new != old or value > (item.substats[n].get("value") or 0):
