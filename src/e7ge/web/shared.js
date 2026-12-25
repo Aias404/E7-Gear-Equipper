@@ -92,7 +92,7 @@ function filterParts(f, hero, pick = optPicker) {
     ${pick("mod_keep", "Never swap", f.mod_keep, kinds, kindName, "Substats to leave alone. Without a choice these are the ones with a priority above 0, but not flat Attack, Health and Defense.", "those with a priority")}`}`;
   const table = (stats, cell = () => "", head = "", foot = "") => `<table class="opt-limits ${head ? "" : "wide"}"><thead><tr><th></th><th>Min</th><th>Max</th>${head}</tr></thead><tbody>${stats.map((s) => `<tr>${limit(s)}${cell(s)}</tr>`).join("")}${foot}</tbody></table>`;
   return {
-    sets: [0, 1, 2].map((n) => pick(`sets.${n}`, n ? "and set" : "Set", f.sets[n], sets, setName, "The build must have one of these sets. Pick the same 2-piece set in two rows for 4 pieces of it. Leave a row on any for free pieces.", "any", setIcon)).join(""),
+    sets: [0, 1, 2].map((n) => pick(`sets.${n}`, `Set ${n + 1}`, f.sets[n], sets, setName, "The build must have one of the sets you tick here, and one of those under each other Set line. Pick the same 2-piece set in two rows for 4 pieces of it. Leave a row on any for free pieces.", "any", setIcon)).join(""),
     mains: Object.entries(MAINS).map(([slot, kinds]) => pick(`mains.${slot}`, slot, f.mains[slot] || [], [["", kinds]], (k) => MAIN_LABEL[k] || k, `Main stat of the ${slot.toLowerCase()}: one of these`)).join(""),
     forced: `<div class="opt-pick" title="${FORCED_TIP}"><span class="opt-label">Substats</span>
         ${Object.entries(f.forced).map(([s, least]) => `<span class="opt-forced">${optChip("forced", s, MAIN_LABEL[s])}${optNumber(`forced.${s}`, least, `Lowest ${MAIN_LABEL[s]} on a piece. Empty = any.`, `min="0" placeholder="any"`)}</span>`).join("")}
