@@ -116,6 +116,10 @@ def test_build_score_of_the_planned_gear(app):
     assert hero(ov, "aki")["buildScore"]["priority"] == {}
     form["priority"] = {}
     assert "priority" in app("/api/optimize", {"heroId": "kise", "form": form})[1]["error"]
+    odd = account()
+    odd["heroes"][1]["optimizationRequest"] = {"inputSetsOne": 5}  # breaks that hero's search, not the page
+    app.path.write_text(json.dumps(odd), encoding="utf-8")
+    assert hero(app("/api/settings", {})[1], "kise")["buildScore"]["priority"] == {}
 
 
 def test_planned_modifications_stay_with_the_build_they_were_chosen_for(app):

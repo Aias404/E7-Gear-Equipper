@@ -31,7 +31,7 @@ const OPT_RATINGS = [["ehp", "EHP", "Effective HP: health × (defense ÷ 300 + 1
   ["dmgd", "Def dmg", "For damage from defense: defense × crit damage"],
   ...[1, 2, 3].map((n) => [`s${n}`, `S${n}`, `Skill ${n} damage: one crit with the skill fully enhanced on a target with 1,500 defense, damage sets included. Buffs, elements, soulburn and artifacts aren't counted. A skill that can't crit counts as a normal hit`]),
   ["cp", "CP", "Combat power: from the stats alone. The game adds a share for skill levels, artifact and exclusive equipment, the same for every build"],
-  ["bs", "BS", "Build score: the Equipment Scores of the gear, counting only what this hero uses. A stat with the highest priority counts in full, one with half that priority for half, one at 0 not at all, and one below 0 is taken off. Set bonuses aren't counted"]];
+  ["bs", "BS", "Build score: the Equipment Scores of the gear, counting only what this hero uses. The stat with the strongest priority counts in full, one with half that priority for half, one at 0 not at all, and one below 0 is taken off. Set bonuses aren't counted"]];
 const OPT_COLUMNS = [...OPT_STATS, ...OPT_RATINGS];
 const optFits = (hero) => ([k]) => !/^s\d$/.test(k) || !hero || hero.skills.includes(k); // no column for a skill without damage
 const OPT_LABEL = Object.fromEntries(OPT_COLUMNS.map(([k, , tip]) => [k, tip.split(":")[0]]));

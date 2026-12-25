@@ -569,6 +569,7 @@ class _Search:
         self.band, self.other = _ALL, None  # see `bands`
         self.best = np.zeros((0, 6), int)
         self.scores = np.zeros(0)
+        self.floor = -np.inf if req.sort == "bs" else -1  # only a build score can be below 0
         self.ties = np.zeros((0, len(req.then)))  # the stats of `req.then`
         if req.mods:
             for n, s in enumerate(GEAR_SLOTS):
@@ -621,10 +622,10 @@ class _Search:
             return self.unit.skills[name].product if name in self.unit.skills else None
         return _PRODUCT[name]
 
-    # What a build must beat: whole numbers, so more than the worst one kept. A build score can be below 0.
+    # What a build must beat: whole numbers, so more than the worst one kept, or than `floor`.
     @property
     def bar(self) -> float:
-        return self.scores[-1] if len(self.scores) >= self.keep else -np.inf
+        return self.scores[-1] if len(self.scores) >= self.keep else self.floor
 
     def run(self, deadline: float | None, stop: threading.Event | None = None):
         self.deadline, self.stop = deadline, stop
@@ -649,7 +650,7 @@ class _Search:
     def restart(self) -> bool:
         """The first builds to beat came in, or much better ones: the same pass goes much faster with sums that
         aim at them."""
-        return self.bar > (-np.inf if self.goal is None else 1.1 * self.aim if self.req.sort in RATINGS else np.inf)
+        return self.bar > (self.floor if self.goal is None else 1.1 * self.aim if self.req.sort in RATINGS else np.inf)
 
     def late(self) -> bool:
         return (self.deadline is not None and time.monotonic() > self.deadline) or (self.stop is not None and self.stop.is_set())
@@ -781,7 +782,7 @@ class _Search:
         gear = [np.column_stack([g, np.zeros((len(g), 2)), -c]) for g, c in zip(self.gear, self.changes)]
         spread = np.sqrt(sum((g @ A.T).var(0) for g in gear))
         spread[spread < 1e-9] = 1  # the same for all gear: it can't tell builds apart
-        goal = self.tangent(self.req.sort, self.bar + 1, centre) if self.bar > -np.inf else None
+        goal = self.tangent(self.req.sort, self.bar + 1, centre) if self.bar > self.floor else None
         self.aim = self.bar
         self.goal = goal and goal[0]
         weights = 1 / spread

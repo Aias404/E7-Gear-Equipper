@@ -224,7 +224,10 @@ def _build_score(stats: dict, hero: Hero, items: list[Item]) -> dict:
         from e7ge import optimizer
     except ImportError:  # no numpy
         return {}
-    last = optimizer.Request.last_in_fribbels(hero.raw)
+    try:
+        last = optimizer.Request.last_in_fribbels(hero.raw)
+    except (TypeError, ValueError, AttributeError):  # an odd save: one hero's search mustn't stop the whole page
+        last = None
     points = sum(map(optimizer.stat_points, items)).tolist()
     return {"points": dict(zip(optimizer.STATS, points)), "priority": last.priority if last else {}}
 
