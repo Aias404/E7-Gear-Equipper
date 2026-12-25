@@ -10,6 +10,17 @@ function icon(kind, key, title, cls = "icon") {
   return `<img class="${cls}" src="/icons/${kind}/${encodeURIComponent(key)}.png" alt="" title="${esc(title || "")}" loading="lazy" onerror="this.style.visibility='hidden'">`;
 }
 
+function portrait(hero, big) {
+  const cls = big ? "portrait big" : "portrait";
+  const initials = `<span class="${cls} initials el-${esc(hero.element || "none")}" aria-hidden="true">${esc(initialsOf(hero.displayName || hero.name))}</span>`;
+  if (!hero.iconCode) return initials;
+  return `<span class="portrait-wrap${big ? " big" : ""}">${initials}${icon("hero", hero.iconCode, hero.name, cls)}</span>`;
+}
+function initialsOf(name) {
+  const words = String(name || "?").replace(/#\d+/g, "").trim().split(/\s+/).filter((w) => /^[A-Za-z0-9]/.test(w));
+  return ((words[0] || "?")[0] + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+}
+
 // ---- the gear optimizer (optimizer.py) ----
 const OPT_STATS = [["atk", "Atk", "Attack"], ["hp", "HP", "Health"], ["def", "Def", "Defense"], ["spd", "Spd", "Speed"],
   ["cr", "CC", "Crit chance %"], ["cd", "CD", "Crit damage %"], ["eff", "Eff", "Effectiveness %"], ["res", "Res", "Effect resistance %"]];

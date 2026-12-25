@@ -94,17 +94,6 @@ const pageHead = (title, text = "") => `<header class="page-head"><h1>${title}</
 const face = (hero, big) => picture("banner", hero.iconCode) + portrait(hero, big);
 const elClass = (hero) => `el-${esc(hero.element || "none")}`;
 
-function portrait(hero, big) {
-  const cls = big ? "portrait big" : "portrait";
-  const initials = `<span class="${cls} initials el-${esc(hero.element || "none")}" aria-hidden="true">${esc(initialsOf(hero.displayName || hero.name))}</span>`;
-  if (!hero.iconCode) return initials;
-  return `<span class="portrait-wrap${big ? " big" : ""}">${initials}${icon("hero", hero.iconCode, hero.name, cls)}</span>`;
-}
-function initialsOf(name) {
-  const words = String(name || "?").replace(/#\d+/g, "").trim().split(/\s+/).filter((w) => /^[A-Za-z0-9]/.test(w));
-  return ((words[0] || "?")[0] + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
-}
-
 // ---- done ticks (kept in the browser) ----
 const doneKey = (hero, slot) => `done:${hero.key}:${slot.slot}:${slot.item ? slot.item.id : ""}`;
 const isDone = (hero, slot) => stored(doneKey(hero, slot), false);

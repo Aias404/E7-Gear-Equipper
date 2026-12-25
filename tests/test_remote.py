@@ -45,6 +45,7 @@ def test_the_phone_gets_its_page_and_the_shop_status(server, allowed_phone):
     assert json.loads(ask(base, "/api/shop/status", PHONE)[1])["running"] is False
     for path in ("/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/shared.js"):
         assert ask(base, path, PHONE)[0] == 200
+    assert ask(base, "/icons/hero/no-such-hero.png", PHONE)[0] == 404  # let in, and only heroes the app knows
 
 
 def test_the_phone_reaches_nothing_else(server, allowed_phone):

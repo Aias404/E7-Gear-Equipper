@@ -54,8 +54,10 @@
     min-height: 44px; padding: 6px 10px; min-width: 0; }
   #findHero { width: 100%; }
   .el-fire { --el: var(--fire); } .el-ice { --el: var(--ice); } .el-earth { --el: var(--earth); } .el-light { --el: var(--light); } .el-dark { --el: var(--dark); }
-  #picker { display: grid; gap: 14px; } #heroCards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  #heroCards button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; min-height: 84px; padding: 6px 12px; line-height: 1.2; }
+  #picker { display: grid; gap: 14px; } #heroCards { display: grid; gap: 8px; }
+  #heroCards button { display: flex; align-items: center; gap: 12px; padding: 6px 12px; line-height: 1.2; } #heroCards small { margin-left: auto; white-space: nowrap; }
+  .portrait-wrap { position: relative; flex: none; width: 44px; height: 44px; } .portrait { width: 44px; height: 44px; border-radius: 8px; } .portrait-wrap > img { position: absolute; inset: 0; }
+  .portrait.initials { display: inline-flex; align-items: center; justify-content: center; font-weight: 600; color: var(--el, var(--muted)); border: 1px solid var(--border); }
   .card { position: relative; isolation: isolate; overflow: hidden; text-align: left; background: color-mix(in srgb, var(--el, var(--muted)) 20%, var(--panel)); }
   .banner { position: absolute; z-index: -1; right: 0; top: 0; height: 100%; mask-image: linear-gradient(90deg, transparent, #000 60%); }
   .card b { text-shadow: 0 0 3px var(--bg), 0 1px 5px var(--bg), 0 0 10px var(--bg); overflow-wrap: anywhere; }
@@ -83,13 +85,16 @@
   .icon { width: 24px; height: 24px; vertical-align: middle; }
   .up { color: var(--ok); } .down { color: var(--bad); }
   #builds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .build { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
-  .build.open { border-color: var(--accent); }
-  .build > button { display: block; background: none; border: 0; border-radius: 0; padding: 12px 14px; text-align: left; font-weight: 400; }
-  .top { display: flex; align-items: center; gap: 8px; } .top b { font-size: 20px; margin-left: auto; font-variant-numeric: tabular-nums; }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; margin-top: 8px; font-variant-numeric: tabular-nums; font-size: 16px; }
+  .scroll { overflow: auto; max-height: 340px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+  .scroll table { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; min-width: 100%; } .scroll :is(th, td) { padding: 6px 9px; text-align: right; white-space: nowrap; }
+  .scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); color: var(--muted); font-weight: 400; }
+  .scroll tr > :first-child { position: sticky; left: 0; text-align: left; } .scroll td:first-child { background: var(--panel); } .scroll thead th:first-child { z-index: 2; }
+  .scroll tbody tr { cursor: pointer; } .scroll td button { width: 44px; min-height: 32px; border: 0; background: none; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  .scroll tr.on td { background: var(--panel-2); } .scroll tr.on td:first-child { box-shadow: inset 3px 0 var(--accent); } .scroll .by { color: var(--accent); font-weight: 600; }
+  .build { border: 1px solid var(--accent); border-radius: 12px; background: var(--panel); padding: 12px 14px 14px; display: grid; gap: 12px; }
+  .top { display: flex; align-items: center; gap: 8px; } .top b { overflow-wrap: anywhere; min-width: 0; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; font-variant-numeric: tabular-nums; font-size: 16px; }
   .stats span > * { display: block; line-height: 1.25; } .stats small { color: var(--muted); font-size: 13px; } .stats :is(.up, .down) { font-size: 13px; }
-  .inside { border-top: 1px solid var(--border); padding: 12px 14px 14px; display: grid; gap: 12px; }
   .piece { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 15px; }
   .piece > * { min-width: 0; } .piece .wide { grid-column: 1 / -1; } .piece small { color: var(--muted); font-size: 14px; } .mod { color: var(--mod); }
   .piece b { font-size: 16px; } .piece .taken { color: var(--accent); }
@@ -346,7 +351,7 @@ function renderPicker() {
   const shown = plan.filter((h) => h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   $("pickNote").hidden = !!shown.length;
   $("pickNote").textContent = plan.length ? "No hero with that name in your plan." : "No heroes in your plan yet. Add them on the PC under Optimizer.";
-  $("heroCards").innerHTML = shown.map((h) => `<button type="button" class="card el-${esc(h.element)}" data-hero="${esc(h.heroId)}"><b>${esc(h.displayName)}</b><small>Rank ${h.rank}</small>${banner(h)}</button>`).join("");
+  $("heroCards").innerHTML = shown.map((h) => `<button type="button" class="card el-${esc(h.element)}" data-hero="${esc(h.heroId)}">${portrait(h)}<b>${esc(h.displayName)}</b><small>Rank ${h.rank}</small></button>`).join("");
 }
 // `form` null: the hero's last search in Fribbels, or no filters.
 async function search(hero, form) {
@@ -359,7 +364,7 @@ async function search(hero, form) {
   try {
     const r = await call("/api/optimize", { heroId: hero.heroId, form });
     if (opt !== o) return; // a newer search
-    Object.assign(o, { form: form || r.form, result: r, error: r.error || "", pick: null }); // a card opened meanwhile would show another build
+    Object.assign(o, { form: form || r.form, result: r, error: r.error || "", pick: null }); // a row tapped meanwhile would be another build
     if ($("error").dataset.from === "poll") showError("");
   } catch (e) {
     if (opt !== o) return;
@@ -418,11 +423,14 @@ function renderBuilds() {
     box.innerHTML = o.busy ? `<p class="muted" role="status">Searching…</p>` : `${problem}${o.form ? "" : `<button type="button" id="again">Try again</button>`}`;
     return;
   }
+  const old = box.querySelector(".scroll"), at = old ? [old.scrollLeft, old.scrollTop] : [0, 0];
   $("filterReset").textContent = r.fromFribbels ? "Fribbels' search" : "Clear filters";
   const builds = r.builds || [], list = o.list = [...(r.current ? [[`Planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6)` : ""}`, r.current]] : []), ...r.saved.map((b) => ["★ " + b.name, b]), ...builds.map((b, n) => [`Build ${n + 1}`, b])];
   const note = o.busy ? "Searching…" : o.error ? "" : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
     : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds`}, from ${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items.${r.complete ? "" : ` Stopped after ${Math.round(r.seconds)} seconds, so there may be better ones: raise a minimum or lower the top %.`}`;
-  box.innerHTML = `${problem}${note ? `<p class="muted" role="status">${note}${r.savedGone.length ? ` ${r.savedGone.length} saved build${r.savedGone.length === 1 ? "" : "s"} can't be used here: see the PC.` : ""}</p>` : ""}${list.map(buildCard).join("")}`;
+  box.innerHTML = `${problem}${note ? `<p class="muted" role="status">${note}${r.savedGone.length ? ` ${r.savedGone.length} saved build${r.savedGone.length === 1 ? "" : "s"} can't be used here: see the PC.` : ""}</p>` : ""}${buildTable(list)}`;
+  if (o.drawn === r) $("builds").querySelector(".scroll")?.scrollTo(...at);
+  o.drawn = r;
 }
 async function useBuild(b) {
   const { hero, result: r, form } = opt, from = takenFrom(b), swaps = swapCount(b);
@@ -446,23 +454,28 @@ async function useBuild(b) {
   $("used").scrollIntoView({ block: "center" });
   search(hero, form); // what is planned changed
 }
-const buildCard = ([title, b], n) => {
-  const { result: r, form: { sort }, pick } = opt, open = n === pick, swaps = swapCount(b);
-  const by = OPT_STATS.some(([k]) => k === sort) ? "" : statCells(b, OPT_RATINGS.filter(([k]) => k === sort));
-  return `<article class="build ${open ? "open" : ""}"><button type="button" data-pick="${n}" aria-expanded="${open}"><span class="top"><span>${esc(title)}</span>${setIcons(b.items.map((id) => r.items[id]))}<b>${OPT_COLUMNS.find(([k]) => k === sort)[1]} ${optNum(b.stats[sort])}</b></span>
-    <span class="stats">${by}${statCells(b)}</span>${swaps ? `<small class="mod">Counts on ${swaps} substat modification${swaps === 1 ? "" : "s"}</small>` : ""}</button>${open ? `<div class="inside">${useBlock(b)}${pieces(b)}</div>` : ""}</article>`;
-};
+// Every build as a row, the one picked (the best at first) under the table.
+function buildTable(list) {
+  if (!list.length) return "";
+  const { result: r, form: { sort }, hero } = opt, best = list.findIndex(([title]) => title === "Build 1");
+  const pick = opt.pick ??= Math.max(best, 0), [title, b] = list[pick], swaps = swapCount(b), items = (x) => x.items.map((id) => r.items[id]);
+  const first = ([k]) => k === sort, cols = [...OPT_COLUMNS.filter(first), ...OPT_COLUMNS.filter(optFits(hero)).filter((c) => !first(c))];
+  const mods = list.some(([, x]) => swapCount(x)), short = (t) => t.startsWith("Planned now") ? "Now" : t.replace(/^Build /, "");
+  return `<div class="scroll"><table><thead><tr><th>Build</th>${cols.map((c) => `<th class="${first(c) ? "by" : ""}">${c[1]}</th>`).join("")}${mods ? "<th>Modify</th>" : ""}</tr></thead><tbody>${list.map(([t, x], n) =>
+    `<tr data-pick="${n}" class="${n === pick ? "on" : ""}"><td><button type="button" aria-label="${esc(t)}" aria-pressed="${n === pick}">${esc(short(t))}</button> ${setIcons(items(x))}</td>${cols.map((c) =>
+      `<td class="${first(c) ? "by" : ""}">${optNum(x.stats[c[0]])}</td>`).join("")}${mods ? `<td class="mod">${swapCount(x) || ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+    <section class="build"><div class="top"><b>${esc(title)}</b>${setIcons(items(b))}</div>
+      <div class="stats">${OPT_STATS.some(first) ? "" : statCells(b, OPT_RATINGS.filter(first))}${statCells(b)}</div>
+      ${swaps ? `<small class="mod">Counts on ${swaps} substat modification${swaps === 1 ? "" : "s"}</small>` : ""}${useBlock(b)}${pieces(b)}</section>`;
+}
 $("builds").addEventListener("click", (e) => {
   if (e.target.id === "use") return useBuild(opt.list[opt.pick][1]);
   if (e.target.id === "again") return search(opt.hero, storedForm(opt.hero));
-  const card = e.target.closest("[data-pick]");
-  if (!card) return;
-  const n = Number(card.dataset.pick);
-  opt.pick = opt.pick === n ? null : n;
+  const row = e.target.closest("[data-pick]");
+  if (!row) return;
+  opt.pick = Number(row.dataset.pick);
   renderBuilds();
-  const again = document.querySelector(`[data-pick="${n}"]`); // the card that was open above it folded: stay with this one
-  again.focus({ preventScroll: true });
-  again.scrollIntoView({ block: "nearest" });
+  document.querySelector(`[data-pick="${opt.pick}"] button`).focus({ preventScroll: true });
 });
 $("findHero").addEventListener("input", renderPicker);
 $("heroCards").addEventListener("click", (e) => { const c = e.target.closest("[data-hero]"); if (c) location.hash = encodeURIComponent(c.dataset.hero); });
