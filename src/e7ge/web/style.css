@@ -108,7 +108,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .tip.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .tip { transition: none; } }
 
-:root:has(.opt-drop .pop:popover-open) .tip { display: none; } /* it would lie over the open list */
+:root:has(:is(.opt-drop, .hero-pick) .pop:popover-open) .tip { display: none; } /* it would lie over the open list */
 
 /* ---- page frame ---- */
 .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
@@ -420,7 +420,14 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 /* ---- Optimizer: rank and setup, one hero, several heroes ---- */
 .opt-tabs { margin: -12px 0 18px; border-bottom: 1px solid var(--border); }
 .opt-tabs ~ .hero-head { margin: 0 0 18px; padding: 14px 18px; border-radius: 6px; }
-#optHero { font: 600 22px var(--narrow); padding: 3px 10px; max-width: 100%; background: color-mix(in srgb, var(--bg) 45%, transparent); }
+.hero-pick { position: relative; width: 340px; max-width: 100%; }
+.hero-pick::after { content: ""; position: absolute; right: 12px; top: calc(50% - 2px); border: 5px solid transparent; border-top-color: var(--text); pointer-events: none; }
+#optHero { anchor-name: --hero; font: 600 22px var(--narrow); padding: 3px 30px 3px 10px; width: 100%; text-overflow: ellipsis; background: color-mix(in srgb, var(--bg) 45%, transparent); }
+#optHeroes { position-anchor: --hero; position-area: bottom span-right; width: anchor-size(width); max-height: min(440px, 60vh); overflow-y: auto; }
+#optHeroes p { margin: 4px 6px; }
+[data-hero-pick] { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+[data-hero-pick]:hover { background: var(--border); }
+[data-hero-pick][aria-selected] { background: var(--border); box-shadow: inset 2px 0 var(--accent); }
 .hero-meta a { color: var(--text); margin-right: 8px; }
 .hero-meta > span:has(+ a) { flex-basis: 100%; }
 .ranks { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; }
@@ -515,7 +522,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .opt-checks { display: grid; gap: 4px; margin-bottom: 6px; }
 .opt-checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .opt-limits { border-collapse: collapse; align-self: start; }
-.opt-limits th { color: var(--muted); font: 500 14px var(--narrow); text-align: left; padding: 1px 6px 1px 0; }
+.opt-limits th { color: var(--muted); font: 500 14px var(--narrow); white-space: nowrap; text-align: left; padding: 1px 4px 1px 0; }
 .opt-limits td { padding: 1px 3px 1px 0; }
 .opt-limits input[type=number] { width: 54px; padding: 0 6px; font: 500 14px var(--narrow); }
 .opt-limits.wide input[type=number] { width: 88px; }
