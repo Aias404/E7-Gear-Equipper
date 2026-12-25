@@ -396,7 +396,7 @@ function pieces(b) {
     const i = opt.result.items[id], swap = (b.mods || {})[id];
     const wearer = all.loaded && i.ingameId && all.heroes.find((h) => h.worn.includes(i.ingameId));
     const owner = i.ownerId === opt.hero.heroId ? "planned now" : i.ownerId ? `<span class="taken">planned for ${esc(heroLabel(i.ownerId))}</span>` : "";
-    const where = i.storage ? "in storage" : wearer ? `worn by ${esc(wearer.displayName)}` : all.loaded ? "nobody wears it" : "";
+    const where = i.storage ? "in storage" : all.loaded ? esc(wornText(i, wearer, opt.hero).replace(/^./, (c) => c.toLowerCase())) : "";
     return `<div class="piece"><b>${icon("set", i.setKey, i.set + " set")} ${esc(i.main)}</b><span>+${i.enhance} <small title="Equipment Score">${i.reforgedScore || i.score}</small></span>
       <span class="wide">${i.substats.map((s) => swap && s.type === swap.from ? `<span class="mod"><s>${esc(s.text)}</s> ${esc(swap.text)}</span>` : esc(s.text)).join(" · ")}</span>
       <small class="wide">${[esc(i.gear), owner, where].filter(Boolean).join(" · ")}</small></div>`;
