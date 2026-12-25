@@ -22,7 +22,7 @@ function initialsOf(name) {
 }
 
 // ---- the gear optimizer (optimizer.py) ----
-const OPT_STATS = [["atk", "Atk", "Attack"], ["hp", "HP", "Health"], ["def", "Def", "Defense"], ["spd", "Spd", "Speed"],
+const OPT_STATS = [["atk", "Atk", "Attack"], ["def", "Def", "Defense"], ["hp", "HP", "Health"], ["spd", "Spd", "Speed"],
   ["cr", "CC", "Crit chance %"], ["cd", "CD", "Crit damage %"], ["eff", "Eff", "Effectiveness %"], ["res", "Res", "Effect resistance %"]];
 const OPT_RATINGS = [["ehp", "EHP", "Effective HP: health × (defense ÷ 300 + 1)"], ["hpps", "HP/s", "Health × speed ÷ 1000"],
   ["ehpps", "EHP/s", "Effective HP × speed ÷ 1000"], ["dmg", "Dmg", "Average damage: attack with crit chance and crit damage counted, and damage sets"],
