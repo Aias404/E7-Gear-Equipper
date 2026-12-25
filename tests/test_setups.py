@@ -195,26 +195,42 @@ def test_a_build_with_modifications_is_left_alone(kise):
 
 
 def test_the_saved_builds_page_shows_every_build_with_its_gear_and_stats(kise):
-    """Also one with sold gear, which Fribbels still has, and one whose substat modifications only he counts."""
+    """Also one with sold gear, which Fribbels still has, and one that counts on substat modifications."""
     data = account()
     mine = [i for i in data["items"] if i["equippedById"] == "kise"]
     ids = [i["id"] for i in mine]
-    old = mine[1]["substats"][0]
-    mod = {"originalType": old["type"], "type": "Speed", "originalValue": old["value"], "value": 4, "index": 0}
-    his = dict(zip(opt.STATS, (3000, 15000, 1200, 200, 90, 250, 10, 20)))
-    data["heroes"][1]["builds"] = [{"name": None, "items": ids, "mods": [None] * 6}, {"name": "MOD", "items": ids, "mods": [None, mod, *[None] * 4], **his}]
-    kise.path.write_text(json.dumps(data), encoding="utf-8")
-    kise.state.set_save_path(kise.path)
-    plain = kise.optimize()
-    assert plain["saved"][0]["stats"] == plain["current"]["stats"] and not any(i["gone"] for i in plain["items"].values())
-    modded = plain["savedGone"][0]
-    assert modded["items"] == ids and modded["mods"] == {ids[1]: {"from": old["type"], "to": "Speed", "text": "Speed 4"}}
-    assert his.items() <= modded["stats"].items() and modded["stats"]["ehp"] == 75000
+    mod = {"originalType": "HealthPercent", "type": "AttackPercent", "originalValue": 4, "value": 9, "index": 0}
+    data["heroes"][1]["builds"] = [{"name": None, "items": ids, "mods": [None] * 6}, {"name": "MOD", "items": ids, "mods": [None, mod, *[None] * 4]}]
+
+    def saved(**setup):
+        kise.path.write_text(json.dumps(data), encoding="utf-8")
+        kise.state.set_save_path(kise.path)
+        if setup:
+            kise("/api/settings", {"setup": {"heroId": "kise", "artifact": None, "level": None, "imprint": None, "ee": None, "extra": setup}})
+        got = kise.optimize()
+        return got, got["saved"][0], got["savedGone"][0]
+
+    plain, normal, modded = saved()
+    base = STATUS["lv60SixStarFullyAwakened"]["atk"]
+    assert normal["stats"] == plain["current"]["stats"] and not any(i["gone"] for i in plain["items"].values())
+    assert modded["items"] == ids and modded["mods"] == {ids[1]: {"from": "HealthPercent", "to": "AttackPercent", "text": "Attack 9%", "was": 4}}
+    assert modded["stats"]["atk"] - normal["stats"]["atk"] == pytest.approx(base * .09, abs=1) and modded["stats"]["hp"] < normal["stats"]["hp"]
+    _, other, changed = saved(bonusAtk=1000)  # a setup changed since counts for both
+    assert changed["stats"]["atk"] - modded["stats"]["atk"] == other["stats"]["atk"] - normal["stats"]["atk"] == 1000
+    mine[1]["level"] = 85  # his 9% is the value after the reforge
+    _, _, before = saved()
+    assert before["mods"][ids[1]]["text"] == "Attack 8%" and before["stats"]["atk"] == changed["stats"]["atk"]
+    mine[1]["substats"][0] = {"type": "AttackPercent", "value": 8, "rolls": 1, "modified": True}  # done in game
+    _, normal, modded = saved()
+    assert modded["mods"] == {} and modded["stats"] == normal["stats"]
+    mine[1]["substats"][0] = {"type": "Defense", "value": 30, "rolls": 1, "modified": True}  # or changed into something else
+    _, normal, modded = saved()
+    assert modded["mods"] == {} and modded["stats"] == normal["stats"]
 
     scan = {"items": [{**i, "id": i["ingameId"]} for i in data["items"] if i["id"] != ids[4]], "heroes": []}  # its ring was sold
     appdata.write_json(appdata.SCAN_FILE, scan)
     got = kise.optimize()
-    assert got["saved"] == [] and got["savedGone"][0]["stats"] == plain["saved"][0]["stats"]
+    assert got["saved"] == [] and got["savedGone"][0]["stats"] == normal["stats"]
     assert [i for i in ids if got["items"][i]["gone"]] == [ids[4]] and got["savedGone"][0]["items"] == ids
 
 

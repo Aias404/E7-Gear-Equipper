@@ -1664,7 +1664,7 @@ function pieceCard(i, swap, hero) {
   const pair = (text) => { const cut = text.lastIndexOf(" "); // "Speed 14": the value is the last word
     return [esc(text.slice(0, cut).replace("Effect Res", "Res")), `<b>${esc(text.slice(cut + 1))}</b>`]; };
   const line = (s) => { const [name, value] = pair(s.text);
-    if (swap && s.type === swap.from) return `<li class="modified" title="This build counts on changing ${esc(s.text)} with a modification gem. The new value is what the gem setting of the search counts on."><s>${esc(s.text)}</s><b>${esc(swap.text.replace("Effect Res", "Res"))}${MODIFIED_ICON}</b></li>`;
+    if (swap && s.type === swap.from) return `<li class="modified" title="This build counts on changing ${esc(s.text)} with a modification gem. ${state.opt.saved ? "The new value is what Fribbels counted on." : "The new value is what the gem setting of the search counts on."}"><s>${esc(s.text)}</s><b>${esc(swap.text.replace("Effect Res", "Res"))}${MODIFIED_ICON}</b></li>`;
     return s.modified ? `<li class="modified" title="${MODIFIED_TIP}"><span>${name}${MODIFIED_ICON}</span>${value}</li>` : `<li><span>${name}</span>${value}</li>`; };
   const on = state.overview.scan && wearer(i), wears = on ? on.heroId === hero.heroId ? "Worn now" : `Worn by ${esc(on.displayName)}` : "";
   const owner = i.gone ? `<span class="badge missing" title="${esc(i.ingameId ? BADGE_TIP.missing : BADGE_TIP.not_scanned)}">${i.ingameId ? "Not in your gear any more" : "No in-game ID"}</span>` : i.ownerId === hero.heroId ? `<span class="badge equipped">Planned now</span>`
@@ -1700,14 +1700,14 @@ async function saveBuild() {
     const data = await call("/api/settings", { saveBuild: { heroId: hero.heroId, ...(b.savedGone ? { key: b.key } : { gear: buildGear(b, r.items) }), name } });
     hideMessage();
     setOverview(data);
+    const at = r.saved.findIndex((s) => s.items.every((id) => b.items.includes(id))); // looked up again: it can be pressed twice
+    if (name !== null) { if (at < 0) r.saved.push({ ...b, name }); } else if (at >= 0) b.savedAs = r.saved.splice(at, 1)[0].name;
     if (o.saved) {
       if (state.opt !== o) return;
       if (b.starred === undefined || b.savedGone) return loadSaved(hero, stored("optimize:" + hero.heroId, null)); // one more or one less in the list
       b.starred = name !== null; // it stays in the list, to save it again
       return renderBuilds();
     }
-    const at = r.saved.findIndex((s) => s.items.every((id) => b.items.includes(id))); // looked up again: it can be pressed twice
-    if (name !== null) { if (at < 0) r.saved.push({ ...b, name }); } else if (at >= 0) b.savedAs = r.saved.splice(at, 1)[0].name;
     if (busy || state.opt !== o) searchAgain(hero); else renderBuilds(); // a search under way may not know this change
   } catch (err) { showMessage(err.message); if (state.opt === o) renderBuilds(); }
   if ($("optSave")) $("optSave").focus({ preventScroll: true });

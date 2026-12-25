@@ -281,6 +281,25 @@ def swaps(item: Item, req: Request) -> list[tuple]:
     return [w for w in out if has_forced(swapped(item, w), req)] if req.forced else out
 
 
+def swaps_to_do(build: dict, items: list[Item]) -> dict:
+    """The modifications a build saved in Fribbels still counts on: item ID -> one of `swaps`. One already done in game,
+    or whose substat has since become another, is out."""
+    his = {i: m for i, m in zip(build.get("items") or [], build.get("mods") or []) if isinstance(m, dict)}
+    out = {}
+    for item in items:
+        m = his.get(item.id, {})
+        old, new, value = m.get("originalType"), m.get("type"), m.get("value")
+        have = [s.get("type") for s in item.substats]
+        if old not in have or new not in GEM or not isinstance(value, (int, float)) or (new != old and new in (*have, item.main.get("type"))):
+            continue
+        n = have.index(old)
+        if reforgeable(item):  # his value is the one after the reforge
+            value -= REFORGE_GAIN[new][_rolls(item.substats[n])]
+        if new != old or value > (item.substats[n].get("value") or 0):
+            out[item.id] = (n, new, value)
+    return out
+
+
 def swapped(item: Item, swap: tuple) -> Item:
     """The item once it's modified."""
     n, kind, value = swap

@@ -370,7 +370,7 @@ class AppState:
             else:
                 if not setups.modded(b):  # a modded one may share its gear with a build of ours
                     key = key or own.get(tuple(b.get("items") or []))
-                unusable.append((b, key, items))
+                unusable.append((b, key, items, opt.swaps_to_do(b, items)))
         shown = {i.id: i for i in [*now, *(i for b in builds for i in b[1]), *(i for b in unusable for i in b[2])]}
 
         def described(items):
@@ -378,9 +378,9 @@ class AppState:
         out.update(
             saved=[{"name": b.get("name") or hero.name, "items": [i.id for i in items], "stats": opt.build_stats(unit, items, reforge)}
                    for b, items in builds],
-            savedGone=[{"name": b.get("name") or hero.name, "key": key, "items": [i.id for i in items], "mods": setups.mods_of(b),
-                        "stats": opt.build_stats(unit, items, reforge) if len(items) == 6 and not setups.modded(b) else setups.stats_of(b, items, unit)}
-                       for b, key, items in unusable], items=described(shown),
+            savedGone=[{"name": b.get("name") or hero.name, "key": key, "items": [i.id for i in items], "mods": _swaps_text({"items": items, "mods": mods}),
+                        "stats": opt.build_stats(unit, [opt.swapped(i, mods[i.id]) if i.id in mods else i for i in items], reforge) if len(items) == 6 else None}
+                       for b, key, items, mods in unusable], items=described(shown),
             current={"items": [i.id for i in now], "stats": opt.build_stats(unit, now, reforge)} if now else None)
         if not search:
             return out
