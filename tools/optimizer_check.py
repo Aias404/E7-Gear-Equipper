@@ -34,6 +34,13 @@ def reforge(save):
     print(f"Reforge prediction: {checked - wrong} of {checked} items the same")
 
 
+def _same(field, a, b):
+    """His numbers are 32-bit, and an empty one is 0."""
+    if field in ("artifactName", "artifactLevel", "imprintNumber", "eeNumber"):
+        return setups._text(a) == setups._text(b)
+    return math.isclose(setups._number(a) or 0, setups._number(b) or 0, rel_tol=1e-5, abs_tol=1e-5)
+
+
 def hero_setups(save):
     artifacts, same, checked = gamedata.artifact_data(), 0, 0
     for hero in save.heroes:
@@ -47,7 +54,7 @@ def hero_setups(save):
         except ValueError as e:
             print(f"  {hero.name}: {e}")
             continue
-        off = {k: (v, hero.raw.get(k)) for k, v in ours.items() if not setups._same(k, hero.raw.get(k), v)}
+        off = {k: (v, hero.raw.get(k)) for k, v in ours.items() if not _same(k, hero.raw.get(k), v)}
         same += not off
         if off:
             print(f"  {hero.name}: (ours, Fribbels) {off}")

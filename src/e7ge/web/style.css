@@ -81,7 +81,9 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .tabs a:hover, .hero-tabs a:hover { color: var(--text); }
 .tabs a[aria-current], .hero-tabs a[aria-current] { color: var(--text); box-shadow: inset 0 -3px var(--accent); }
 .count { min-width: 20px; padding: 0 5px; border-radius: 4px; background: var(--panel-2); color: var(--accent); font-size: 14px; font-weight: 600; text-align: center; }
-.status { margin-left: auto; display: flex; align-items: center; gap: 14px; font-size: 13px; white-space: nowrap; }
+.status { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 14px; font-size: 13px; white-space: nowrap; }
+#gearStatus { overflow: hidden; text-overflow: ellipsis; }
+#undoBtn { flex: none; padding: 5px 10px; }
 .status a { color: var(--muted); text-decoration: none; }
 .status a:hover { color: var(--text); text-decoration: underline; }
 #autoInfo:not(:empty)::before { content: ", "; }
@@ -95,9 +97,7 @@ details.more[open] > summary { color: var(--text); margin-bottom: 10px; }
 .notice button { padding: 0 8px; }
 .notice-line { display: block; margin-top: 6px; }
 .notice img.capture { display: block; margin-top: 8px; max-width: min(100%, 560px); border: 1px solid var(--border); border-radius: 4px; }
-.move-note, .note-box, .empty-note { background: var(--panel); border-radius: 6px; padding: 10px 14px; margin-bottom: 14px; }
-.move-note { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.move-note button { padding: 2px 10px; }
+.note-box, .empty-note { background: var(--panel); border-radius: 6px; padding: 10px 14px; margin-bottom: 14px; }
 .note-box, .empty-note { color: var(--muted); }
 .empty-note { max-width: 640px; }
 .empty-note b { color: var(--text); }
@@ -232,7 +232,7 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .on-stage { --figure: clamp(270px, 25vw, 520px); }
 .on-stage .mouse-mode { background: var(--panel); border-radius: 6px; }
 .on-stage .sidebar { background: rgb(15 19 32 / .8); }
-.on-stage :is(.slot, .stat-sheet, .note-box, .move-note, .empty-note, .equip-now) { background: color-mix(in srgb, var(--panel) 93%, transparent); }
+.on-stage :is(.slot, .stat-sheet, .note-box, .empty-note, .equip-now) { background: color-mix(in srgb, var(--panel) 93%, transparent); }
 @media (min-width: 1101px) {
   .with-figure #main { padding-right: var(--figure); }
   .with-figure .hero-head { background: none; }
@@ -704,13 +704,6 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .chibi-slider output { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
 .chibi-sliders #chibiReset { justify-self: start; margin-top: 4px; }
 .chibi-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-
-/* ---- dialog ---- */
-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; width: min(560px, 92vw); padding: 18px 22px; }
-dialog::backdrop { background: rgba(0,0,0,.6); }
-.dialog-head { display: flex; justify-content: space-between; align-items: center; }
-.dialog-head h2 { margin: 0; }
-.dialog-head button { padding: 2px 9px; }
 
 /* ---- small windows (the app's window goes down to 900 px) ---- */
 @media (max-width: 1260px) {

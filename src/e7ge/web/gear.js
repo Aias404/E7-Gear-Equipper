@@ -6,7 +6,7 @@ const GEAR_CARDS = 60; // cards drawn at a time: more follow as the list is scro
 const LONE_MAIN = { Weapon: ["Attack"], Helmet: ["Health"], Armor: ["Defense"] };
 const GEAR_MINS = ["Speed", "CriticalHitChancePercent", "CriticalHitDamagePercent", "AttackPercent", "HealthPercent", "DefensePercent", "EffectivenessPercent", "EffectResistancePercent", "Attack", "Health", "Defense"];
 const GEAR_SORTS = [["score", "Score"], ["level", "Level"], ...GEAR_MINS.map((k) => [k, MAIN_LABEL[k]])];
-const noFilters = () => ({ slots: [], sets: [], main: "", level: "", worn: "", min: {}, look: false, edited: false });
+const noFilters = () => ({ slots: [], sets: [], main: "", level: "", worn: "", min: {}, look: false, edited: false, locked: false });
 const gearTab = { items: null, canEdit: false, key: "", busy: false, error: "", saved: "", pick: null, cards: GEAR_CARDS, shown: 0,
   sort: stored("gearSort", { by: "score", up: false }), only: noFilters() };
 const gearEdit = Object.assign(document.createElement("section"), { id: "gearEdit", className: "piece", tabIndex: -1 }); // one element that moves along: a redraw of the cards keeps what was typed
@@ -14,7 +14,7 @@ gearEdit.setAttribute("aria-label", "The opened piece");
 
 const gearSub = (item, type) => item.stats.find((s) => s.type === type);
 const gearValue = (item, by) => by === "level" ? item.level : by === "score" ? item.score : (gearSub(item, by) || {}).value ?? -1;
-const gearKey = (ov) => JSON.stringify([ov.scan && ov.scan.scannedAt, ov.saveTime, ov.heroes.map((h) => h.slots.map((s) => s.current && s.current.id))]);
+const gearKey = (ov) => JSON.stringify([ov.scan && ov.scan.scannedAt, ov.heroes.map((h) => h.slots.map((s) => [s.current && s.current.id, !ov.scan && s.item && s.item.id]))]);
 const gearId = (item) => item.ingameId || item.id;
 
 async function loadGear(key) {
@@ -32,15 +32,16 @@ function gearFits(i) {
   return (!f.slots.length || f.slots.includes(i.gear)) && (!f.sets.length || f.sets.includes(i.setName))
     && (!f.main || i.mainStat.type === f.main) && (f.level === "" || i.level === Number(f.level))
     && Object.entries(f.min).every(([k, least]) => gearValue(i, k) >= least)
-    && (!f.worn || (f.worn === "worn") === Boolean(i.wornBy)) && (!f.look || i.look) && (!f.edited || i.edited);
+    && (!f.worn || (f.worn === "worn") === Boolean(i.wornBy)) && (!f.look || i.look) && (!f.edited || i.edited) && (!f.locked || i.locked);
 }
+const LOCK_TIP = "Locked: other heroes only get this piece when their search says Use locked gear";
 const gearLine = (s) => `<span>${picture("stat", MAIN_PIC[s.type])}${esc((MAIN_LABEL[s.type] || "").replace(/ %| \(flat\)/, ""))}</span><b>${s.value ? `${esc(s.value)}${s.type.endsWith("Percent") ? "%" : ""}` : `<span class="warn">?</span>`}</b>`;
 
 function gearCard(i, wearers) {
   const hero = wearers.get(i.wornBy), by = gearTab.sort.by;
   if (gearId(i) === gearTab.pick) return `<div id="gearSlot"></div>`;
   return `<article class="piece ${i.look ? "look" : ""}"><div class="piece-head">${tile(i)}<div><button type="button" class="link" data-gear="${esc(gearId(i))}" title="${gearTab.canEdit ? "Open this piece to see or change its values" : "Open this piece"}">${esc(i.set)} ${esc(i.gear.toLowerCase())}</button>
-      <span class="${by === "level" ? "by" : "muted"}">${i.level ? `Level ${i.level}` : `<span class="warn">Level unknown</span>`}${i.edited ? ` <span class="gear-edited" title="You changed this piece's values">✎</span>` : ""}</span></div>${hero ? `<span title="Worn by ${esc(hero.displayName)}">${portrait(hero)}</span>` : ""}</div>
+      <span class="${by === "level" ? "by" : "muted"}">${i.level ? `Level ${i.level}` : `<span class="warn">Level unknown</span>`}${i.edited ? ` <span class="gear-edited" title="You changed this piece's values">✎</span>` : ""}${i.locked ? ` <span title="${LOCK_TIP}">🔒</span>` : ""}</span></div>${hero ? `<span title="Worn by ${esc(hero.displayName)}">${portrait(hero)}</span>` : ""}</div>
     <div class="piece-main">${gearLine(i.mainStat)}</div>
     <ul>${i.stats.map((s) => `<li class="${s.modified ? "modified" : ""}${by === s.type ? " by" : ""}">${gearLine(s)}</li>`).join("")}</ul>
     <div class="piece-score ${by === "score" ? "by" : ""}"><span>Score</span>${scoreOf(i)}</div></article>`;
@@ -64,8 +65,8 @@ function gearForm(i) {
     <div class="gear-stat"><select name="mainType" aria-label="Main stat">${options(mains, i.mainStat.type, (k) => MAIN_LABEL[k])}</select>${number("mainValue", i.mainStat.value, 1, 9999, "Value of the main stat")}</div>
     <div class="gear-stat head"><span>Substats</span><span>Value</span><span title="How often the game put points in it, the first time included">Rolls</span><span title="Changed in the game with a Modification">Mod</span></div>
     ${[0, 1, 2, 3].map(sub).join("")}
-    ${gearTab.canEdit ? `<p id="gearError" class="warn" role="alert"></p><div class="buttons"><button type="submit" class="primary" title="The searches, Equip and the export to Fribbels use these values from now on">Save</button>
-      ${i.edited ? `<button type="button" id="gearReset" title="Forget your changes to this piece">Back to the game's values</button>` : ""}<span id="gearSaved" class="muted" role="status">${gearTab.saved === gearId(i) ? "Saved" : ""}</span></div>
+    ${gearTab.canEdit ? `<p id="gearError" class="warn" role="alert"></p><div class="buttons"><button type="submit" class="primary" title="The searches and Equip use these values from now on">Save</button>
+      ${i.edited ? `<button type="button" id="gearReset" title="Forget your changes to this piece">Back to the game's values</button>` : ""}<button type="button" id="gearLock" aria-pressed="${!!i.locked}" title="${i.locked ? `${LOCK_TIP}. Click to unlock it.` : "Keep this piece out of other heroes' searches. Only in this app, not the game's own lock."}">${i.locked ? "🔒 Locked" : "Lock"}</button><span id="gearSaved" class="muted" role="status">${gearTab.saved === gearId(i) ? "Saved" : ""}</span></div>
       <p class="muted">This only changes the app, not the game. Your values stay until a gear load shows that this piece changed in the game.</p>` : `<p class="muted">Load your gear from the game to change values.</p>`}</fieldset></form>`;
 }
 
@@ -100,7 +101,7 @@ function renderGear() {
     <div title="Only gear with these substats, each with at least the value you type"><h3>Substats, at least</h3><div class="gear-mins">${GEAR_MINS.map((k) => `<label>${MAIN_LABEL[k]}<input type="number" min="1" step="1" data-gear-min="${k}" value="${f.min[k] || ""}"></label>`).join("")}</div></div>`);
   put($("gearTools"), `<label>Sort by <select data-gear-sort>${GEAR_SORTS.map(([k, label]) => `<option value="${k}" ${k === by ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <button type="button" data-gear-dir aria-label="${up ? "Lowest first" : "Highest first"}" title="${up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${up ? "↑" : "↓"}</button>
-    ${flag("look", "Needs a look", "Gear with something missing that the app couldn't work out: fill it in by hand", "ask")}${flag("edited", "Changed by you", "Gear whose values you changed here")}
+    ${flag("look", "Needs a look", "Gear with something missing that the app couldn't work out: fill it in by hand", "ask")}${flag("edited", "Changed by you", "Gear whose values you changed here")}${flag("locked", "Locked", "Gear you locked here")}
     ${JSON.stringify(f) === JSON.stringify(noFilters()) ? "" : `<button type="button" id="gearClear" title="Show all your gear again">Clear filters</button>`}
     <span class="progress"><b>${list.length.toLocaleString("en-US")}</b> piece${list.length === 1 ? "" : "s"}</span>${gearTab.error ? `<span class="warn">${esc(gearTab.error)}</span>` : ""}`);
   put($("gearList"), list.length ? `<div class="gear-cards">${list.slice(0, gearTab.cards).map((i) => gearCard(i, wearers)).join("")}</div>`
@@ -123,11 +124,11 @@ function pickGear(id) {
 }
 function filterGear() { Object.assign(gearTab, { cards: GEAR_CARDS, pick: null, top: true }); render(); } // render waits while the mouse button is down
 
-async function saveGear(ingameId, values) {
+async function saveGear(ingameId, values, locked) {
   const buttons = $("gearForm").querySelectorAll("button");
   buttons.forEach((b) => { b.disabled = true; });
   try {
-    Object.assign(gearTab, await call("/api/gear", { ingameId, values }), { saved: values ? ingameId : "" });
+    Object.assign(gearTab, await call("/api/gear", locked === undefined ? { ingameId, values } : { ingameId, locked }), { saved: values ? ingameId : "" });
     if (gearTab.pick === ingameId) gearEdit.shown = null; // what was typed goes, also when nothing changed
     if (state.route.page === "gear") { renderGear(); gearEdit.scrollIntoView({ block: "nearest" }); } // it can have moved
     load(); // the heroes' pages show the piece too
@@ -148,6 +149,7 @@ $("detail").addEventListener("click", (e) => {
   if (at("dir")) { store("gearSort", gearTab.sort = { ...gearTab.sort, up: !gearTab.sort.up }); return filterGear(); }
   if (e.target.id === "gearClear") { gearTab.only = noFilters(); return filterGear(); }
   if (e.target.id === "gearReset") return saveGear($("gearForm").dataset.id, null);
+  if (e.target.id === "gearLock") return saveGear($("gearForm").dataset.id, null, e.target.getAttribute("aria-pressed") !== "true");
   if (e.target.id === "gearClose") return pickGear(null);
   const card = e.target.closest("#gearList article");
   if (card) pickGear(card.querySelector("[data-gear]").dataset.gear);

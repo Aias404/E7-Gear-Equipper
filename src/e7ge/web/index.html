@@ -12,15 +12,16 @@
     <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>E7 Gear Equipper</div>
     <nav id="tabs" class="tabs" aria-label="Pages">
       <a data-tab="hero" href="#/hero" title="Every hero: what it wears, its planned build and Equip">Heroes</a>
-      <a data-tab="ranks" href="#/ranks" title="Set each hero's rank, artifact and imprint, and search the best builds in all your gear, like Fribbels' Heroes and Optimizer tabs">Optimizer</a>
+      <a data-tab="ranks" href="#/ranks" title="Set each hero's rank, artifact and imprint, and search the best builds in all your gear">Optimizer</a>
       <a data-tab="several" href="#/several" title="Pick heroes and let the app go from hero to hero in the game, equipping each one's planned gear">Equip several <span id="severalBadge" class="count" hidden></span></a>
       <a data-tab="shop" href="#/shop" title="Let the app refresh the Secret Shop and buy bookmarks and medals within a skystone budget">Secret Shop</a>
       <a data-tab="gear" href="#/gear" title="Look through all your gear, and fill in or correct a piece's values">Gear</a>
       <a data-tab="reforge" href="#/reforge" title="Which gear to reforge, and which is worth enhancing">Upgrade gear</a>
-      <a data-tab="sync" href="#/sync" title="Load your gear from the game, read builds from Fribbels and export to it">Sync <span id="syncBadge" class="count" hidden></span></a>
+      <a data-tab="sync" href="#/sync" title="Load your gear from the game, or bring your builds over from Fribbels">Sync</a>
       <a data-tab="settings" href="#/settings" title="The game window, the mouse during runs, your phone, updates and troubleshooting">Settings</a>
     </nav>
     <div class="status">
+      <button id="undoBtn" type="button" hidden>↶ Undo</button>
       <span id="updateInfo" hidden></span>
       <button id="updateBtn" type="button" class="update-btn" hidden></button>
       <a id="gearStatus" href="#/sync"><span id="scanInfo">No gear yet</span><span id="autoInfo"></span></a>
@@ -39,7 +40,7 @@
       </div>
       <div class="sort-row">
         <label for="sortSelect">Sort</label>
-        <select id="sortSelect" title="Order of the hero list. Stats are the optimizer build's stats; the value shows on each row.">
+        <select id="sortSelect" title="Order of the hero list. Stats are the planned build's stats; the value shows on each row.">
           <option value="todo">Items to equip</option>
           <option value="name">Name</option>
           <option value="rank">Rank</option>
@@ -53,14 +54,14 @@
         </select>
         <button id="sortDir" type="button" title="Highest first. Click for lowest first.">↓</button>
       </div>
-      <label class="toggle" title="Hide heroes that already wear their planned gear, or have no complete build in Fribbels"><input id="onlyTodo" type="checkbox"> Only heroes to equip</label>
+      <label class="toggle" title="Hide heroes that already wear their planned gear, or have no complete build planned"><input id="onlyTodo" type="checkbox"> Only heroes to equip</label>
       <div id="summary" class="summary"></div>
       <ul id="heroList" class="hero-list"></ul>
     </aside>
 
     <main id="main">
       <section id="sync" class="sync" hidden>
-        <header class="page-head"><h1>Sync</h1><p>Gear comes from the game, builds come from Fribbels.</p></header>
+        <header class="page-head"><h1>Sync</h1><p>Your gear comes from the game. Your plan is kept in this app.</p></header>
         <div class="sync-grid">
           <section aria-labelledby="syncGame">
             <h2 id="syncGame">Gear from Epic Seven</h2>
@@ -69,7 +70,6 @@
             <div class="buttons"><button id="autoReload" type="button" class="primary" title="Epic Seven only sends your gear when it starts. This force-quits the game and starts it again through Steam; you tap through the title screen and the gear loads by itself. Not in the middle of a battle!">Reload gear (restarts game)</button></div>
             <label class="toggle" title="While the app is open it listens for Epic Seven starting and reads your gear when you reach the lobby. Nothing is sent to the game."><input id="autoToggle" type="checkbox"> Load gear when Epic Seven starts</label>
             <p class="muted">For gear in storage, open the storage within 3 minutes of reaching the lobby.</p>
-            <p id="gearTxtInfo" class="muted"></p>
             <details class="more" id="scanByHand">
               <summary>Scan by hand or import a gear.txt</summary>
               <ol class="steps">
@@ -81,33 +81,20 @@
                 <button id="scanStart" type="button" title="Start listening to the game's network traffic. Close Epic Seven first, then open it after clicking this.">Start scan</button>
                 <button id="scanStop" type="button" class="primary" hidden title="Stop listening and read the gear that was captured (takes up to 30 seconds)">Stop scan</button>
                 <button id="scanCancel" type="button" hidden title="Stop listening and throw away what was captured">Cancel scan</button>
-                <button id="gearTxtPick" type="button" title="Use a gear.txt made by Fribbels' auto importer instead of scanning">Import gear.txt…</button>
+                <button id="gearTxtPick" type="button" title="Use a gear.txt made by the auto importer of Fribbels' optimizer instead of scanning">Import gear.txt…</button>
                 <input id="gearTxtInput" type="file" accept=".txt,.json" hidden>
               </div>
               <div id="scanStatus" class="scan-status" role="status"></div>
-              <p class="muted">Like Fribbels' auto importer, the scanner listens to the game's network traffic. It needs
+              <p class="muted">The scanner listens to the game's network traffic. It needs
                 <a href="https://npcap.com/#download" target="_blank" rel="noopener">Npcap</a> and the Python package scapy
-                (<code>py -m pip install scapy</code>). The captured data goes to Fribbels' decoding server, the same one his
-                optimizer uses, and the result is saved on this PC. Nothing is sent to the game.</p>
+                (<code>py -m pip install scapy</code>). The captured data goes to Fribbels' decoding server, since the app can't read it by itself, and the result is saved on this PC. Nothing is sent to the game.</p>
             </details>
           </section>
           <section aria-labelledby="syncFribbels">
-            <h2 id="syncFribbels">Builds from Fribbels</h2>
+            <h2 id="syncFribbels">Your plan</h2>
             <p id="buildFacts" class="fact"></p>
-            <p id="exportFacts" class="scan-status"></p>
-            <div class="buttons">
-              <button id="exportBtn" type="button" title="Writes your optimizer save, with the builds you moved here and the gear you kept or chose here applied, as a new file next to the autosave. Load it in Fribbels: Importer → Save / Load optimizer data → Load data.">Export to Fribbels</button>
-              <button id="openFribbelsBtn" type="button" title="Starts FribbelsE7Optimizer.exe. If it isn't in the default install folder, the app asks where it is once.">Open Fribbels</button>
-            </div>
-            <p class="muted">The app reads Fribbels' save again by itself whenever it changes.</p>
-            <details class="more" id="fribbelsFiles">
-              <summary>Use another save or install folder</summary>
-              <form id="settingsSaveForm" class="field"><label for="savePathInput">Fribbels save the builds come from</label>
-                <div class="path-form"><input id="savePathInput" name="path" type="text"><button type="submit" title="Read builds from this file from now on">Use this file</button>
-                  <button id="loadSave" type="button" title="Read builds from another Fribbels save file, this once">Open a file…</button></div></form>
-              <form id="settingsExeForm" class="field"><label for="exePathInput">Path to <code>FribbelsE7Optimizer.exe</code> (empty: the default install folder)</label>
-                <div class="path-form"><input id="exePathInput" name="path" type="text" placeholder="C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe" title="Shift + right-click FribbelsE7Optimizer.exe → Copy as path, and paste it here"><button type="submit" title="Remember this path for Open Fribbels">Save</button></div></form>
-            </details>
+            <p class="muted">Heroes, ranks, setups and builds. The app took them over from Fribbels' optimizer once, if it was on this PC, and doesn't read or need it any more.</p>
+            <div class="buttons"><button id="loadSave" type="button" title="Pick an autosave.json, or a file you saved in Fribbels' Importer tab. It replaces your whole plan; Undo at the top takes that back.">Import a Fribbels save…</button></div>
           </section>
         </div>
       </section>
@@ -116,7 +103,7 @@
           <h1>Get started</h1>
           <ol class="steps">
             <li>Start Epic Seven while this app is open: your gear loads in the lobby.</li>
-            <li>Find your heroes a build on the <a href="#/ranks">Optimizer</a> tab. Or make builds in Fribbels and click <b>Equip</b> on them there.</li>
+            <li>Find your heroes a build on the <a href="#/ranks">Optimizer</a> tab.</li>
             <li>Pick a hero under <a href="#/hero">Heroes</a> and press <b>Equip</b>.</li>
           </ol>
         </div>
@@ -129,18 +116,6 @@
   <input id="packZipInput" type="file" accept=".zip,application/zip" hidden>
 
   <div id="typeBox" class="pop" popover><input id="typeField" type="text" role="combobox" aria-expanded="true" aria-controls="typeRows" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Type to search" autofocus><div id="typeRows" role="listbox" aria-label="Choices"></div></div>
-
-  <dialog id="fribbelsDialog">
-    <form method="dialog" class="dialog-head"><h2>Where is Fribbels installed?</h2><button value="close" title="Close this window">✕</button></form>
-    <p id="fribbelsWhy" class="muted"></p>
-    <p>In File Explorer, find <code>FribbelsE7Optimizer.exe</code>, hold <b>Shift</b>, right-click it and choose
-      <b>Copy as path</b>, then paste it here. It's remembered for next time.</p>
-    <form id="fribbelsForm" class="path-form">
-      <input id="fribbelsPathInput" type="text" placeholder="C:\Program Files\FribbelsE7Optimizer\FribbelsE7Optimizer.exe" required>
-      <button type="submit" class="primary" title="Remember this path and start Fribbels' optimizer">Save and open</button>
-    </form>
-    <div id="fribbelsError" class="scan-status error"></div>
-  </dialog>
 
   <script src="rig.js"></script>
   <script src="shared.js"></script>

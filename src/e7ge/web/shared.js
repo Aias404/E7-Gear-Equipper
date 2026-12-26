@@ -104,7 +104,7 @@ function filterParts(f, hero, pick = optPicker) {
         ${check("reforge", "Count gear as reforged", "Level 85 gear at +15 counts with the stats it gets once you reforge it")}
         ${check("equipped", "Use gear planned for other heroes", "Off: only gear that isn't in any hero's build")}
         ${check("lower_ranked_only", "but only from lower-ranked heroes", "Heroes with a higher rank keep their gear")}
-        ${check("locked", "Use gear locked in Fribbels", "Gear you locked in Fribbels' Gear tab")}
+        ${check("locked", "Use locked gear", "Gear you locked on the Gear tab, so that no other hero gets it")}
         ${check("keep_current", "Keep the planned pieces", "Keep the pieces this hero's build has now and search only the empty slots")}
       </div>`,
     modify,
@@ -163,14 +163,14 @@ function removeValue(f, path, value) {
   else { const list = filterList(f, path); list.splice(list.indexOf(value), 1); }
 }
 
-// Sort by another stat. The ones sorted by before decide between builds that are equal in it, like in Fribbels.
+// Sort by another stat. The ones sorted by before decide between builds that are equal in it.
 function sortBy(f, key) {
   f.then = [f.sort, ...(f.then || [])].filter((k) => k !== key).slice(0, 3);
   f.sort = key;
 }
 const sortText = (f, name = (text) => text) => [f.sort, ...(f.then || [])].map((k) => name(esc(OPT_LABEL[k]))).join(", then ");
 
-// One search; `o` is the page's record of it, with an `id` of its own. Without a form (the hero's last search in Fribbels, or nothing) the
+// One search; `o` is the page's record of it, with an `id` of its own. Without a form (the hero's search brought over from Fribbels, or nothing) the
 // form comes first, so the settings show (`gotForm`) while it searches.
 async function runSearch(o, heroId, gotForm) {
   if (!o.form) {
@@ -186,7 +186,7 @@ function cancelSearch(o) {
   call("/api/optimize/cancel", { id: o.id }).catch(() => {}); // it ends by itself after its time limit
 }
 const stoppedText = (r) => `Stopped after ${Math.round(r.seconds)} seconds, so there may be better builds.`;
-// The numbers Fribbels shows next to his search: every way to pick six of the pieces searched. BigInt: more than a number can hold exactly.
+// Every way to pick six of the pieces searched. BigInt: more than a number can hold exactly.
 const permutations = (r) => Object.values(r.candidates).reduce((n, c) => n * BigInt(c), 1n).toLocaleString("en-US");
 const swapCount = (b) => Object.keys(b.mods || {}).length;
 // The chosen build's modifications by in-game item ID, for the plan (server.py: _plan_swaps). `items`: with their ID.

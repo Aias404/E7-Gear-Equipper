@@ -1,4 +1,4 @@
-"""E7 Gear Equipper: shows the gear plan from Fribbels' Epic 7 Optimizer and where to find each item in game."""
+"""E7 Gear Equipper: keeps a gear plan for Epic Seven, finds builds and puts the gear on in the game."""
 
 __version__ = "1.1.0"
 
