@@ -147,8 +147,19 @@ class AppState:
                 plans.commit(now, new, scan)
                 self._plan = new
 
-    def undo_plan(self) -> None:
+    def _undoes(self) -> str | None:
+        """What `undo_plan` would undo, None when there's nothing."""
+        try:
+            last = self.plan().last or {"what": "The last change"}
+        except ValueError:
+            last = {"what": "What made the plan unreadable"}
+        return last["what"] if plans.can_undo() else None
+
+    def undo_plan(self, what: str | None = None) -> None:
+        """`what`: the change the phone showed, which doesn't look again all the time. Another one by now isn't undone."""
         with self._plan_lock:
+            if what is not None and what != self._undoes():
+                raise ValueError("Your plan changed meanwhile, so nothing was undone. Look again what Undo would undo.")
             self._plan = plans.undo()
 
     def import_save(self, data: dict) -> None:
@@ -191,7 +202,7 @@ class AppState:
         if not error:
             self._tidy(plan, ov, scan)
         ov["planError"] = error
-        ov["undoPlan"] = (plan.last or {"what": "What made the plan unreadable" if error else "The last change"})["what"] if plans.can_undo() else None
+        ov["undoPlan"] = self._undoes()
         from e7ge.scanner.auto import game_launch
         ov["game"] = game_launch(settings)
         ov["dataDir"] = str(appdata.data_dir())
@@ -362,10 +373,13 @@ class AppState:
                 "items": described(shown)}
 
     def optimize_heroes(self) -> dict:
-        """What the phone page needs of the overview to find a build: who can be picked, and who wears what."""
+        """What the phone needs of the overview to plan builds: every hero, who wears what, and what can be undone."""
         ov = self.overview()
-        return {"loaded": bool(ov["scan"]), "heroes": [
-            {**{k: h[k] for k in ("key", "heroId", "unitId", "name", "displayName", "rank", "element", "iconCode", "skills")},
+        last = self._plan and self._plan.last or {}  # its time: two changes in a row can have the same `undoPlan`
+        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "planAt": last.get("at"),
+                "planError": ov["planError"], "heroes": [
+            {**{k: h[k] for k in ("key", "heroId", "unitId", "name", "displayName", "rank", "element", "iconCode", "skills", "setup",
+                                  "searched", "wearing", "removed")},
              "worn": [s["current"]["ingameId"] for s in h["slots"] if s["current"]]} for h in ov["heroes"]]}
 
     def optimize_several(self, forms: dict):
@@ -1137,6 +1151,22 @@ def _make_handler(state: AppState):
                         self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
                         return
                     self._json({})
+                elif path == "/api/optimize/plan":  # the phone's way to change the plan: nothing else of the settings
+                    body = self._body_json()
+                    try:
+                        if "undoPlan" in body:
+                            state.undo_plan(str(body["undoPlan"]))
+                        elif change := {k: v for k, v in body.items() if k in remote.PLAN}:
+                            self._update_settings(change)
+                        else:
+                            raise ValueError("Nothing to change.")
+                    except (AttributeError, KeyError, TypeError):
+                        self._error("That change didn't arrive whole. Is the app up to date?", HTTPStatus.UNPROCESSABLE_ENTITY)
+                        return
+                    except ValueError as e:
+                        self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
+                        return
+                    self._json({})
                 elif path == "/api/optimize/several":
                     self._optimize_several(self._body_json())
                 elif path == "/api/game/path":
@@ -1211,7 +1241,7 @@ def _make_handler(state: AppState):
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
-                self._error(str(e), HTTPStatus.NOT_FOUND)
+                self._error(e.strerror if self.remote and e.filename else str(e), HTTPStatus.NOT_FOUND)  # no path to the phone
             except CaptureError as e:
                 self._error(str(e), HTTPStatus.SERVICE_UNAVAILABLE)
             except RuntimeError as e:
