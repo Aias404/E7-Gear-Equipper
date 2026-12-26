@@ -128,8 +128,21 @@ def test_errors_on_the_phone_show_no_path(server, allowed_phone, monkeypatch):
     monkeypatch.setattr(plans, "load_save", locked)  # no plan yet, and the Fribbels save it's made of can't be read
     for path, body in (("/api/optimize", {"heroId": "a"}), ("/api/optimize/use", {"heroId": "a", "gear": {"Ring": "1"}})):
         status, answer = ask(base, path, PHONE, body)
-        assert status == 422 and state.save_path.name in json.loads(answer)["error"] and str(state.save_path.parent) not in json.loads(answer)["error"]
-    assert str(state.save_path) in json.loads(ask(base, "/api/optimize", body={"heroId": "a"})[1])["error"]
+        assert status == 422 and state.save_path.name in json.loads(answer)["error"] and state.save_path.parent.name not in json.loads(answer)["error"]
+    assert state.save_path.parent.name in json.loads(ask(base, "/api/optimize", body={"heroId": "a"})[1])["error"]  # only the folder: Windows doubles the backslashes
+
+
+def test_a_plan_that_cannot_be_written_shows_no_path(server, allowed_phone, monkeypatch):
+    base, state = server
+    item = next(i for i in state.plan().items if i.ingame_id)
+    hero = next(h.id for h in state.plan().heroes if h.id != item.equipped_by_id)
+
+    def full(name, data):
+        raise OSError(28, "No space left on device", str(appdata.data_dir() / name))
+    monkeypatch.setattr(appdata, "write_bytes", full)
+    status, answer = ask(base, "/api/optimize/use", PHONE, {"heroId": hero, "gear": {item.gear: item.ingame_id}})
+    error = json.loads(answer)["error"]
+    assert status == 409 and "No space left" in error and appdata.data_dir().name not in error and "plan" not in error
 
 
 def test_using_a_build_changes_only_the_plan(server, allowed_phone):

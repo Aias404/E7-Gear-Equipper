@@ -95,6 +95,18 @@ def test_removing_a_hero(app):  # noqa: F811
     assert [b["name"] for b in app("/api/optimize", {"heroId": "kise", "form": None, "search": False})[1]["saved"]] == ["Kise"]
 
 
+def test_each_copy_of_a_removed_hero_gets_its_own_back(app):  # noqa: F811
+    load_gear()
+    scan = scanner.load_scan()
+    aki = next(u for u in scan["heroes"] if u["unitId"] == "3")
+    scanner.save_scan({**scan, "heroes": [*scan["heroes"], {**aki, "unitId": "4"}]}, "scanner")
+    app("/api/settings", {"link": {"unitId": "3", "heroId": "aki"}})
+    second = app("/api/settings", {"addHero": {"unitId": "4"}})[1]["targetHeroId"]
+    for h in ("aki", second):
+        app("/api/settings", {"removeHero": {"heroId": h}})
+    assert [app("/api/settings", {"addHero": {"unitId": u}})[1]["targetHeroId"] for u in ("3", "4")] == ["aki", second]
+
+
 def test_heroes_you_do_not_own_are_marked(app):  # noqa: F811
     assert all(h["owned"] for h in app.state.overview()["heroes"])  # nothing loaded yet, so nobody knows
     load_gear()
