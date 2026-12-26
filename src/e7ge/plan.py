@@ -116,7 +116,9 @@ class Plan(Save):
         """A hero of the game (`info`: gamedata.lookup), lowest rank, for this hero of the gear load if there is one.
         One that was removed has its setup and saved builds again."""
         named = [d for d in reversed(self.removed) if d["name"] == name]
-        before = next((d for d in named if unit_id and d.get("unitId") == unit_id), named[0] if named else None)
+        if unit_id:  # this copy's own, else one kept without its unit, never another copy's
+            named = [d for of in (unit_id, None) for d in named if d.get("unitId") == of]
+        before = named[0] if named else None
         self.removed = [d for d in self.removed if d is not before]
         hero = Hero.from_json(dict(before) if before else {"id": str(uuid.uuid4()), "name": name, "rarity": info.get("rarity"), "attribute": info.get("attribute"),
                                "role": info.get("role"), "stars": 6, "builds": []})

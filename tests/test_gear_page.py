@@ -5,7 +5,7 @@ import copy
 import pytest
 import sample_scan
 
-from e7ge import plan as plans, scanner
+from e7ge import appdata, plan as plans, scanner
 from e7ge.save import parse_save
 from e7ge.scanner import edits
 from e7ge.scanner.convert import convert_response
@@ -76,6 +76,8 @@ def test_locked_gear(gear, save_dict):
     edits.lock([free["ingameId"]], False)
     now = {i.ingame_id: i.locked for i in plans.current_gear(plan, scanner.load_scan())[0].items}
     assert now[gid] and not now[free["ingameId"]] and not now[first["ingameId"]]
+    appdata.write_json(edits.LOCKS_FILE, gid)  # not a list: no locks, instead of one for each of its characters
+    assert edits.locked() == set()
 
 
 @pytest.mark.parametrize("change", [
