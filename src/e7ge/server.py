@@ -147,15 +147,18 @@ class AppState:
                 plans.commit(now, new, scan)
                 self._plan = new
 
-    @staticmethod
-    def _undoes(plan: plans.Plan) -> str | None:
+    def _undoes(self) -> str | None:
         """What `undo_plan` would undo, None when there's nothing."""
-        return (plan.last or {"what": "The last change"})["what"] if plans.can_undo() else None
+        try:
+            last = self.plan().last or {"what": "The last change"}
+        except ValueError:
+            last = {"what": "What made the plan unreadable"}
+        return last["what"] if plans.can_undo() else None
 
     def undo_plan(self, what: str | None = None) -> None:
         """`what`: the change the phone showed, which doesn't look again all the time. Another one by now isn't undone."""
         with self._plan_lock:
-            if what is not None and what != self._undoes(self.plan()):
+            if what is not None and what != self._undoes():
                 raise ValueError("Your plan changed meanwhile, so nothing was undone. Look again what Undo would undo.")
             self._plan = plans.undo()
 
@@ -199,7 +202,7 @@ class AppState:
         if not error:
             self._tidy(plan, ov, scan)
         ov["planError"] = error
-        ov["undoPlan"] = "What made the plan unreadable" if error and plans.can_undo() else self._undoes(plan)
+        ov["undoPlan"] = self._undoes()
         from e7ge.scanner.auto import game_launch
         ov["game"] = game_launch(settings)
         ov["dataDir"] = str(appdata.data_dir())
@@ -372,7 +375,7 @@ class AppState:
     def optimize_heroes(self) -> dict:
         """What the phone needs of the overview to plan builds: every hero, who wears what, and what can be undone."""
         ov = self.overview()
-        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "heroes": [
+        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "planError": ov["planError"], "heroes": [
             {**{k: h[k] for k in ("key", "heroId", "unitId", "name", "displayName", "rank", "element", "iconCode", "skills", "setup",
                                   "searched", "wearing", "removed")},
              "worn": [s["current"]["ingameId"] for s in h["slots"] if s["current"]]} for h in ov["heroes"]]}
@@ -1236,7 +1239,7 @@ def _make_handler(state: AppState):
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
-                self._error(str(e), HTTPStatus.NOT_FOUND)
+                self._error(e.strerror if self.remote and e.filename else str(e), HTTPStatus.NOT_FOUND)  # no path to the phone
             except CaptureError as e:
                 self._error(str(e), HTTPStatus.SERVICE_UNAVAILABLE)
             except RuntimeError as e:

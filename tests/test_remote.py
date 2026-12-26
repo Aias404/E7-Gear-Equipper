@@ -112,10 +112,10 @@ def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):
     base, state = server
     hero = {"key": "u:1", "heroId": "a", "unitId": "1", "name": "Aki", "displayName": "Aki #1", "rank": 1, "element": "fire",
             "iconCode": "c1", "skills": ["s1"], "setup": None, "searched": True, "wearing": 1, "removed": False, "stats": {"atk": 1}}
-    monkeypatch.setattr(state, "overview", lambda: {"dataDir": "C:\\private", "scan": {"itemCount": 1}, "undoPlan": "Aki added", "heroes": [
+    monkeypatch.setattr(state, "overview", lambda: {"dataDir": "C:\\private", "scan": {"itemCount": 1}, "undoPlan": "Aki added", "planError": None, "heroes": [
         {**hero, "slots": [{"current": {"ingameId": "7", "name": "x"}}, {"current": None}]}]})
     assert json.loads(ask(base, "/api/optimize/heroes", PHONE)[1]) == {
-        "loaded": True, "undoPlan": "Aki added", "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
+        "loaded": True, "undoPlan": "Aki added", "planError": None, "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
     monkeypatch.setattr(state, "optimize", lambda hero_id, form, search, search_id: {"heroId": hero_id, "form": form})
     assert json.loads(ask(base, "/api/optimize", PHONE, {"heroId": "a", "form": None})[1]) == {"heroId": "a", "form": None}
 
@@ -189,6 +189,29 @@ def test_changing_the_plan_from_the_phone(server, allowed_phone):
     assert state.plan() is now
     assert ask(base, "/api/hero-setup", PHONE, {"heroId": first})[0] == 200
     assert ask(base, "/api/gamedata/heroes", PHONE)[0] == 200
+
+
+def test_undoing_an_unreadable_plan_from_the_phone(server, allowed_phone):
+    base, state = server
+    order = [h.id for h in state.plan().heroes]
+    with state.edit() as plan:
+        plan.rank(order[-1], 1)
+    appdata.write_bytes(plans.PLAN_FILE, b"{")
+    state._plan = None  # as after a restart
+    shown = json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])
+    assert "can't be read" in shown["planError"] and shown["heroes"] == []
+    assert ask(base, "/api/optimize/plan", PHONE, {"undoPlan": shown["undoPlan"]})[0] == 200
+    assert [h.id for h in state.plan().heroes] == order
+
+
+def test_a_missing_file_shows_no_path(server, allowed_phone, monkeypatch):
+    base, state = server
+
+    def gone(what):
+        raise FileNotFoundError(2, "No such file or directory", "C:\\Users\\me\\x.json.gz")
+    monkeypatch.setattr(state, "undo_plan", gone)
+    status, answer = ask(base, "/api/optimize/plan", PHONE, {"undoPlan": "x"})
+    assert status == 404 and "Users" not in answer.decode()
 
 
 class Tailscale:
