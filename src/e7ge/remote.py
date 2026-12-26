@@ -1,4 +1,4 @@
-"""The phone page: equip several heroes, find a build and refresh the Secret Shop from a phone (plans: shop refresh,
+"""The phone page and Phone Hub: equip heroes, plan their builds and refresh the Secret Shop from a phone (plans: shop refresh,
 phase 5, https://claude.ai/artifact/VZhNsEA295SYfv6FLt4PuG; gear optimizer, phase 6,
 https://claude.ai/artifact/8gTFh5MAut4Zh41yoU11Df).
 
@@ -19,10 +19,12 @@ import subprocess
 from pathlib import Path
 
 GET = {"/", "/remote.webmanifest", "/icon-192.png", "/icon-512.png", "/api/shop/status", "/api/fleet/status",
-       "/api/fleet/heroes", "/shared.js", "/api/optimize/heroes"}
+       "/api/fleet/heroes", "/shared.js", "/api/optimize/heroes", "/api/gamedata/heroes"}
 ICONS = re.compile(r"/icons/(banner|hero|set)/[\w.%-]+\.png")  # game pictures, from fixed addresses
 POST = {f"/api/{run}/{what}" for run in ("shop", "fleet") for what in ("start", "stop", "resume")}
-POST |= {"/api/optimize", "/api/optimize/cancel", "/api/optimize/use"}
+POST |= {"/api/optimize", "/api/optimize/cancel", "/api/optimize/use", "/api/optimize/plan", "/api/optimize/several", "/api/hero-setup"}
+# What /api/optimize/plan takes of /api/settings: changes to the plan, never the settings.
+PLAN = {"rank", "setup", "saveBuild", "addHero", "removeHero", "move", "keeps"}
 
 
 def allowed(settings: dict, headers, method: str, path: str) -> bool:
