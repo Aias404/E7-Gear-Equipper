@@ -1,14 +1,16 @@
 "use strict";
-// The Gear tab: every piece in a table, like Fribbels' Gear tab, and a form to correct one (scanner/edits.py).
-// Uses app.js: state, $, put, call, tile, stored/store.
-const GEAR_COLS = [["AttackPercent", "Atk %"], ["Attack", "Atk"], ["HealthPercent", "HP %"], ["Health", "HP"], ["DefensePercent", "Def %"], ["Defense", "Def"],
-  ["Speed", "Speed"], ["CriticalHitChancePercent", "Crit"], ["CriticalHitDamagePercent", "C.Dmg"], ["EffectivenessPercent", "Eff"], ["EffectResistancePercent", "Res"]];
+// The Gear tab: every piece on a card, filters beside it, and a form to correct a piece (scanner/edits.py) that opens
+// in the card's place. Uses app.js: state, $, put, call, tile, scoreOf, stored/store.
 const GEAR_RANKS = ["Epic", "Heroic", "Rare", "Good", "Normal"], ALL_SETS = [...SETS_4, ...SETS_2].map((s) => s + "Set");
-const GEAR_ROWS = 100; // rows drawn at a time: more follow as the list is scrolled
+const GEAR_CARDS = 60; // cards drawn at a time: more follow as the list is scrolled
 const LONE_MAIN = { Weapon: ["Attack"], Helmet: ["Health"], Armor: ["Defense"] };
-const noFilters = () => ({ slots: [], sets: [], main: "", sub: "", level: "", worn: "", look: false, edited: false });
-const gearTab = { items: null, canEdit: false, key: "", busy: false, error: "", saved: "", pick: null, rows: GEAR_ROWS,
+const GEAR_MINS = ["Speed", "CriticalHitChancePercent", "CriticalHitDamagePercent", "AttackPercent", "HealthPercent", "DefensePercent", "EffectivenessPercent", "EffectResistancePercent", "Attack", "Health", "Defense"];
+const GEAR_SORTS = [["score", "Score"], ["level", "Level"], ...GEAR_MINS.map((k) => [k, MAIN_LABEL[k]])];
+const noFilters = () => ({ slots: [], sets: [], main: "", level: "", worn: "", min: {}, look: false, edited: false });
+const gearTab = { items: null, canEdit: false, key: "", busy: false, error: "", saved: "", pick: null, cards: GEAR_CARDS, shown: 0,
   sort: stored("gearSort", { by: "score", up: false }), only: noFilters() };
+const gearEdit = Object.assign(document.createElement("section"), { id: "gearEdit", className: "piece", tabIndex: -1 }); // one element that moves along: a redraw of the cards keeps what was typed
+gearEdit.setAttribute("aria-label", "The opened piece");
 
 const gearSub = (item, type) => item.stats.find((s) => s.type === type);
 const gearValue = (item, by) => by === "level" ? item.level : by === "score" ? item.score : (gearSub(item, by) || {}).value ?? -1;
@@ -25,22 +27,23 @@ async function loadGear(key) {
 function gearFits(i) {
   const f = gearTab.only;
   return (!f.slots.length || f.slots.includes(i.gear)) && (!f.sets.length || f.sets.includes(i.setName))
-    && (!f.main || i.mainStat.type === f.main) && (!f.sub || gearSub(i, f.sub)) && (f.level === "" || i.level === Number(f.level))
+    && (!f.main || i.mainStat.type === f.main) && (f.level === "" || i.level === Number(f.level))
+    && Object.entries(f.min).every(([k, least]) => gearValue(i, k) >= least)
     && (!f.worn || (f.worn === "worn") === Boolean(i.wornBy)) && (!f.look || i.look) && (!f.edited || i.edited);
 }
-const gearNum = (type, value) => `${value}${type.endsWith("Percent") ? "%" : ""}`;
+const gearLine = (s) => `<span>${picture("stat", MAIN_PIC[s.type])}${esc((MAIN_LABEL[s.type] || "").replace(/ %| \(flat\)/, ""))}</span><b>${s.value ? `${s.value}${s.type.endsWith("Percent") ? "%" : ""}` : `<span class="warn">?</span>`}</b>`;
 
-function gearRow(i, wearers) {
-  const hero = wearers.get(i.wornBy), unknown = `<span class="warn">?</span>`, on = gearId(i) === gearTab.pick;
-  return `<tr data-gear="${esc(gearId(i))}" tabindex="0" aria-selected="${on}" class="${on ? "on" : ""} ${i.look ? "look" : ""}">
-    <th scope="row"><span class="gear-kind">${icon("set", i.setKey, `${i.set} set`)}${icon("gear", i.gear.toLowerCase(), i.gear)}<span class="rank ${rankClass(i.rank)}">+${i.enhance}</span>${i.edited ? `<span class="gear-edited" title="You changed this piece's values">✎</span>` : ""}</span></th>
-    <td>${i.level || unknown}</td><td class="l">${esc(MAIN_LABEL[i.mainStat.type] || "").replace(/ %| \(flat\)/, "")} ${i.mainStat.value ? gearNum(i.mainStat.type, i.mainStat.value) : unknown}</td>
-    ${GEAR_COLS.map(([k]) => { const s = gearSub(i, k); return `<td class="${gearTab.sort.by === k ? "by" : ""}${s && s.modified ? " modified" : ""}">${s ? s.value : ""}</td>`; }).join("")}
-    <td class="${gearTab.sort.by === "score" ? "by" : ""}">${i.score}</td><td class="l gear-worn" ${hero ? `title="${esc(hero.displayName)}"` : ""}>${hero ? portrait(hero) : ""}</td></tr>`;
+function gearCard(i, wearers) {
+  const hero = wearers.get(i.wornBy), by = gearTab.sort.by;
+  if (gearId(i) === gearTab.pick) return `<div id="gearSlot"></div>`;
+  return `<article class="piece ${i.look ? "look" : ""}"><div class="piece-head">${tile(i)}<div><button type="button" class="link" data-gear="${esc(gearId(i))}" title="${gearTab.canEdit ? "Open this piece to see or change its values" : "Open this piece"}">${esc(i.set)} ${esc(i.gear.toLowerCase())}</button>
+      <span class="${by === "level" ? "by" : "muted"}">${i.level ? `Level ${i.level}` : `<span class="warn">Level unknown</span>`}${i.edited ? ` <span class="gear-edited" title="You changed this piece's values">✎</span>` : ""}</span></div>${hero ? `<span title="Worn by ${esc(hero.displayName)}">${portrait(hero)}</span>` : ""}</div>
+    <div class="piece-main">${gearLine(i.mainStat)}</div>
+    <ul>${i.stats.map((s) => `<li class="${s.modified ? "modified" : ""}${by === s.type ? " by" : ""}">${gearLine(s)}</li>`).join("")}</ul>
+    <div class="piece-score ${by === "score" ? "by" : ""}"><span>Score</span>${scoreOf(i)}</div></article>`;
 }
 
 function gearForm(i, wearers) {
-  if (!i) return `<p class="muted">Click a piece to see it here${gearTab.canEdit ? " and change its values" : ""}.</p>`;
   const options = (list, chosen, name = (v) => v, none = "") => `${none || !list.includes(chosen) ? `<option value="">${none || "Choose…"}</option>` : ""}${list.map((v) => `<option value="${v}" ${v === chosen ? "selected" : ""}>${esc(name(v))}</option>`).join("")}`;
   const number = (name, value, min, max, label) => `<input type="number" name="${name}" value="${value || ""}" min="${min}" max="${max}" step="1" aria-label="${label}" class="${value || !name.match(/^(level|main)/) ? "" : "ask"}">`;
   const mains = LONE_MAIN[i.gear] || MAINS[i.gear], hero = wearers.get(i.wornBy);
@@ -51,7 +54,7 @@ function gearForm(i, wearers) {
     <input type="checkbox" name="mod${n}" ${s.modified ? "checked" : ""} aria-label="Substat ${n + 1} was changed with a Modification"></div>`; };
   return `<form id="gearForm" data-id="${esc(gearId(i))}">
     <div class="gear-head">${tile(i)}<div><h2>${esc(i.set)} ${esc(i.gear.toLowerCase())}</h2>${i.look ? `<span class="warn">Something is missing here</span>` : i.edited ? `<span class="muted">Changed by you</span>` : ""}</div>
-      <span class="gear-score" title="The game's Equipment Score"><b>${i.score}</b>score</span></div>
+      <span class="gear-score" title="The game's Equipment Score"><b>${i.score}</b>score</span><button type="button" id="gearClose" class="link" aria-label="Close this piece" title="Close without saving (Esc)">✕</button></div>
     <p class="muted">${hero ? `Worn by ${link(hero)}` : i.storage ? "In storage" : "Worn by nobody"}${planned ? ` · planned for ${link(planned)}` : ""}</p>
     <fieldset ${gearTab.canEdit ? "" : "disabled"}>
     <div class="gear-fields"><label>Set<select name="set">${options(ALL_SETS, i.setName, setName)}</select></label><label>Rank<select name="rank">${options(GEAR_RANKS, i.rank)}</select></label>
@@ -66,44 +69,58 @@ function gearForm(i, wearers) {
 }
 
 function renderGear() {
-  const ov = state.overview, key = gearKey(ov), f = gearTab.only;
+  const ov = state.overview, key = gearKey(ov), f = gearTab.only, { by, up } = gearTab.sort;
   if (gearTab.key !== key && !gearTab.busy) loadGear(key);
-  if (!$("gearPage")) $("detail").innerHTML = `<div id="gearPage"><div id="gearFilters"></div><div id="gearList" class="table-wrap"></div><section id="gearEdit" aria-label="The picked piece"></section></div>`;
-  if (!gearTab.items) return put($("gearFilters"), gearTab.error ? `<p class="message">${esc(gearTab.error)}</p>` : `<p class="muted">Getting your gear…</p>`);
-  const { by, up } = gearTab.sort, wearers = new Map(ov.heroes.filter((h) => h.unitId).map((h) => [h.unitId, h]));
-  const all = gearTab.items, look = all.filter((i) => i.look).length, edited = all.filter((i) => i.edited).length;
-  if (!look) f.look = false;
-  if (!edited) f.edited = false;
-  const rows = all.filter(gearFits).sort((a, b) => (up ? 1 : -1) * (gearValue(a, by) - gearValue(b, by)) || b.score - a.score);
-  if (up) rows.sort((a, b) => (gearValue(a, by) < 0) - (gearValue(b, by) < 0)); // without the stat: last either way
+  if (!$("gearPage")) $("detail").innerHTML = `<div id="gearPage"><div id="gearFilters"></div><div><div id="gearTools" class="page-tools"></div><div id="gearList"></div></div></div>`;
+  if (!gearTab.items) return put($("gearList"), gearTab.error ? `<p class="message">${esc(gearTab.error)}</p>` : `<p class="muted">Getting your gear…</p>`);
+  const focus = document.activeElement, mark = focus && focus.closest("#gearPage") && !gearEdit.contains(focus) && [...focus.attributes].find((a) => a.name.startsWith("data-gear"));
+  const all = gearTab.items, wearers = new Map(ov.heroes.filter((h) => h.unitId).map((h) => [h.unitId, h])), without = (i) => gearValue(i, by) < 0;
+  const list = all.filter((i) => gearFits(i) || gearId(i) === gearTab.pick) // an open piece stays, also when it was just corrected
+    .sort((a, b) => without(a) - without(b) || (up ? 1 : -1) * (gearValue(a, by) - gearValue(b, by)) || b.score - a.score);
+  const picked = list.find((i) => gearId(i) === gearTab.pick);
+  if (!picked) gearTab.pick = null;
+  gearTab.shown = list.length;
+  gearTab.cards = Math.max(gearTab.cards, list.indexOf(picked) + 1);
+
   const toggle = (kind, value, pic) => `<button type="button" data-gear-${kind}="${value}" aria-pressed="${f[kind + "s"].includes(value)}" aria-label="${setName(value)}" title="Only ${setName(value)}${kind === "set" ? " set" : ""}">${pic}</button>`;
-  const choose = (name, any, options, tip) => `<select data-gear-only="${name}" aria-label="${tip}" title="${tip}"><option value="">${any}</option>${options.map(([v, text]) => `<option value="${v}" ${String(v) === f[name] ? "selected" : ""}>${text}</option>`).join("")}</select>`;
-  const flag = (name, n, text, tip, cls = "") => n ? `<button type="button" data-gear-flag="${name}" class="${cls}" aria-pressed="${f[name]}" title="${tip}">${text} <b>${n}</b></button>` : "";
-  const stats = Object.entries(MAIN_LABEL), levels = [...new Set(all.map((i) => i.level))].sort((a, b) => b - a).map((l) => [l, l ? `Level ${l}` : "Level unknown"]);
-  put($("gearFilters"), `<div class="gear-icons"><span>${SLOT_NAMES.map((s) => toggle("slot", s, icon("gear", s.toLowerCase()))).join("")}</span><span>${ALL_SETS.filter((s) => all.some((i) => i.setName === s)).map((s) => toggle("set", s, setIcon(s))).join("")}</span></div>
-    <div class="page-tools">${choose("main", "Any main stat", stats, "Only this main stat")}${choose("sub", "Any substat", stats, "Only pieces with this substat")}${choose("level", "Any level", levels, "Only this level")}
-      ${choose("worn", "Worn or not", [["worn", "Worn by a hero"], ["free", "Worn by nobody"]], "Only gear a hero wears, or only gear nobody wears")}
-      ${flag("look", look, "Needs a look", "Gear with something missing that the app couldn't work out: fill it in by hand", "ask")}${flag("edited", edited, "Changed by you", "Gear whose values you changed here")}
-      ${JSON.stringify(f) === JSON.stringify(noFilters()) ? "" : `<button type="button" id="gearClear" title="Show all your gear again">Clear filters</button>`}
-      <span class="progress"><b>${rows.length.toLocaleString("en-US")}</b> piece${rows.length === 1 ? "" : "s"}</span></div>${gearTab.error ? `<p class="message">${esc(gearTab.error)}</p>` : ""}`);
-  const head = (k, label) => `<th aria-sort="${by === k ? up ? "ascending" : "descending" : "none"}"><button type="button" class="link" data-gear-sort="${k}" title="Sort by ${esc(MAIN_LABEL[k] || label)}. Click again for the other way round.">${label}${by === k ? up ? " ↑" : " ↓" : ""}</button></th>`;
-  gearTab.shown = rows.length;
-  const again = document.activeElement?.closest("#gearList [data-gear], #gearList [data-gear-sort]"), a = again && (again.dataset.gear ? ["gear", again.dataset.gear] : ["gear-sort", again.dataset.gearSort]);
-  put($("gearList"), rows.length ? `<table class="gear-table"><thead><tr><th class="l">Piece</th>${head("level", "Level")}<th class="l">Main stat</th>${GEAR_COLS.map(([k, l]) => head(k, l)).join("")}${head("score", "Score")}<th class="l">Worn by</th></tr></thead>
-    <tbody>${rows.slice(0, gearTab.rows).map((i) => gearRow(i, wearers)).join("")}</tbody></table>` : `<p class="muted">${all.length ? "No gear like that." : "No gear yet: load it on the <a href='#/sync'>Sync</a> page."}</p>`);
-  if (a && !again.isConnected) document.querySelector(`#gearList [data-${a[0]}="${CSS.escape(a[1])}"]`)?.focus({ preventScroll: true });
-  put($("gearEdit"), gearForm(all.find((i) => gearId(i) === gearTab.pick), wearers));
+  const choose = (name, any, options, label, tip) => `<label title="${tip}"><h3>${label}</h3><select data-gear-only="${name}"><option value="">${any}</option>${options.map(([v, text]) => `<option value="${v}" ${String(v) === f[name] ? "selected" : ""}>${text}</option>`).join("")}</select></label>`;
+  const flag = (name, text, tip, cls = "") => { const n = all.filter((i) => i[name]).length; return n || f[name] ? `<button type="button" data-gear-flag="${name}" class="${cls}" aria-pressed="${f[name]}" title="${tip}">${text} <b>${n}</b></button>` : ""; };
+  put($("gearFilters"), `<div><h3>Slot</h3><span class="gear-icons">${SLOT_NAMES.map((s) => toggle("slot", s, icon("gear", s.toLowerCase()))).join("")}</span></div>
+    <div><h3>Set</h3><span class="gear-icons">${ALL_SETS.filter((s) => all.some((i) => i.setName === s)).map((s) => toggle("set", s, setIcon(s))).join("")}</span></div>
+    ${choose("main", "Any", GEAR_MINS.map((k) => [k, MAIN_LABEL[k]]), "Main stat", "Only gear with this main stat")}
+    ${choose("level", "Any", [...new Set(all.map((i) => i.level))].sort((a, b) => b - a).map((l) => [l, l || "Unknown"]), "Level", "Only gear of this level")}
+    ${choose("worn", "Doesn't matter", [["worn", "Worn by a hero"], ["free", "Worn by nobody"]], "Worn", "Only gear a hero wears, or only gear nobody wears")}
+    <div title="Only gear with these substats, each with at least the value you type"><h3>Substats, at least</h3><div class="gear-mins">${GEAR_MINS.map((k) => `<label>${MAIN_LABEL[k]}<input type="number" min="1" step="1" data-gear-min="${k}" value="${f.min[k] || ""}"></label>`).join("")}</div></div>`);
+  put($("gearTools"), `<label>Sort by <select data-gear-sort>${GEAR_SORTS.map(([k, label]) => `<option value="${k}" ${k === by ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <button type="button" data-gear-dir aria-label="${up ? "Lowest first" : "Highest first"}" title="${up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${up ? "↑" : "↓"}</button>
+    ${flag("look", "Needs a look", "Gear with something missing that the app couldn't work out: fill it in by hand", "ask")}${flag("edited", "Changed by you", "Gear whose values you changed here")}
+    ${JSON.stringify(f) === JSON.stringify(noFilters()) ? "" : `<button type="button" id="gearClear" title="Show all your gear again">Clear filters</button>`}
+    <span class="progress"><b>${list.length.toLocaleString("en-US")}</b> piece${list.length === 1 ? "" : "s"}</span>${gearTab.error ? `<span class="warn">${esc(gearTab.error)}</span>` : ""}`);
+  put($("gearList"), list.length ? `<div class="gear-cards">${list.slice(0, gearTab.cards).map((i) => gearCard(i, wearers)).join("")}</div>`
+    : `<p class="muted">${all.length ? "No gear like that." : "No gear yet: load it on the <a href='#/sync'>Sync</a> page."}</p>`);
+  if (picked) {
+    if (gearEdit.parentElement !== $("gearSlot")) $("gearSlot").append(gearEdit);
+    put(gearEdit, gearForm(picked, wearers));
+  } else { gearEdit.remove(); put(gearEdit, ""); }
+  if (focus && !focus.isConnected && mark) document.querySelector(`#gearPage [${mark.name}="${CSS.escape(mark.value)}"]`)?.focus({ preventScroll: true });
+  else if (focus && focus !== document.activeElement && gearEdit.contains(focus)) focus.focus({ preventScroll: true });
 }
-function pickGear(id) { gearTab.pick = id; gearTab.saved = ""; renderGear(); }
-function filterGear() { gearTab.rows = GEAR_ROWS; renderGear(); $("gearList").scrollTop = 0; }
+function pickGear(id) {
+  const old = gearTab.pick;
+  Object.assign(gearTab, { pick: id, saved: "" });
+  renderGear();
+  if (id) { gearEdit.scrollIntoView({ block: "nearest" }); gearEdit.focus({ preventScroll: true }); }
+  else document.querySelector(`#gearList [data-gear="${CSS.escape(old)}"]`)?.focus();
+}
+function filterGear() { Object.assign(gearTab, { cards: GEAR_CARDS, pick: null }); renderGear(); $("gearList").scrollTop = 0; }
 
 async function saveGear(ingameId, values) {
   const buttons = $("gearForm").querySelectorAll("button");
   buttons.forEach((b) => { b.disabled = true; });
   try {
     Object.assign(gearTab, await call("/api/gear", { ingameId, values }), { saved: values ? ingameId : "" });
-    if (gearTab.pick === ingameId) $("gearEdit").shown = null; // what was typed goes, also when nothing changed
-    renderGear();
+    if (gearTab.pick === ingameId) gearEdit.shown = null; // what was typed goes, also when nothing changed
+    if (state.route.page === "gear") { renderGear(); gearEdit.scrollIntoView({ block: "nearest" }); } // it can have moved
     load(); // the heroes' pages show the piece too
   } catch (e) {
     buttons.forEach((b) => { b.disabled = false; });
@@ -119,32 +136,30 @@ $("detail").addEventListener("click", (e) => {
     if (value) { f[kind + "s"] = list.includes(value) ? list.filter((v) => v !== value) : [...list, value]; return filterGear(); }
   }
   if (at("flag")) { f[at("flag").dataset.gearFlag] = !f[at("flag").dataset.gearFlag]; return filterGear(); }
-  if (at("sort")) {
-    const by = at("sort").dataset.gearSort;
-    store("gearSort", gearTab.sort = { by, up: gearTab.sort.by === by && !gearTab.sort.up });
-    return filterGear();
-  }
+  if (at("dir")) { store("gearSort", gearTab.sort = { ...gearTab.sort, up: !gearTab.sort.up }); return filterGear(); }
   if (e.target.id === "gearClear") { gearTab.only = noFilters(); return filterGear(); }
   if (e.target.id === "gearReset") return saveGear($("gearForm").dataset.id, null);
-  const row = e.target.closest("tr[data-gear]");
-  if (row && row.dataset.gear !== gearTab.pick) pickGear(row.dataset.gear);
+  if (e.target.id === "gearClose") return pickGear(null);
+  const card = e.target.closest("#gearList article");
+  if (card) pickGear(card.querySelector("[data-gear]").dataset.gear);
 });
 $("detail").addEventListener("change", (e) => {
-  if (e.target.dataset.gearOnly) { gearTab.only[e.target.dataset.gearOnly] = e.target.value; return filterGear(); }
-  if (e.target.form && e.target.form.id === "gearForm" && /^mod\d$/.test(e.target.name) && e.target.checked) // one per piece
-    for (const box of e.target.form.querySelectorAll("[type=checkbox]")) box.checked = box === e.target;
+  const { gearOnly, gearMin, gearSort } = e.target.dataset, f = gearTab.only, value = e.target.value;
+  if (gearOnly) f[gearOnly] = value;
+  else if (gearMin) { if (Number(value) > 0) f.min[gearMin] = Number(value); else delete f.min[gearMin]; }
+  else if (gearSort !== undefined) store("gearSort", gearTab.sort = { ...gearTab.sort, by: value });
+  else {
+    if (e.target.form && e.target.form.id === "gearForm" && /^mod\d$/.test(e.target.name) && e.target.checked) // one per piece
+      for (const box of e.target.form.querySelectorAll("[type=checkbox]")) box.checked = box === e.target;
+    return;
+  }
+  setTimeout(filterGear); // after Tab went to the next field, or the redraw would lose it
 });
-$("detail").addEventListener("keydown", (e) => {
-  const row = e.target.closest("tr[data-gear]");
-  if (!row || !["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
-  e.preventDefault();
-  const to = e.key === "Enter" ? row : e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
-  if (to) { to.focus(); pickGear(to.dataset.gear); }
-});
-$("detail").addEventListener("scroll", (e) => { // the next rows, before the end is in view
+$("detail").addEventListener("keydown", (e) => { if (e.key === "Escape" && gearEdit.contains(e.target)) pickGear(null); });
+$("detail").addEventListener("scroll", (e) => { // the next cards, before the end is in view
   const box = e.target;
-  if (box.id !== "gearList" || gearTab.rows >= gearTab.shown || box.scrollTop + box.clientHeight < box.scrollHeight - 600) return;
-  gearTab.rows += GEAR_ROWS;
+  if (box.id !== "gearList" || gearTab.cards >= gearTab.shown || box.scrollTop + box.clientHeight < box.scrollHeight - 600) return;
+  gearTab.cards += GEAR_CARDS;
   renderGear();
 }, true);
 $("detail").addEventListener("submit", (e) => {
