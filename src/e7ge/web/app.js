@@ -107,7 +107,7 @@ function setDone(hero, slot, v) { if (v) store(doneKey(hero, slot), true); else 
 const remaining = (hero) => hero.slots.filter((s) => TODO.has(s.status) && !isDone(hero, s)).length;
 // builds with fewer than 6 planned pieces in Fribbels are left out of the "to equip" counts (user, 2026-12-05)
 const complete = (hero) => hero.slots.length === 6 && hero.slots.every((s) => s.status !== "empty");
-const leftToDo = (hero) => (complete(hero) ? remaining(hero) : 0);
+const leftToDo = (hero) => (hero.owned && complete(hero) ? remaining(hero) : 0);
 
 // Six squares laid out like the game's gear (Weapon/Helmet/Armor left, Necklace/Ring/Boots right).
 const PIP = { equipped: "on", empty: "none" };
@@ -173,8 +173,9 @@ function setOverview(data) {
     : data.savePath ? `Reading <b title="${esc(data.savePath)}">${esc(data.savePath.split(/[\\/]/).pop())}</b>` : data.heroes.some((h) => h.heroId) ? "No Fribbels save: the plan is kept in this app." : "No Fribbels save loaded.";
   fillPath("savePathInput", data.savePathSetting || data.savePath || "");
   fillPath("exePathInput", data.fribbelsExe || "");
-  const pending = (data.createdCount || 0) + (data.moveCount || 0) + (data.keepCount || 0) + (data.setupCount || 0) + (data.buildCount || 0) + (data.rankChanged ? 1 : 0), n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
-  const waiting = [data.createdCount ? n(data.createdCount, "added hero", "added heroes") : "",
+  const removed = data.savePath ? data.removedHeroes.length : 0;
+  const pending = (data.createdCount || 0) + removed + (data.moveCount || 0) + (data.keepCount || 0) + (data.setupCount || 0) + (data.buildCount || 0) + (data.rankChanged ? 1 : 0), n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  const waiting = [data.createdCount ? n(data.createdCount, "added hero", "added heroes") : "", removed ? `the removal of ${n(removed, "hero", "heroes")}` : "",
     data.moveCount ? n(data.moveCount, "moved build", "moved builds") : "",
     data.keepCount ? n(data.keepCount, "piece chosen in this app", "pieces chosen in this app") : "",
     data.setupCount ? n(data.setupCount, "hero setup", "hero setups") : "",
@@ -188,7 +189,7 @@ function setOverview(data) {
   if (!data.heroes.some((h) => h.key === state.selected)) {
     // A hero's key changes when the first gear load finds it in the game: stay on that hero.
     const same = before && before.heroId && data.heroes.find((h) => h.heroId === before.heroId);
-    const first = same || data.heroes.find((h) => leftToDo(h) > 0) || data.heroes[0];
+    const first = same || data.heroes.find((h) => leftToDo(h) > 0) || data.heroes.find(onHeroesTab) || data.heroes[0];
     state.selected = first ? first.key : null;
     if (KEY_PAGES.includes(state.route.page) && state.selected) {
       state.route = { page: same || OPT_PAGES.includes(state.route.page) ? state.route.page : "hero", key: state.selected };
@@ -230,10 +231,12 @@ function sortValue(hero) {
     default: return hero.stats ? hero.stats[state.sort] ?? null : null;
   }
 }
+// Not here: heroes you don't own, and ones you removed (a search still finds those).
+const onHeroesTab = (h) => h.owned && !h.removed;
 function visibleHeroes() {
   const q = state.search.toLowerCase();
-  const list = state.overview.heroes.filter((h) =>
-    (!q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q))
+  const list = state.overview.heroes.filter((h) => (q ? h.owned : onHeroesTab(h))
+    && (!q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q))
     && (!state.elements.size || state.elements.has(h.element))
     && (!state.roles.size || state.roles.has(h.role))
     && (!state.onlyTodo || leftToDo(h) > 0 || h.key === state.selected));
@@ -267,10 +270,10 @@ function renderFilters() {
 function renderList() {
   const ov = state.overview;
   if (!ov) return;
-  const heroes = visibleHeroes();
+  const heroes = visibleHeroes(), all = ov.heroes.filter(onHeroesTab).length;
   const todoHeroes = ov.heroes.filter((h) => leftToDo(h) > 0).length;
   const todoItems = ov.heroes.reduce((n, h) => n + leftToDo(h), 0);
-  $("summary").textContent = (heroes.length === ov.heroes.length ? `${heroes.length} heroes` : `${heroes.length} of ${ov.heroes.length} heroes`)
+  $("summary").textContent = (heroes.length === all ? `${all} heroes` : `${heroes.length} of ${all} heroes`)
     + (todoItems ? `, ${todoItems} item${todoItems === 1 ? "" : "s"} to equip on ${todoHeroes}` : ", nothing left to equip");
   put($("heroList"), heroes.map((h) => {
     const left = leftToDo(h);
@@ -427,7 +430,16 @@ function heroHead(hero, page) {
     <nav class="hero-tabs" aria-label="${esc(hero.displayName)}">${tabs.map(([p, label, tip]) => `<a href="#/${p}/${encodeURIComponent(hero.key)}"${p === page ? ` aria-current="page"` : ""} title="${esc(tip)}">${label}</a>`).join("")}</nav></header>`;
 }
 
-const removeButton = (hero) => `<button type="button" data-remove-hero="${esc(hero.key)}" title="You added this hero to the plan in this app. Takes it off again, with its planned build, setup and saved builds. Nothing changes in the game.">Remove from plan</button>`;
+const removeButton = (hero) => `<button type="button" data-remove-hero="${esc(hero.key)}" title="Takes this hero off the plan, so its gear is free for other heroes. Nothing changes in the game.">Remove hero</button>`;
+async function removeHero(hero) {
+  const fribbels = hero.createdHere ? "" : `\n\nAdd a hero brings it back with what it has in Fribbels. The next Export to Fribbels leaves it out there too.`;
+  if (!confirm(`Remove ${hero.displayName} from the plan? Its planned gear becomes free, it leaves the Heroes tab, and what you set for it in this app (chosen gear, setup, saved builds) is forgotten.${fribbels}`)) return;
+  const rows = [...document.querySelectorAll("tr[data-rank-hero]")].map((r) => r.dataset.rankHero), at = rows.indexOf(hero.key);
+  await state.saving; // a rank or setup changed just now
+  await load("/api/settings", { removeHero: { heroId: hero.heroId } });
+  const gone = !rankHeroes().some((h) => h.heroId === hero.heroId), next = rows[at + 1] || rows[at - 1];
+  if (gone && hero.key === state.selected && next && state.route.page === "ranks") pickRank(next); // the list stays where it is
+}
 function keepAllButton(hero) {
   const keep = hero.slots.filter((s) => keepable(hero, s));
   return keep.length ? `<button type="button" data-keep-all title="You changed gear in game and want to keep it: every slot where ${esc(hero.displayName)} wears something other than the plan (${esc(keep.map((s) => s.slot.toLowerCase()).join(", "))}) gets the worn piece as its planned piece, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn gear</button>` : "";
@@ -435,7 +447,7 @@ function keepAllButton(hero) {
 
 // ---- reading the game's gear list (only reads the screen; never clicks) ----
 function gameCheck(hero) {
-  if (!hero.hasBuild || !hero.slots.some((s) => s.item)) return "";
+  if (!hero.owned || !hero.hasBuild || !hero.slots.some((s) => s.item)) return "";
   const w = state.watch && state.watch.key === hero.key && state.watch.running ? state.watch : null;
   const q = state.equip && state.equip.key === hero.key ? state.equip : null;
   const buttons = q && q.running
@@ -706,7 +718,7 @@ function renderDetail() {
   if (hero.movedFrom) note += `<div class="move-note">Build moved here from <b>${esc(hero.movedFrom)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Give the build back to ${esc(hero.movedFrom)}">Undo move</button></div>`;
   if (hero.movedTo) note += `<div class="move-note">This hero's build was moved to <b>${esc(hero.movedTo)}</b>.<button type="button" data-undo="${esc(hero.heroId)}" title="Take the build back from ${esc(hero.movedTo)}">Undo move</button></div>`;
   if (hero.kept && hero.kept.length) note += `<div class="move-note"><span>${hero.kept.length === 1 ? `The ${esc(hero.kept[0].toLowerCase())} is` : `${hero.kept.length} pieces are`} chosen in this app${ov.savePath ? ` instead of Fribbels' plan. <b>Export to Fribbels</b> to save ${hero.kept.length === 1 ? "it" : "them"} there` : ""}.</span><button type="button" data-unkeep="" title="Forget these pieces, so Fribbels' plan counts again (or nothing is planned, without one)">Undo</button></div>`;
-  if (hero.notScanned) note += !state.overview.heroes.some((h) => h.unitId && h.name === hero.name) ? `<div class="note-box">Not in your gear load. Once you own it, the next gear load finds it by its name.</div>`
+  if (hero.notScanned) note += !hero.owned ? `<div class="note-box">Not in your gear load. Once you own it, the next gear load finds it by its name.</div>`
     : `<div class="note-box">Not in your gear load. If you own it, ${hero.assigned > 0 ? "" : "find it a build under <b>Optimize</b> first, then "}give this build to it under <b>Move build</b>.</div>`;
   else if (!hero.hasBuild && ov.scan) note += `<div class="note-box">Nothing planned for this hero: showing what it wears now. Find it a build under <b>Optimize</b>.</div>`;
   const row = document.activeElement?.closest("#detail details[data-open] > summary"); // keep the keyboard's place
@@ -1199,7 +1211,7 @@ function sortSaved(o) { // highest first, builds without the stat last; equal on
 // Heroes that aren't in the plan: in the game, but not in Fribbels and not added here.
 const outsidePlan = () => state.overview.heroes.filter((h) => !h.heroId && h.unitId);
 function addToPlan(hero) {
-  const all = outsidePlan().filter((h) => h.wearing === 6).length;
+  const all = outsidePlan().filter((h) => h.wearing === 6 && !h.removed).length;
   return `<p class="muted">${esc(hero.displayName)} isn't in your plan yet. It joins with the lowest rank and the gear it wears now. Gear worn by heroes outside the plan counts as free, so another hero's build can take it.</p>
     <div class="page-tools"><button type="button" class="primary" data-add-hero="${esc(hero.unitId)}" title="Plan gear for this hero in the app. Nothing changes in the game or in Fribbels.">Add to plan</button>
     ${all > 1 ? `<button type="button" data-add-hero="" title="${ADD_ALL_TIP}">Add all ${all} heroes that wear six pieces</button>` : ""}</div>`;
@@ -1354,13 +1366,16 @@ function tickFound(field) {
   $(list).querySelector(".drop-find").focus(); // for the next one
 }
 
-// A list to add one hero, or every hero that wears six pieces. Below them every other hero of the game, also ones you don't own.
+// A list to add one hero, or every hero that wears six pieces. First the ones removed here, last every other hero of the game, also ones you don't own.
 function rankAdd(outside, six) {
   loadGameHeroes();
-  const listed = new Set(state.overview.heroes.map((h) => h.name)), others = (state.gameHeroes || []).filter((h) => !listed.has(h.name));
-  return !outside.length && !others.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan join with the lowest rank and the gear they wear now. Until then their gear counts as free. You can also add any other hero of the game, to plan a build before you own it.">
-  <option value="" hidden>Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
-  ${outside.length ? `<optgroup label="In your gear load">${[...outside].sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</optgroup>` : ""}
+  const removed = state.overview.removedHeroes.map((r) => ({ ...r, name: (outside.find((h) => h.unitId === r.unitId) || {}).displayName || r.name }));
+  const back = new Set(removed.map((r) => r.unitId)), fresh = outside.filter((h) => !back.has(h.unitId));
+  const listed = new Set([...state.overview.heroes, ...state.overview.removedHeroes].map((h) => h.name)), others = (state.gameHeroes || []).filter((h) => !listed.has(h.name));
+  return !outside.length && !others.length && !removed.length ? "" : `<select id="rankAddHero" aria-label="Add a hero to the plan" title="Heroes in your gear load that aren't in the plan join with the lowest rank and the gear they wear now. Until then their gear counts as free. You can also add any other hero of the game, to plan a build before you own it, or bring back one you removed.">
+  <option value="" hidden>+ Add a hero…</option>${six > 1 ? `<option value="all">All ${six} that wear six pieces</option>` : ""}
+  ${removed.length ? `<optgroup label="Removed here">${removed.map((r) => `<option value="back:${esc(r.heroId)}">${esc(r.name)}</option>`).join("")}</optgroup>` : ""}
+  ${fresh.length ? `<optgroup label="In your gear load">${fresh.sort((a, b) => a.displayName.localeCompare(b.displayName)).map((h) => `<option value="${esc(h.key)}">${esc(h.displayName)}</option>`).join("")}</optgroup>` : ""}
   ${others.length ? `<optgroup label="Other heroes in the game">${others.map((h) => `<option value="new:${esc(h.name)}">${esc(h.name)}</option>`).join("")}</optgroup>` : ""}</select>`;
 }
 function loadGameHeroes() { // again after an hour (a new hero), or a minute when there were none (no internet)
@@ -1386,9 +1401,9 @@ function sortedRanks() {
 function renderRanks() {
   if (state.rankDrag) return; // the row in the hand stays; the drop draws the list again
   const all = rankHeroes(), hero = all.find((h) => h.key === state.selected) || all[0], q = state.rankSearch.toLowerCase();
-  const outside = outsidePlan(), six = outside.filter((h) => h.wearing === 6).length;
+  const outside = outsidePlan(), six = outside.filter((h) => h.wearing === 6 && !h.removed).length;
   if (!all.length) {
-    $("detail").innerHTML = `${optTabs("ranks")}${outside.length ? `<p class="muted">Your plan is empty. Add the heroes you want builds for: each joins with the gear it wears now, and you can rank them afterwards.</p>${rankAdd(outside, six)}` : GET_STARTED}`;
+    $("detail").innerHTML = `${optTabs("ranks")}${outside.length || state.overview.removedHeroes.length ? `<p class="muted">Your plan is empty. Add the heroes you want builds for: each joins with the gear it wears now, and you can rank them afterwards.</p>${rankAdd(outside, six)}` : GET_STARTED}`;
     return;
   }
   if (!$("rankList")) {
@@ -1406,11 +1421,12 @@ function renderRanks() {
       <td class="rank-place"><span class="grip" title="Drag ${esc(h.displayName)} to another place"></span><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
       <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<button type="button" class="link name" title="Click for ${esc(h.displayName)}'s setup on the right, double-click to find a build">${esc(h.displayName)}</button></span></td>
       ${!setup ? "" : `<td class="rank-setup" title="${esc([artifact, rest].filter(Boolean).join(", "))}">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>`}
-      ${columns.map(([k]) => { const v = rankStat(h, k); return `<td class="rank-stat ${k === by ? "by" : ""}">${v == null ? "" : optNum(v)}</td>`; }).join("")}</tr>`; };
+      ${columns.map(([k]) => { const v = rankStat(h, k); return `<td class="rank-stat ${k === by ? "by" : ""}">${v == null ? "" : optNum(v)}</td>`; }).join("")}
+      <td class="rank-remove"><button type="button" class="link" data-remove-hero="${esc(h.key)}" aria-label="Remove ${esc(h.displayName)}" title="Remove ${esc(h.displayName)} from the plan">✕</button></td></tr>`; };
   const shown = sortedRanks().filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
   if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th aria-sort="${byRank ? "ascending" : "none"}"><button type="button" class="link" data-rank-sort="rank" title="${byRank ? "1 gets its gear first. Drag a hero or type another number: the others move along." : "Sort by rank again. Then you can drag heroes to another place."}">Rank</button></th><th>Hero</th>${setup ? `<th class="rank-setup">Setup</th>` : ""}
-    ${columns.map(([k, n, tip]) => `<th class="rank-stat" aria-sort="${k !== by ? "none" : up ? "ascending" : "descending"}"><button type="button" class="link" data-rank-sort="${k}" title="${esc(tip)}. ${k !== by ? "Click to sort by it, highest first." : up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${STAT_KEY[n] ? statName(n) : n}</button></th>`).join("")}</tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
+    ${columns.map(([k, n, tip]) => `<th class="rank-stat" aria-sort="${k !== by ? "none" : up ? "ascending" : "descending"}"><button type="button" class="link" data-rank-sort="${k}" title="${esc(tip)}. ${k !== by ? "Click to sort by it, highest first." : up ? "Lowest first. Click for highest first." : "Highest first. Click for lowest first."}">${STAT_KEY[n] ? statName(n) : n}</button></th>`).join("")}<th class="rank-remove"></th></tr></thead><tbody>${shown.map(row).join("")}</tbody></table>`); // not while a rank is being typed
   if (at && !at.isConnected) { // the focus goes with the hero's row
     const now = document.querySelector(at.dataset.rankSort ? `[data-rank-sort=${at.dataset.rankSort}]` : `tr[data-rank-hero="${CSS.escape(at.closest("tr").dataset.rankHero)}"] ${at.matches("input") ? "input" : ".name"}`);
     if (now) { now.focus(); if (now.select) now.select(); }
@@ -1542,7 +1558,7 @@ function renderSetup(hero) {
       <details ${extras ? "open" : ""}><summary title="For anything else that changes the stats, like a skill that raises attack. 'Final' ones multiply the total, gear included.">Extra stats</summary>
         <div class="extra-stats">${Object.entries(s.extras).map(([k, label]) => `<label><span>${esc(label)}</span><input type="number" step="${/^bonus(Atk|Def|Hp|Speed)$/.test(k) ? 1 : "any"}" min="0" name="${k}" value="${esc(s.extra[k])}"></label>`).join("")}</div></details>
       <button type="button" data-rank-go="${esc(hero.key)}" class="primary" title="Find a build for ${esc(hero.displayName)} with this setup">Optimize ${esc(hero.displayName)}</button>
-      <p id="setupOwn"></p>${hero.createdHere ? removeButton(hero) : ""}</form>`}`;
+      <p id="setupOwn"></p>${removeButton(hero)}</form>`}`;
   }
   if (s) put($("setupOwn"), s.own ? `<span class="muted">Changed in this app.</span> <button type="button" id="optSetupReset" class="link" title="Forget the setup made here${hero.createdHere || !state.overview.savePath ? "" : " and use the one in Fribbels again"}">${hero.createdHere || !state.overview.savePath ? "Clear" : "Back to Fribbels' setup"}</button>` : `<span class="muted">Changes are saved as you make them.</span>`);
 }
@@ -1867,7 +1883,7 @@ async function useMany() {
     store("fleetOff", [...state.fleetOff]);
     go("#/several");
     setOverview(data);
-    const missing = data.heroes.filter((h) => ids.has(h.heroId) && h.toEquip && !data.toChange.includes(h.key)).map((h) => esc(h.displayName));
+    const missing = data.heroes.filter((h) => ids.has(h.heroId) && h.owned && h.toEquip && !data.toChange.includes(h.key)).map((h) => esc(h.displayName));
     showNotice(`${fresh} new build${fresh === 1 ? "" : "s"} planned, and their heroes are ticked here.${found.some(swapCount) ? " Some count on substat modifications, marked <b>Modify</b> on the hero's page: do those in game and load your gear again before you equip." : ""}${exportTip(" <b>Export to Fribbels</b> saves the builds there.")}${missing.length
       ? ` Not in this list, because the hero or the gear isn't within reach (not in your gear load, not linked, or in storage): ${missing.join(", ")}.` : ""}`);
   } catch (err) { showMessage(err.message); }
@@ -2448,11 +2464,11 @@ $("detail").addEventListener("change", async (e) => {
     return renderEnhance();
   }
   if (e.target.id === "rankAddHero") {
-    const hero = state.overview.heroes.find((h) => h.key === e.target.value), name = e.target.value.startsWith("new:") && e.target.value.slice(4);
+    const hero = state.overview.heroes.find((h) => h.key === e.target.value), name = e.target.value.startsWith("new:") && e.target.value.slice(4), back = e.target.value.startsWith("back:") && e.target.value.slice(5);
     e.target.disabled = true;
-    await load("/api/settings", { addHero: name ? { name } : hero ? { unitId: hero.unitId } : { all: true } });
+    await load("/api/settings", { addHero: back ? { heroId: back } : name ? { name } : hero ? { unitId: hero.unitId } : { all: true } });
     if ($("rankAdd")) $("rankAdd").shown = null; // the list is off: draw it again, also when it failed
-    const added = rankHeroes().find((h) => hero ? h.key === hero.key : h.name === name);
+    const added = rankHeroes().find((h) => hero ? h.key === hero.key : back ? h.heroId === back : h.name === name);
     return added ? pickRank(added.key) : render();
   }
   if (e.target.dataset && e.target.dataset.rank) {
@@ -2524,6 +2540,7 @@ $("detail").addEventListener("click", (e) => {
   if (rankGo) return go("#/optimize/" + encodeURIComponent(rankGo.dataset.rankGo));
   if (e.target.id === "rankUndo") return setRank({ reset: true });
   if (e.target.id === "rankColumns") return renderRankColumns(); // the button itself opens it
+  if (e.target.dataset.removeHero) return removeHero(state.overview.heroes.find((h) => h.key === e.target.dataset.removeHero));
   const rankRow = e.target.closest("tr[data-rank-hero]");
   if (rankRow && !e.target.matches("input")) return e.detail === 2 ? go("#/optimize/" + encodeURIComponent(rankRow.dataset.rankHero)) : pickRank(rankRow.dataset.rankHero);
   const rankSort = e.target.closest("button[data-rank-sort]");
@@ -2581,11 +2598,6 @@ $("detail").addEventListener("click", (e) => {
   }
   const add = e.target.closest("button[data-add-hero]");
   if (add) { add.disabled = true; return load("/api/settings", { addHero: add.dataset.addHero ? { unitId: add.dataset.addHero } : { all: true } }).then(() => { if ($("optOutside")) $("optOutside").shown = null; render(); }); } // the button is off: draw it again, also when it failed
-  if (e.target.dataset.removeHero) {
-    const hero = state.overview.heroes.find((h) => h.key === e.target.dataset.removeHero);
-    if (confirm(`Take ${hero.displayName} off the plan, with its planned build, setup and saved builds?`)) load("/api/settings", { removeHero: { heroId: hero.heroId } });
-    return;
-  }
   const keepBtn = e.target.closest("button[data-keep], button[data-keep-all]");
   if (keepBtn) return keepWorn(keepBtn.dataset.keep ? [keepBtn.dataset.keep] : null);
   const unmod = e.target.closest("button[data-unmod]");

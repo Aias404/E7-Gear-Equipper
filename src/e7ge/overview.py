@@ -251,11 +251,12 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
     created_ids = set()
     # The votes on which copy a hero is go by Fribbels' plan, without moves and keeps: gear taken from other heroes
     # says nothing about that.
+    if save:
+        created_ids = {c["id"] for c in build_moves.valid_created(save, settings.get("createdHeroes") or [])}
+        save = build_moves.own_heroes(save, settings)
     votes = _vote_units(save)
     if save:
-        created = build_moves.valid_created(save, settings.get("createdHeroes") or [])
-        created_ids = {c["id"] for c in created}
-        save = setups.apply(build_moves.add_created(save, created), settings)
+        save = setups.apply(save, settings)
         active_moves, active_keeps = build_moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
         save = build_moves.apply_moves(save, active_moves)
         save = build_moves.apply_keeps(save, active_keeps)  # pieces kept from the game win over the plan
@@ -380,6 +381,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "duplicate": len(same_name_units.get(e["name"], [])) > 1,
             "spare": uid in spare,  # an unlevelled copy of a hero owned several times: never equipped
             "notScanned": e.get("notScanned", False),
+            "owned": not scan or e["name"] in same_name_units,  # the others are left out where gear is put on
+            "removed": hero is None and uid in (settings.get("hiddenUnits") or []),
             "stars": e["stars"],
             "awaken": e["awaken"],
             "element": info.get("element"),

@@ -91,7 +91,56 @@ def test_a_hero_added_here_can_be_removed_but_not_by_undoing_a_move(app):  # noq
     code, ov = app("/api/settings", {"removeHero": {"heroId": added}})
     s = appdata.load_settings()
     assert code == 200 and unit(ov, "4")["heroId"] is None and not (s["createdHeroes"] or s["keeps"] or s["builds"] or s["moves"])
-    assert app("/api/settings", {"removeHero": {"heroId": "kise"}})[0] == 422  # Fribbels' own
+    assert unit(ov, "4")["removed"] and not ov["removedHeroes"]
+    assert app("/api/settings", {"removeHero": {"heroId": added}})[0] == 422  # pressed twice
+
+
+@pytest.mark.parametrize("back", [{"heroId": "kise"}, {"unitId": "2"}, {"name": "Kise"}])
+def test_a_hero_of_fribbels_can_be_removed_and_brought_back(app, back):  # noqa: F811
+    load_gear()
+    before = worn(hero(app.state.overview(), "kise"))
+    code, ov = app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    kise = unit(ov, "2")
+    assert code == 200 and kise["heroId"] is None and kise["removed"] and not worn(kise) and ranks(ov) == ["tama", "aki"]
+    assert ov["removedHeroes"] == [{"heroId": "kise", "name": "Kise", "unitId": "2"}]
+    app.state._save = None  # Fribbels' save read again
+    assert ranks(app.state.overview()) == ["tama", "aki"]
+    assert app("/api/settings", {"removeHero": {"heroId": "kise"}})[0] == 422 == app("/api/settings", {"removeHero": {"heroId": "x"}})[0]
+    assert app("/api/settings", {"addHero": {"all": True}})[1]["removedHeroes"]  # only when asked for by name
+    # Its gear is free, for the search too, and the export leaves the hero out.
+    form = {**app("/api/optimize", {"heroId": "aki", "form": None})[1]["form"], "sort": "hp"}
+    got = app("/api/optimize", {"heroId": "aki", "form": form})[1]
+    assert "kise" not in {i["ownerId"] for i in got["items"].values()}
+    out = json.loads(open(app("/api/export/fribbels-save", {})[1]["path"], encoding="utf-8").read())
+    assert [h["id"] for h in out["heroes"]] == ["tama", "aki"] and len(out["items"]) == 24
+    assert not any(i.get("equippedById") == "kise" for i in out["items"])
+
+    ov = app("/api/settings", {"addHero": back})[1]
+    assert ov["moveTargetHeroId"] == "kise" == unit(ov, "2")["heroId"] and not unit(ov, "2")["removed"]
+    assert worn(hero(ov, "kise")) == before and ranks(ov) == ["tama", "kise", "aki"] and not ov["removedHeroes"]
+    assert not appdata.load_settings().get("createdHeroes")
+
+    app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    settings = appdata.load_settings()
+    assert moves.reconcile(parse_save(out), settings) and settings["removedHeroes"] == []  # gone in Fribbels too
+
+
+def test_a_build_moved_away_stays_when_its_old_hero_is_removed(app):  # noqa: F811
+    load_gear()
+    tama = worn(hero(app.state.overview(), "tama"))
+    app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "aki"}})
+    ov = app("/api/settings", {"removeHero": {"heroId": "tama"}})[1]
+    assert worn(hero(ov, "aki")) == tama and not appdata.load_settings()["moves"]
+    ov = app("/api/settings", {"addHero": {"heroId": "tama"}})[1]  # what it gave away stays there
+    assert worn(hero(ov, "aki")) == tama and not worn(hero(ov, "tama"))
+
+
+def test_heroes_you_do_not_own_are_marked(app):  # noqa: F811
+    assert all(h["owned"] for h in app.state.overview()["heroes"])  # nothing loaded yet, so nobody knows
+    load_gear()
+    gamedata.set_hero_data({**gamedata.hero_data(), "Ruele of Light": {"code": "c2002", "status": STATUS}})
+    ov = app("/api/settings", {"addHero": {"name": "Ruele of Light"}})[1]
+    assert [h["name"] for h in ov["heroes"] if not h["owned"]] == ["Ruele of Light"]
 
 
 def test_add_a_hero_you_do_not_own(app):  # noqa: F811

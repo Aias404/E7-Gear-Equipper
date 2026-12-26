@@ -444,6 +444,11 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .rank-table tr.drop-above td { box-shadow: inset 0 3px var(--accent); }
 .rank-table tr.drop-below td { box-shadow: inset 0 -3px var(--accent); }
 .rank-place { white-space: nowrap; }
+.rank-table .rank-remove { width: 32px; text-align: right; }
+.rank-remove button { padding: 6px 8px; color: var(--muted); }
+.rank-remove button:hover { color: var(--bad); text-decoration: none; }
+#rankAddHero { border-color: var(--accent); color: var(--accent); }
+#rankPanel [data-remove-hero] { margin-top: 10px; }
 .grip { display: inline-block; width: 10px; height: 18px; margin-right: 6px; vertical-align: middle; background: radial-gradient(circle, var(--muted) 1.3px, transparent 1.6px) 0 0 / 5px 6px; opacity: .55; }
 tr:hover .grip { opacity: 1; }
 tr:not([draggable]) .grip { visibility: hidden; }
