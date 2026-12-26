@@ -24,6 +24,7 @@ from urllib.parse import unquote
 from e7ge import appdata, desktop, fribbels, gamedata, gearscore, moves, pictures, remote, scanner, screen, setups
 from e7ge.overview import build_overview, item_summary, reforgeable
 from e7ge.save import Item, Save, default_save_dir, default_save_path, load_save, parse_save
+from e7ge.scanner import edits
 from e7ge.scanner.capture import CaptureError
 from e7ge.stats import SUBSTAT_TYPES, format_stat
 
@@ -325,6 +326,19 @@ class AppState:
             roles = [gearscore.forecast(i, goal, reforgeable(i)) for i in listed]
         return {"goal": goal, "worth": gearscore.WORTH, "useful": gearscore.ROLES, "leftOut": len(gear) - len(listed),
                 "items": [{**item_summary(i), "storage": i.storage, "roles": r} for i, r in zip(listed, roles)]}
+
+    def gear(self) -> dict:
+        """Every piece of the latest gear load, else of the Fribbels save, for the Gear page."""
+        scan = scanner.load_scan()
+        save = None if scan else self.save()
+        gear = [d for d in scan["items"] if isinstance(d, dict)] if scan else [i.raw for i in save.items] if save else []
+        out = []
+        for d in gear:
+            item = Item.from_json(d)
+            out.append({**item_summary(item), "setName": item.set, "mainStat": item.main, "stats": item.substats,
+                        "wornBy": item.ingame_equipped_id, "storage": item.storage, "edited": bool(d.get("edited")),
+                        "look": edits.needs_a_look(d)})
+        return {"items": out, "canEdit": bool(scan)}
 
     # --- the gear optimizer (optimizer.py), for the Optimize page ---
     def optimize(self, hero_id: str, form: dict | None, search: bool = True, search_id: str = "") -> dict:
@@ -999,6 +1013,9 @@ def _make_handler(state: AppState):
             if path == "/api/overview":
                 self._json(state.overview())
                 return
+            if path == "/api/gear":
+                self._json(state.gear())
+                return
             if path == "/api/gamedata/heroes":
                 self._json(gamedata.all_heroes())
                 return
@@ -1158,6 +1175,16 @@ def _make_handler(state: AppState):
                 elif path == "/api/optimize/cancel":
                     state.cancel_search(str(self._body_json().get("id") or ""))
                     self._json({})
+                elif path == "/api/gear":
+                    body = self._body_json()
+                    try:
+                        values = body.get("values")
+                        if values is not None and not isinstance(values, dict):
+                            raise ValueError("Nothing to save.")
+                        scanner.edit_gear(str(body.get("ingameId") or ""), values)
+                        self._json(state.gear())
+                    except ValueError as e:
+                        self._error(str(e), HTTPStatus.UNPROCESSABLE_ENTITY)
                 elif path == "/api/enhance":
                     goal = self._body_json().get("goal")
                     if isinstance(goal, bool) or not isinstance(goal, int) or not 0 <= goal <= 200:

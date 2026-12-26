@@ -815,6 +815,7 @@ function render() {
   if (state.route.page === "settings") renderSettings();
   else if (state.route.page === "several") renderFleet();
   else if (state.route.page === "optimize-several") renderMany();
+  else if (state.route.page === "gear") renderGear();
   else if (state.route.page === "reforge") renderReforge();
   else if (state.route.page === "enhance") renderEnhance();
   else if (state.route.page === "shop") renderShop();
@@ -828,7 +829,7 @@ function render() {
 
 // ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/ranks/<key>, #/optimize/<key>, #/builds/<key>, #/optimize-several, #/settings/<section>, #/several …) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|ranks|optimize-several|optimize|builds|settings|several|reforge|enhance|shop|sync)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|ranks|optimize-several|optimize|builds|settings|several|gear|reforge|enhance|shop|sync)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
