@@ -348,6 +348,39 @@ def close_stove(how: str = "", only=None) -> list:
     return ads
 
 
+# --- can a run use the screen at all? ---
+LOCKED = "The PC is locked, or nobody is signed in. Unlock it first, then start again."
+
+
+def session_locked(state: int, flags: int) -> bool:
+    """From Windows' WTSINFOEX_LEVEL1: `state` 0 = this session is the one on the screen, `flags` 0 = locked, 1 = not
+    (-1: Windows doesn't know)."""
+    return state != 0 or flags == 0
+
+
+def locked() -> bool:
+    """Windows is locked, or shows another user's session: no window can come to the front and no click arrives.
+    False when Windows doesn't tell, so a run is never refused for nothing."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    wts = ctypes.WinDLL("wtsapi32")
+    wts.WTSQuerySessionInformationW.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+                                                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+    wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+    data, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not wts.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(data), ctypes.byref(size)):  # this session, WTSSessionInfoEx
+        return False
+    try:
+        if size.value < 20:
+            return False
+        level, _, _, state, flags = (ctypes.c_int32 * 5).from_address(data.value)  # 2nd: padding, 3rd: session ID
+        return level == 1 and session_locked(state, flags)
+    finally:
+        wts.WTSFreeMemory(data)
+
+
 # --- the game process (for loading gear when the game starts, scanner/auto.py) ---
 
 class GameProcess:

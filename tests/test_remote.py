@@ -7,7 +7,7 @@ import urllib.request
 
 import pytest
 
-from e7ge import appdata, desktop, plan as plans, remote
+from e7ge import appdata, desktop, plan as plans, remote, screen
 from e7ge.server import make_server
 
 HOST, LOGIN = "pc.tail1.ts.net:8765", "me@example.com"
@@ -106,6 +106,33 @@ def test_equipping_from_the_phone(server, allowed_phone, monkeypatch):
     assert ask(base, "/api/fleet/resume", body={})[0] == 200
     assert asked == [(["u:1"], True), (["u:1"], False), True, False]
     assert ask(base, "/api/fleet/stop", PHONE, {})[0] == 200
+
+
+def test_no_run_starts_from_the_phone_on_a_locked_pc(server, allowed_phone, monkeypatch):
+    base, state = server
+    started = []
+    for run in ("shop_start", "shop_resume", "fleet_start", "fleet_resume"):
+        monkeypatch.setattr(state, run, lambda *a, **k: started.append(a) or {"running": True})
+    orders = {"/api/shop/start": {"check": True}, "/api/shop/resume": {}, "/api/fleet/start": {"heroKeys": ["u:1"], "openGame": True},
+              "/api/fleet/resume": {"openGame": True}}
+    monkeypatch.setattr(screen, "locked", lambda: True)
+    for path, order in orders.items():
+        status, said = ask(base, path, PHONE, order)
+        assert status == 409 and "locked" in json.loads(said)["error"], path
+    assert started == []
+    for run in ("shop", "fleet"):
+        assert json.loads(ask(base, f"/api/{run}/status", PHONE)[1])["locked"] is True
+        assert "locked" not in json.loads(ask(base, f"/api/{run}/status")[1])  # the PC's own page
+        assert ask(base, f"/api/{run}/stop", PHONE, {})[0] == 200
+    monkeypatch.setattr(screen, "locked", lambda: False)
+    assert json.loads(ask(base, "/api/fleet/status", PHONE)[1])["locked"] is False
+    assert all(ask(base, path, PHONE, order)[0] == 200 for path, order in orders.items())
+
+
+def test_when_windows_counts_as_locked():
+    assert not screen.session_locked(0, 1) and not screen.session_locked(0, -1)  # in use; Windows doesn't know
+    assert screen.session_locked(0, 0) and screen.session_locked(4, 1)  # locked; another user's session is on the screen
+    assert screen.locked() in (True, False)  # the real call, on Windows
 
 
 def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):

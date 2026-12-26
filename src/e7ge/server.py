@@ -930,6 +930,10 @@ def _make_handler(state: AppState):
                     message = message.replace(path, state.save_path.name)
             self._json({"error": message}, status)
 
+        def _run_status(self, status):
+            """For the phone also whether Windows is locked: nobody there sees that a run can't start."""
+            self._json({**status, "locked": screen.locked()} if self.remote else status)
+
         def _body_json(self):
             length = int(self.headers.get("Content-Length") or 0)
             if length > _MAX_UPLOAD:
@@ -1001,7 +1005,7 @@ def _make_handler(state: AppState):
                     self.send_error(HTTPStatus.NOT_FOUND)
                 return
             if path == "/api/fleet/status":
-                self._json(state.fleet_status())
+                self._run_status(state.fleet_status())
                 return
             if path == "/api/fleet/heroes":
                 self._json(state.fleet_heroes())
@@ -1010,7 +1014,7 @@ def _make_handler(state: AppState):
                 self._json(state.optimize_heroes())
                 return
             if path == "/api/shop/status":
-                self._json(state.shop_status())
+                self._run_status(state.shop_status())
                 return
             if path in ("/api/fleet/frame.jpg", "/api/shop/frame.jpg"):
                 run = state.fleet if path == "/api/fleet/frame.jpg" else state.shop
@@ -1068,6 +1072,8 @@ def _make_handler(state: AppState):
                 return
             path = self.path.split("?", 1)[0]
             try:
+                if self.remote and path.endswith(("/start", "/resume")) and screen.locked():
+                    raise RuntimeError(screen.LOCKED)
                 if path == "/api/plan/import":
                     state.import_save(self._body_json())
                     self._json(state.overview())

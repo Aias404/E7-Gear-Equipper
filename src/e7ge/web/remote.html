@@ -164,6 +164,8 @@ const $ = (id) => document.getElementById(id);
 const NAMES = { covenant: "Covenant Bookmarks", mystic: "Mystic Medals", friendship: "Friendship Points" };
 const num = (v) => Number(v || 0).toLocaleString("en-US");
 const boxes = [...document.querySelectorAll("input[name=want]")];
+const LOCKED = "The PC is locked, or nobody is signed in. Unlock it first, then start.";
+let ready = false; // the last look found the PC there and unlocked, so a run can start
 let sending = false, turn = 0; // turn: an answer asked for before the latest press is old news
 const sts = { fleet: null, shop: null }; // the latest status of each kind of run
 const TABS = ["fleet", "build", "shop"];
@@ -181,9 +183,9 @@ async function call(path, body) {
   const opts = !body ? { signal: AbortSignal.timeout(10000) } : { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
   let res;
   try { res = await fetch(path, { cache: "no-store", ...opts }); }
-  catch { throw Object.assign(new Error("Can't reach the PC. Is it on, and is Tailscale on here?"), { offline: true }); }
+  catch { throw Object.assign(new Error("Can't reach the PC. Is it on, awake and signed in, and is Tailscale on here?"), { offline: true }); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || (res.status === 502 ? "The app isn't open on the PC." : `The PC answered with an error (${res.status}).`));
+  if (!res.ok) throw new Error(data.error || (res.status === 502 ? "The app isn't open on the PC. Is somebody signed in there?" : `The PC answered with an error (${res.status}).`));
   return data;
 }
 function showError(text, from = "press") {
@@ -224,7 +226,8 @@ function renderFleet() {
   const resumable = !!(st && st.canResume);
   $("fleetResume").hidden = busy || !resumable;
   $("fleetStart").hidden = running || (!sending && !list.length);
-  $("fleetStart").disabled = sending || !picked().length;
+  $("fleetResume").disabled = !ready;
+  $("fleetStart").disabled = sending || !ready || !picked().length;
   $("fleetStart").textContent = sending ? "Starting…" : `${resumable ? "Start over" : "Open game and equip"} (${picked().length})`;
   $("fleetStart").className = resumable ? "" : "primary";
   $("fleetStop").hidden = !busy;
@@ -245,7 +248,8 @@ function renderShop() {
   const running = !!(st && st.running), busy = running || sending;
   $("options").disabled = busy;
   $("start").hidden = running;
-  $("start").disabled = sending;
+  $("start").disabled = sending || !ready;
+  $("resume").disabled = $("check").disabled = !ready;
   $("start").textContent = sending ? "Starting…" : st && st.canResume ? "Start over" : "Open game and refresh";
   $("start").className = st && st.canResume ? "" : "primary";
   $("resume").hidden = busy || !(st && st.canResume);
@@ -269,9 +273,12 @@ async function refresh(kind = tab) {
     const got = await call(`/api/${kind}/status`);
     if (mine !== turn) return;
     sts[kind] = got;
-    if ($("error").dataset.from === "poll") showError("");
+    ready = !got.locked;
+    if (got.locked && !got.running) { if ($("error").hidden) showError(LOCKED, "poll"); }
+    else if ($("error").dataset.from === "poll") showError("");
   } catch (e) {
     if (mine !== turn) return;
+    ready = false;
     showError(e.message, "poll");
   }
   render();
@@ -286,6 +293,9 @@ async function send(path, body) {
   showError("");
   render();
   try {
+    // First a quick look: a start sent to a sleeping PC would wait for minutes, and begin when it wakes up.
+    if (sending && (await call(`/api/${kind}/status`)).locked) throw Object.assign(new Error(LOCKED), { offline: true });
+    if (mine !== turn) return; // Stop was pressed meanwhile
     const got = await call(path, body);
     if (mine === turn) sts[kind] = got;
   } catch (e) { if (mine === turn) showError(e.message, e.offline ? "poll" : "press"); }
@@ -517,6 +527,8 @@ $("used").addEventListener("click", (e) => {
 })();
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden || sending) return;
+  ready = false; // it may have gone to sleep or been locked meanwhile
+  render();
   stale = true; // builds may have changed on the PC
   if (tab === "build") await loadAll(); else await refresh();
 });
