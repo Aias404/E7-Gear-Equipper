@@ -146,7 +146,8 @@ def test_buys_what_shows_up_and_stops_at_the_budget(tmp_path):
     assert "item" in inp.kinds and "go" in inp.kinds and "dialog" in inp.kinds
     totals = shoprun.history_totals(tmp_path / "h.jsonl")
     assert totals["refreshes"] == 3 and totals["bought"] == {"covenant": 2, "mystic": 1}
-    assert (tmp_path / "frames" / "log.jsonl").is_file()
+    last = json.loads((tmp_path / "frames" / "log.jsonl").read_text().splitlines()[-1])
+    assert last["end"]["state"] == "finished" and "Budget used" in last["end"]["message"]
 
 
 def test_friendship_points_when_ticked(tmp_path):
@@ -321,7 +322,7 @@ def test_buy_frames_are_kept(tmp_path, monkeypatch):
     game = Game([junk((0, COV))])
     run(game, budget=6, tmp_path=tmp_path)
     lines = [json.loads(x) for x in (tmp_path / "frames" / "log.jsonl").read_text().splitlines()]
-    buys = [x["frame"] for x in lines if x["step"]["what"].endswith("buy")]
+    buys = [x["frame"] for x in lines if x.get("step", {}).get("what", "").endswith("buy")]
     kept = sorted(p.name for p in (tmp_path / "frames").glob("frame-*.png"))
     assert len(buys) == 6 and set(buys) <= set(kept) and len(kept) == len(buys) + 2
 

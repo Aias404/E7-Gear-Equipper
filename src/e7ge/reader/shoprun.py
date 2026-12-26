@@ -548,6 +548,8 @@ class ShopRun:
                 self._mood("confused")
         finally:
             self._write_history()
+            self._log_line({"t": round(self._clock(), 2), "end": {
+                k: self._state[k] for k in ("state", "stoppedBy", "message", "error")}})
             self._update(running=False)
 
     def _open_game(self) -> None:
@@ -735,9 +737,18 @@ class ShopRun:
             read = {k: reading.get(k) for k in ("isShop", "title", "gold", "skystones", "dialog", "way")}
             read["rows"] = [{k: r.get(k) for k in ("y", "name", "price", "sold", "wanted")} for r in reading.get("rows") or []]
             line = {"frame": name, "t": round(self._clock(), 2), "step": step.as_dict(), "read": read}
+            self._log_line(line)
+        except Exception:  # noqa: BLE001  saving must never stop a run
+            pass
+
+    def _log_line(self, line: dict) -> None:
+        if self._save_dir is None:
+            return
+        try:
+            self._save_dir.mkdir(parents=True, exist_ok=True)
             with open(self._save_dir / "log.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(line) + "\n")
-        except Exception:  # noqa: BLE001  saving must never stop a run
+        except OSError:
             pass
 
     def _show(self, img, step: Step) -> None:

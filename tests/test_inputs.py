@@ -121,7 +121,7 @@ def test_moving_the_mouse_stops_a_live_run():
         fake.cursor_pos = (fake.cursor_pos[0] + 20, fake.cursor_pos[1])
         with pytest.raises(Stopped) as e:
             inp.click(20, 20)
-    assert e.value.reason == "mouse_moved"
+    assert e.value.reason == "mouse_moved" and "60 px" in str(e.value)
     assert fake.events.count(("down",)) == 1
     # resuming: reset() forgets the stop, and the mouse where the user left it doesn't count
     inp.reset()
@@ -130,6 +130,25 @@ def test_moving_the_mouse_stops_a_live_run():
     inp.begin()
     inp.click(30, 30)
     inp.end()
+
+
+def test_a_nudged_mouse_is_put_back_before_the_press():
+    """Live 2026-12-26: a shop run stopped on a mouse nobody had touched."""
+    inp, fake, clock = _input()
+    with inp:
+        clock.at.append((clock.now + inp.pause / 2, lambda: setattr(fake, "cursor_pos", (125, 60))))
+        inp.click(5, 5)
+    assert fake.events == [("move", 105, 55), ("move", 105, 55), ("down",), ("up",)]
+
+
+def test_a_cursor_windows_wont_tell_is_not_a_moved_mouse():
+    inp, fake, _ = _input()
+    with inp:
+        inp.click(10, 10)
+        fake.cursor_pos = None
+        inp.check()
+        inp.click(20, 20)
+    assert fake.events.count(("down",)) == 2
 
 
 def test_stopped_while_the_button_is_down_still_releases_it():
