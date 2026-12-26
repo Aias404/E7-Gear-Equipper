@@ -1,20 +1,20 @@
 """Builds the hero list: what each hero wears now, what the optimizer wants, and where to find it.
 
 Sources:
-- scan: the app's own scan (current gear per in-game hero; every duplicate hero kept), optional.
-- save: a Fribbels optimizer save (the target builds), optional.
-- settings: nicknames per in-game hero and manual links optimizer hero -> in-game hero.
+- scan: the latest gear load (current gear per in-game hero; every duplicate hero kept), optional.
+- save: the gear plan (plan.py; the target builds), optional. "Optimizer hero" below = a hero of the plan.
+- settings: nicknames per in-game hero, links plan hero -> in-game hero, planned modifications.
 
-With a scan, every scanned hero is listed and linked to its optimizer hero (manual link, else
-the only scanned hero with that name, else a vote over the optimizer's own import data).
-Without a scan, the optimizer save alone is used, like before.
+With a scan, every scanned hero is listed and linked to its hero in the plan (the link written down, else
+the only scanned hero with that name, else a vote over who wore the planned gear at the last import).
+Without a scan, the plan alone is used.
 """
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from e7ge import gamedata, gearscore, moves as build_moves, setups
+from e7ge import gamedata, gearscore, setups
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
 from e7ge.stats import REFORGE_GAIN, GEAR_SLOTS, format_stat, set_label, stat_label
@@ -144,12 +144,9 @@ def _link_heroes(units: list[dict], save: Save | None, links: dict, votes: dict)
     candidates = {h.id: [u for u in by_name.get(h.name, []) if u not in taken] for h in open_heroes}
     # Several scanned heroes with this name: use the optimizer's own import data to tell them apart.
     ambiguous = {h: set(c) for h, c in candidates.items() if len(c) > 1}
-    # Then, for heroes without a plan there, by the gear planned here.
-    for source in (votes, {h: v for h, v in _vote_units(save).items() if h not in votes}):
-        allowed = {h: c - taken for h, c in ambiguous.items() if h not in result}
-        for h, u in _greedy_match({h: source.get(h, Counter()) for h in allowed}, allowed).items():
-            result[h] = u
-            taken.add(u)
+    for h, u in _greedy_match({h: votes.get(h, Counter()) for h in ambiguous}, ambiguous).items():
+        result[h] = u
+        taken.add(u)
     for h in open_heroes:
         if h.id in result:
             continue
@@ -211,9 +208,8 @@ def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     return {"from": format_stat(old["type"], old.get("value")), "to": to}
 
 
-def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict, reforged: bool) -> dict:
-    """What the planned substat modifications still change in the build's stats (hero stat -> difference).
-    `reforged`: the stats shown count the gear as reforged."""
+def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict) -> dict:
+    """What the planned substat modifications still change in the build's stats (hero stat -> difference)."""
     def done(item):
         swap = mods.get(item.ingame_id) or {}
         n = next((n for n, s in enumerate(item.substats) if s.get("type") == swap.get("from")), None)
@@ -222,22 +218,22 @@ def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict, reforged: b
         from e7ge import optimizer
         return optimizer.swapped(item, (n, swap["to"], _new_value(item, item.substats[n], swap)))
 
-    if not (now := _own_stats(hero, info, items, reforged)):
+    if not (now := _stats(hero, info, items)):
         return {}
-    then = _own_stats(hero, info, [done(i) for i in items], reforged)
+    then = _stats(hero, info, [done(i) for i in items])
     return {k: then[k] - v for k, v in now.items() if then[k] != v}
 
 
-def _own_stats(hero: Hero, info: dict, items: list[Item], reforge: bool = False, least: int = 6) -> dict:
-    """The stats of a build put together in this app, which Fribbels hasn't worked out yet. With the gear as
-    it is now, so the check after Equip can compare them with the game."""
+def _stats(hero: Hero, info: dict, items: list[Item], least: int = 6) -> dict:
+    """The stats of a build with the gear as it is now (not reforged), so the check after Equip can compare them
+    with the game."""
     if len(items) < least or not info.get("status"):
         return {}
     try:
         from e7ge import optimizer
     except ImportError:  # no numpy
         return {}
-    stats = optimizer.build_stats(optimizer.Unit(info["status"], hero.raw), items, reforge=reforge)
+    stats = optimizer.build_stats(optimizer.Unit(info["status"], hero.raw), items, reforge=False)
     return {k: stats[k] for k in optimizer.STATS}
 
 
@@ -254,7 +250,7 @@ def _ratings(hero: Hero, info: dict, stats: dict, items: list[Item]) -> dict:
 
 def _build_score(stats: dict, hero: Hero, items: list[Item]) -> dict:
     """What the page needs for the planned gear's build score (optimizer.py: `Unit`), counted as reforged: its Equipment
-    Score per hero stat (`points`), and the priorities of the hero's last search in Fribbels. The page knows newer ones."""
+    Score per hero stat (`points`), and the priorities of the search brought over from Fribbels. The page knows newer ones."""
     if not stats.get("hp") or not items:
         return {}
     try:
@@ -269,42 +265,15 @@ def _build_score(stats: dict, hero: Hero, items: list[Item]) -> dict:
     return {"points": dict(zip(optimizer.STATS, points)), "priority": last.priority if last else {}}
 
 
-def _counts_reforged(hero: Hero, info: dict, planned: list[Item]) -> bool:
-    """Whether Fribbels' stats for the build count its gear as reforged: he doesn't say so."""
-    his = hero.stats
-    return bool(his) and any(abs(v - (his.get(k) or 0)) > 1 for k, v in _own_stats(hero, info, planned).items()) \
-        and all(abs(v - (his.get(k) or 0)) <= 1 for k, v in _own_stats(hero, info, planned, reforge=True).items())
-
-
-def _worn_stats(hero: Hero, info: dict, worn: list[Item], planned: list[Item]) -> dict:
-    """The stats with the gear the hero wears now, to compare with the planned build's. Fribbels' stats can count
-    gear as reforged without saying so: then the worn gear counts as reforged too, or the reforging would show up
-    as a difference between the two builds."""
-    return _own_stats(hero, info, worn, _counts_reforged(hero, info, planned), least=1)
-
-
 def build_overview(save: Save | None = None, scan: dict | None = None, settings: dict | None = None) -> dict:
     settings = settings or {}
     nicknames = settings.get("nicknames") or {}
     links = settings.get("links") or {}
-    move_info = {}
-    kept_info = {}
-    created_ids = set()
-    # The votes on which copy a hero is go by Fribbels' plan, without moves and keeps: gear taken from other heroes
-    # says nothing about that.
-    if save:
-        created_ids = {c["id"] for c in build_moves.valid_created(save, settings.get("createdHeroes") or [])}
-        save = build_moves.own_heroes(save, settings)
-    votes = _vote_units(save)
-    if save:
-        save = setups.apply(save, settings)
-        active_moves, active_keeps = build_moves.active(save, settings.get("moves") or [], settings.get("keeps") or [])
-        save = build_moves.apply_moves(save, active_moves)
-        save = build_moves.apply_keeps(save, active_keeps)  # pieces kept from the game win over the plan
-        move_info = build_moves.describe(active_moves)
-        kept_info = build_moves.describe_keeps(active_keeps)
+    # Who wore a hero's gear at the last import from Fribbels tells which one in the game it is. By the plan as it was
+    # then (plan.py), when it's known: gear that changed hands since says nothing about that.
+    votes = _vote_units(save) if (then := settings.get("votes")) is None else {h: Counter(v) for h, v in then.items()}
 
-    # Current state of the game: from the scan when there is one, else from the optimizer save.
+    # Current state of the game: from the scan when there is one, else from the plan.
     if scan:
         current_items = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)]
         units = [dict(u) for u in scan.get("heroes") or [] if isinstance(u, dict) and u.get("unitId")]
@@ -316,26 +285,20 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
 
     opt_heroes: list[Hero] = list(save.heroes) if save else []
     if scan:
-        hero_to_unit = _link_heroes(units, save, links, votes)
+        hero_to_unit = _link_heroes(units, save, links, _vote_units(save) | votes)
     else:
         # No scan: units are only known through the optimizer's own import data.
         hero_to_unit = _greedy_match(votes)
     unit_to_hero = {u: h for h, u in hero_to_unit.items()}
-    # Fribbels' hero "rank" is the hero's place in his Heroes list (Set rank moves it), which is
-    # the order of heroes in the save. 1 = top.
+    # A hero's rank is its place in the plan. 1 = top.
     rank_of = {h.id: n for n, h in enumerate(opt_heroes, 1)}
 
     # Optimizer targets per optimizer hero.
     targets: dict[str, dict[str, Item]] = defaultdict(dict)
     if save:
-        ids = {i.id for i in save.items if i.id}
         for item in save.items:
             if item.equipped_by_id and item.gear in GEAR_SLOTS:
                 targets[item.equipped_by_id][item.gear] = item
-        for h in opt_heroes:
-            for slot, stored in h.equipment.items():
-                if slot not in targets[h.id] and str(stored.get("id") or "") not in ids:
-                    targets[h.id][slot] = Item.from_json(stored)
 
     # Current gear per unit.
     worn: dict[str, dict[str, Item]] = defaultdict(dict)
@@ -380,9 +343,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         slots = []
         for slot in GEAR_SLOTS:
             entry = {"slot": slot, "item": None, "current": None, "status": EMPTY,
-                     "currentOwner": None, "location": None,
-                     "kept": slot in kept_info.get(hero.id if hero else None, {}),
-                     "keptFrom": kept_info.get(hero.id if hero else None, {}).get(slot)}
+                     "currentOwner": None, "location": None}
             now = worn.get(uid, {}).get(slot) if uid else None
             if now is not None:
                 entry["current"] = item_summary(now)
@@ -412,7 +373,7 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         planned = [s["item"] for s in slots if s["item"]]
         worn_now = [s["current"] for s in slots if s["current"]]
         planned_items = [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()] if hero else []
-        stats = hero.stats or _own_stats(hero, info, planned_items) if hero else {}
+        stats = _stats(hero, info, planned_items) if hero else {}
         heroes_out.append({
             "key": e["key"],
             "unitId": uid,
@@ -435,21 +396,15 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "ratings": _ratings(hero, info, stats, list(targets[hero.id].values())) if hero else {},
             "buildScore": _build_score(stats, hero, planned_items) if hero else {},
             # `stats` are with the gear as it is now; this comes on top once it's modified.
-            "modGain": _mod_gain(hero, info, planned_items, settings.get("mods") or {},
-                                  _counts_reforged(hero, info, list(targets[hero.id].values()))) if any(s.get("swap") for s in slots) else {},
-            "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
+            "modGain": _mod_gain(hero, info, planned_items, settings.get("mods") or {}) if any(s.get("swap") for s in slots) else {},
             # Only while something planned isn't on yet.
-            "wornStats": _worn_stats(hero, info, list(worn[uid].values()), list(targets[hero.id].values()))
+            "wornStats": _stats(hero, info, list(worn[uid].values()), least=1)
             if hero and uid and any(counts[s] for s in counts if s not in (EQUIPPED, EMPTY)) else {},
             "hasBuild": hero is not None,
-            "searched": bool(hero and hero.raw.get("optimizationRequest")),  # Fribbels has filters for the optimizer
+            "searched": bool(hero and hero.raw.get("optimizationRequest")),  # filters for the optimizer brought over from Fribbels
             "rank": rank_of.get(e["heroId"]) if e["heroId"] else None,
             "skills": sorted((info.get("status") or {}).get("skills") or {}),  # the ones that deal damage
             "setup": setups.summary(hero.raw, info) if hero else None,
-            "createdHere": e["heroId"] in created_ids,
-            "movedFrom": move_info.get(e["heroId"], {}).get("movedFrom"),
-            "movedTo": move_info.get(e["heroId"], {}).get("movedTo"),
-            "kept": sorted(kept_info.get(e["heroId"], {}), key=GEAR_SLOTS.index) if e["heroId"] else [],
             "slots": slots,
             "toEquip": sum(counts[s] for s in TODO_STATUSES),
             "equipped": counts[EQUIPPED],
@@ -464,14 +419,13 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
 
     shown_as = {h["heroId"]: h["displayName"] for h in heroes_out if h["heroId"]}
     optimizer_heroes = sorted(
-        ({"heroId": h.id, "name": h.name, "label": shown_as.get(h.id, h.name), "created": h.id in created_ids}
+        ({"heroId": h.id, "name": h.name, "label": shown_as.get(h.id, h.name)}
          for h in opt_heroes),
         key=lambda o: o["label"].lower())
     return {
-        "savePath": str(save.path) if save and save.path else None,
         "optimizerHeroes": optimizer_heroes,
         "scan": {"scannedAt": scan.get("scannedAt"), "source": scan.get("source"),
-                 "gearTxt": scan.get("gearTxt"), "itemCount": len(current_items), "heroCount": len(units)} if scan else None,
+                 "itemCount": len(current_items), "heroCount": len(units)} if scan else None,
         "heroCount": len(heroes_out),
         "itemCount": len(current_items),
         "scannedItemCount": sum(1 for i in current_items if i.ingame_id),

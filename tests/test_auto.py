@@ -1,4 +1,4 @@
-"""Loading gear each time the game starts (scanner/auto.py), Reload, and the gear.txt for Fribbels."""
+"""Loading gear each time the game starts (scanner/auto.py), and Reload."""
 
 import json
 
@@ -7,7 +7,6 @@ import sample_scan
 from e7ge import appdata, scanner
 from e7ge.scanner import auto
 from e7ge.scanner.auto import AutoScanner, start_game, steam_app_id
-from e7ge.scanner.convert import convert_fribbels_export
 
 
 class Capture:
@@ -236,29 +235,6 @@ def test_start_game_without_a_known_exe_says_so():
         assert "Start the game once" in str(e)
     else:
         raise AssertionError("expected an error")
-
-
-def test_gear_txt_for_fribbels_is_written_and_round_trips(save_dict, tmp_path):
-    folder = tmp_path / "home" / "Documents" / "FribbelsOptimizerSaves"
-    from e7ge.scanner.convert import convert_response
-    result = convert_response(sample_scan.response_for(save_dict))
-    scanner.save_scan(result, "scanner")  # no Fribbels folder yet: nothing written
-    assert not folder.exists() and scanner.load_scan()["gearTxt"] is None
-    folder.mkdir(parents=True)
-    scan = scanner.save_scan(result, "game start")
-    path = folder / "gear.txt"
-    assert scan["gearTxt"] == str(path)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    assert len(data["items"]) == len(result["items"])
-    assert {"id", "name", "stars", "awaken"} <= set(data["heroes"][0])
-    back = convert_fribbels_export(data)  # what Fribbels' importer would read, read back by this app
-    assert {h["unitId"] for h in back["heroes"]} == {h["unitId"] for h in result["heroes"]}
-    # An equip seen in the game updates the file too.
-    item = next(i for i in result["items"] if i["gear"] == "Weapon")
-    unit = next(h for h in result["heroes"] if h["unitId"] != item["ingameEquippedId"])
-    assert scanner.record_equip(item["ingameId"], unit["unitId"])
-    data = json.loads(path.read_text(encoding="utf-8"))
-    assert next(i for i in data["items"] if i["ingameId"] == item["ingameId"])["ingameEquippedId"] == unit["unitId"]
 
 
 def test_server_auto_endpoints(save_file):

@@ -1,4 +1,4 @@
-"""The gear optimizer: finds the best builds for one hero in the gear of a Fribbels save.
+"""The gear optimizer: finds the best builds for one hero in all your gear.
 
 Own code, written from the game's formulas (Fribbels' repository has no license). Needs numpy, like the
 screen reader. The Optimize page uses it (`AppState.optimize` in server.py).
@@ -125,7 +125,7 @@ class Request:
     reforge: bool = True  # count level 85 gear at +15 as reforged
     locked: bool = False  # may take locked gear
     equipped: bool = True  # may take gear planned for other heroes
-    lower_ranked_only: bool = True  # but only from heroes below this one in Fribbels' list
+    lower_ranked_only: bool = True  # but only from heroes with a lower rank
     forced: dict[str, float | None] = field(default_factory=dict)  # gear stat -> least value (None = any): every piece...
     forced_count: int = 1  # ...must have at least this many of them, main stat included
     keep_current: bool = False  # keep the pieces the hero has planned, search the other slots

@@ -317,7 +317,7 @@ def test_read_gear_list_end_to_end(save_file):
     state = AppState(save_file)
     hero = next(h for h in state.overview()["heroes"] if h["name"] == "Ruele of Light")
     helmet = next(s for s in hero["slots"] if s["slot"] == "Helmet")
-    items = list(state.save().items)
+    items = list(state.plan().items)
     ordered = match.orders(items, "Helmet")[("Speed", True)]
     shown = _screen(_cells(ordered, rows=1), slot="Helmet")
     pixels = bytes(1493 * 840 * 4)

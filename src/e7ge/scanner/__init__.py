@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-import json
-import os
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 from e7ge import appdata
-from e7ge.save import default_save_dir
 from e7ge.scanner import edits
 from e7ge.scanner.capture import Capture, CaptureError
 from e7ge.scanner.convert import convert_fribbels_export, convert_response
@@ -19,54 +14,13 @@ from e7ge.scanner.decode import DecodeError, FribbelsDecoder
 IDLE, CAPTURING, DECODING, DONE, ERROR = "idle", "capturing", "decoding", "done", "error"
 
 
-GEAR_TXT = "gear.txt"
 scan_lock = threading.Lock()  # held to change the saved scan: an equip and the late gear load can come together
-
-
-def gear_txt_path() -> Path:
-    """Where Fribbels' Importer looks first when merging: his save folder."""
-    return default_save_dir() / GEAR_TXT
-
-
-def fribbels_gear(scan: dict) -> dict:
-    """The scan as a Fribbels importer gear.txt ({items, heroes}), for Importer → Merge.
-    Items already have his fields; heroes need only id, name, stars and awaken."""
-    heroes = [{"id": u["unitId"], "name": u.get("name"), "code": u.get("code"),
-               "stars": u.get("stars"), "awaken": u.get("awaken")}
-              for u in scan.get("heroes") or [] if isinstance(u, dict) and u.get("unitId")]
-    return {"items": [d for d in scan.get("items") or [] if isinstance(d, dict)], "heroes": heroes}
-
-
-def write_gear_txt(scan: dict, path: Path | None = None) -> Path | None:
-    """Keep a gear.txt for Fribbels next to his saves. Only when that folder exists; never fails."""
-    path = path or gear_txt_path()
-    if not path.parent.is_dir():
-        return None
-    try:
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(fribbels_gear(scan), f)
-        appdata._replace(tmp, path)
-        return path
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except (OSError, UnboundLocalError):
-            pass
-        return None
-
-
-def _store(scan: dict) -> None:
-    if scan.get("source") != "Fribbels gear.txt":  # that file came from Fribbels already
-        written = write_gear_txt(edits.lay_over(scan))
-        scan["gearTxt"] = str(written) if written else None
-    appdata.write_json(appdata.SCAN_FILE, scan)
 
 
 def save_scan(result: dict, source: str) -> dict:
     scan = {"scannedAt": time.time(), "source": source,
             "heroes": result["heroes"], "items": result["items"]}
-    _store(scan)
+    appdata.write_json(appdata.SCAN_FILE, scan)
     return scan
 
 
@@ -90,7 +44,6 @@ def edit_gear(ingame_id: str, values: dict | None) -> None:
         if not scan:
             raise ValueError("Load your gear from the game first.")
         edits.put(scan, ingame_id, values)
-        _store(scan)  # gear.txt gets the correction too
 
 
 def record_equip(ingame_id: str, unit_id: str) -> bool:
@@ -110,7 +63,7 @@ def record_equip(ingame_id: str, unit_id: str) -> bool:
                 d["ingameEquippedId"] = ""
         target["ingameEquippedId"] = str(unit_id)
         scan["equipsSeen"] = int(scan.get("equipsSeen") or 0) + 1
-        _store(scan)
+        appdata.write_json(appdata.SCAN_FILE, scan)
         return True
 
 

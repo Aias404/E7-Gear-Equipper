@@ -310,7 +310,7 @@ def restore_context(ctx: assist.HeroContext, before: dict) -> assist.HeroContext
                          status="equipped" if unit and item.ingame_equipped_id == unit else "in_inventory",
                          location={"sortBy": loc.substat} if loc else None)
         slots.append(entry)
-    hero = {**ctx.hero, "slots": slots, "stats": {}, "movedFrom": None}
+    hero = {**ctx.hero, "slots": slots, "stats": {}}
     return assist.HeroContext(hero, ctx.items, ctx.unit_names, ctx.has_scan)
 
 

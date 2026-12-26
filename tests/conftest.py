@@ -24,7 +24,7 @@ def isolated_app_data(tmp_path, monkeypatch):
     """Every test gets its own app data folder and fixed hero data (no downloads)."""
     from e7ge import gamedata
     monkeypatch.setenv("E7GE_DATA_DIR", str(tmp_path / "appdata"))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # Fribbels' save folder (gear.txt)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # where Fribbels' save is looked for
     from e7ge import save
     monkeypatch.setattr(save, "documents_dir", lambda: tmp_path / "home" / "Documents")
     from e7ge.scanner import auto

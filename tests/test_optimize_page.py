@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("numpy")
 
-from e7ge import appdata, gamedata, moves, scanner, server  # noqa: E402
+from e7ge import appdata, gamedata, plan as plans, scanner, server  # noqa: E402
 from e7ge import optimizer as opt  # noqa: E402
 from e7ge.save import parse_save  # noqa: E402
 from e7ge.stats import GEAR_SLOTS, SET_NAMES  # noqa: E402
@@ -63,6 +63,17 @@ def running(path):
     srv.server_close()
 
 
+def bring(app, data):
+    """Start over with `data` as the Fribbels save the plan is made of."""
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    (appdata.data_dir() / plans.PLAN_FILE).unlink(missing_ok=True)
+    app.state._plan = None
+
+
+def undo(app):
+    return app("/api/settings", {"undoPlan": True})[1]
+
+
 def chosen(result, n=0):
     items = [result["items"][i] for i in result["builds"][n]["items"]]
     return {i["gear"]: i["ingameId"] for i in items}
@@ -83,7 +94,7 @@ def test_a_build_that_counts_on_modifications(app):
 
     ids = {got["items"][i]["ingameId"]: m for i, m in best["mods"].items()}
     code, ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": ids}})
-    assert code == 200 and ov["keepCount"] == 0  # its own gear: nothing else changes
+    assert code == 200 and hero(ov, "kise")["assigned"] == 6  # its own gear: nothing else changes
     swaps = {s["item"]["ingameId"]: s["swap"] for s in hero(ov, "kise")["slots"] if s.get("swap")}
     assert swaps == {i: {"from": "Speed 3", "to": "Health 259"} for i in ids}  # with the value the search counted on
     now = hero(ov, "kise")
@@ -127,7 +138,7 @@ def test_build_score_of_the_planned_gear(app):
     assert "priority" in app("/api/optimize", {"heroId": "kise", "form": form})[1]["error"]
     odd = account()
     odd["heroes"][1]["optimizationRequest"] = {"inputSetsOne": 5}  # breaks that hero's search, not the page
-    app.path.write_text(json.dumps(odd), encoding="utf-8")
+    bring(app, odd)
     assert hero(app("/api/settings", {})[1], "kise")["buildScore"]["priority"] == {}
 
 
@@ -142,9 +153,9 @@ def test_planned_modifications_stay_with_the_build_they_were_chosen_for(app):
         assert to_modify(ov) == {("kise", g) for g in ids[1:]}
 
     ids = [str(n) for n in range(113, 119)]
-    akis, free = dict(zip(server.moves.GEAR_SLOTS, ids)), {s: str(n) for n, s in enumerate(server.moves.GEAR_SLOTS, 119)}
+    akis, free = dict(zip(GEAR_SLOTS, ids)), {s: str(n) for n, s in enumerate(GEAR_SLOTS, 119)}
     use(akis)
-    ov = app("/api/settings", {"undoKeep": {"heroId": "kise"}})[1]
+    ov = undo(app)
     assert not to_modify(ov) and hero(ov, "aki")["slots"][1]["item"]["ingameId"] == ids[1]  # Aki's again, nobody chose it for Aki
     use(akis)
     assert not to_modify(app("/api/settings", {"keep": {"heroId": "kise", "gear": free}})[1])
@@ -196,7 +207,7 @@ def test_a_piece_reforged_before_it_is_modified(app):
     data = account()
     for i in data["items"]:
         i["level"] = 85
-    app.path.write_text(json.dumps(data), encoding="utf-8")
+    bring(app, data)
     form = asdict(opt.Request(sort="hp", mods=1, gem="high", mod_to=["Health"], mod_from=["Speed"], keep_current=True))
 
     def search():
@@ -210,14 +221,7 @@ def test_a_piece_reforged_before_it_is_modified(app):
     got, build, mods = search()
     app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": mods}})
     text, gain = planned()
-    assert text == ["Health 203"]
-
-    unit = opt.Unit(STATUS, {})
-    his = opt.build_stats(unit, [i for i in parse_save(data).items if i.equipped_by_id == "kise"])
-    data["heroes"][1].update({k: his[k] for k in opt.STATS})  # Fribbels' stats, which count the gear as reforged
-    app.path.write_text(json.dumps(data), encoding="utf-8")
-    text, more = planned()
-    assert text == ["Health 203"] and more["hp"] == build["stats"]["hp"] - his["hp"] > gain["hp"]
+    assert text == ["Health 203"] and 0 < gain["hp"] < build["stats"]["hp"] - got["current"]["stats"]["hp"]  # the search counts it as reforged
 
     for i in data["items"]:
         i["level"] = 90
@@ -311,7 +315,7 @@ def test_a_build_with_gear_that_is_gone_is_refused(app):
     code, got = app("/api/settings", {"keep": {"heroId": "kise", "gear": {"Ring": "999999"}}})
     assert code == 422 and "Search again" in got["error"]
     assert app("/api/settings", {"keep": {"heroId": "kise", "gear": {"Ring": "101"}}})[0] == 422  # a weapon
-    assert not appdata.load_settings().get("keeps")
+    assert not plans.can_undo()
 
 
 def test_the_page_form_and_fribbels_search_are_the_same_request():
@@ -326,12 +330,12 @@ def test_gear_is_searched_as_the_game_has_it_now():
     scan = {"items": [{k: v for k, v in i.items() if k != "equippedById"} for i in data["items"][:5]], "heroes": []}
     scan["items"][0] = {**scan["items"][0], "main": {"type": "Attack", "value": 999}}
     scan["items"].append(gear(0, "Ring", ingameId="555"))  # farmed since Fribbels' last import
-    now, left_out = moves.current_gear(parse_save(data), scan)
+    now, left_out = plans.current_gear(parse_save(data), scan)
     by_id = {i.ingame_id: i for i in now.items}
     assert set(by_id) == {"101", "102", "103", "104", "105", "555"} and left_out == len(data["items"]) - 5
     assert by_id["101"].main["value"] == 999 and by_id["101"].equipped_by_id == "tama"
-    assert by_id["555"].id == moves.new_item_id("555") and by_id["555"].equipped_by_id is None
-    everything, left_out = moves.current_gear(parse_save(data), None)
+    assert by_id["555"].id == plans.new_item_id("555") and by_id["555"].equipped_by_id is None
+    everything, left_out = plans.current_gear(parse_save(data), None)
     assert len(everything.items) == len(data["items"]) - 1 and left_out == 1
 
 
@@ -342,9 +346,7 @@ def test_new_gear_from_the_scan_can_be_used(app):
     got = app("/api/optimize", {"heroId": "kise", "form": asdict(opt.Request(sort="hp"))})[1]
     assert chosen(got)["Ring"] == "555"
     assert app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got)}})[0] == 200
-    save = app.state.save()
-    out = moves.export_fribbels_save(save, [], scanner.load_scan(), appdata.load_settings()["keeps"])
-    assert next(i for i in out["items"] if i.get("ingameId") == "555")["equippedById"] == "kise"
+    assert next(i for i in plans.load().items if i.ingame_id == "555").equipped_by_id == "kise"
 
 
 def test_the_page_can_look_up_who_wears_a_piece(app):
@@ -371,28 +373,10 @@ def test_old_gear_of_a_hero_with_a_new_build_is_called_free():
     assert json.loads(out) == ["Free, still on Mei Lin", "Worn by Mei Lin", "Worn by Mei Lin", "Worn by Ras", "Worn now", "Nobody wears it"]
 
 
-def test_taking_back_the_own_piece_another_hero_was_given():
-    """Aki was given Kise's planned ring; choosing that ring for Kise again must take it off Aki."""
-    save = parse_save(account())
-    ring = next(i for i in save.items if i.equipped_by_id == "kise" and i.gear == "Ring")
-    keeps = moves.make_keep(save, [], "aki", {"Ring": ring.raw})
-    assert keeps[0]["heroId"] == "aki"
-    assert moves.make_keep(save, keeps, "kise", {"Ring": ring.raw}) == []
-
-
 def test_text_in_a_saved_search_is_ignored():
     q = {**REQUEST, "inputSpdMinLimit": '"><img src=x>', "inputAtkMaxLimit": "9", "inputFilterPriority": "x", "inputHpPriority": "3"}
     assert opt.Request.from_fribbels(q) == opt.Request.from_fribbels({"inputSpdPriority": 2, "inputPredictReforges": True,
         "inputAllowEquippedItems": True, "inputOrderedHeroPriority": True})
-
-
-def test_undoing_a_move_keeps_a_created_hero_that_has_a_chosen_build(app):
-    new = {"id": "new", "name": "Aki", "unitId": None, "at": 1, "knownIds": ["aki"], "raw": {"id": None, "name": "Aki", "stars": 6, "equipment": {}}}
-    appdata.save_settings({**appdata.load_settings(), "createdHeroes": [new]})
-    build = {s: str(119 + n) for n, s in enumerate(GEAR_SLOTS)}  # the six free pieces
-    assert app("/api/settings", {"keep": {"heroId": "new", "gear": build}})[0] == 200
-    code, ov = app("/api/settings", {"undoMove": {"heroId": "tama"}})
-    assert [s["item"]["ingameId"] for s in hero(ov, "new")["slots"]] == list(build.values())
 
 
 def test_the_page_offers_every_set():
@@ -429,7 +413,7 @@ def test_several_heroes_in_rank_order_leave_each_others_gear_alone(app):
     assert gear_of(rows[0]) == AKI and rows[0]["form"]["sort"] == "hp" and not rows[0]["same"]
     assert rows[0]["stats"]["hp"] > rows[0]["now"]["hp"] and len(rows[0]["items"]) == 6
     assert gear_of(rows[1]) == FREE and not losers  # but Kise has it by now
-    assert not appdata.load_settings().get("keeps")  # only a search
+    assert not plans.can_undo()  # only a search
 
     keeps = [{"heroId": r["heroId"], "gear": gear_of(r)} for r in rows]
     code, ov = app("/api/settings", {"keeps": keeps})
@@ -459,7 +443,7 @@ def test_equally_good_builds_take_the_least_from_others(app):
     data = account()
     for i in data["items"][6:12]:
         i["equippedById"] = None  # Kise has nothing: free gear before Aki's
-    app.path.write_text(json.dumps(data), encoding="utf-8")
+    bring(app, data)
     rows, losers = several(app, {"kise": speed})
     assert not losers and "now" not in rows[0] and not set(gear_of(rows[0]).values()) & set(AKI.values())
 
@@ -472,7 +456,7 @@ def test_top_percent_counts_when_nothing_is_taken_from_others(app):
         i["equippedById"] = None
     for i in data["items"][18:]:
         i["substats"][1]["value"] = 9  # fast, but cut off by the filter
-    app.path.write_text(json.dumps(data), encoding="utf-8")
+    bring(app, data)
     row = several(app, {"kise": form})[0][0]
     alone = app("/api/optimize", {"heroId": "kise", "form": form})[1]
     assert row["stats"]["spd"] == alone["builds"][0]["stats"]["spd"]
@@ -496,7 +480,7 @@ def test_a_build_that_was_moved_away_and_is_taken_back(app, aki_has_gear):
         data = account()
         for i in data["items"][12:18]:
             i["equippedById"] = None
-        app.path.write_text(json.dumps(data), encoding="utf-8")
+        bring(app, data)
     assert app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "aki"}})[0] == 200
     form = asdict(opt.Request(sort="hp"))
     rows, _ = several(app, {"tama": form, "kise": form, "aki": form})
@@ -513,7 +497,7 @@ def test_a_duplicate_hero_stays_the_same_copy_with_gear_from_others(app):
     data = account()
     for i in data["items"][6:18]:  # Fribbels' last import: which Kise and which Aki wore what
         i["ingameEquippedId"] = "71" if i["equippedById"] == "kise" else "81"
-    app.path.write_text(json.dumps(data), encoding="utf-8")
+    bring(app, data)
     units = [{"unitId": u, "name": n, "stars": 6, "awaken": 6} for u, n in (("70", "Kise"), ("71", "Kise"), ("81", "Aki"))]
     appdata.write_json(appdata.SCAN_FILE, {"items": [{**i, "id": i["ingameId"]} for i in data["items"]], "heroes": units})
     ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": AKI}]})[1]
@@ -522,7 +506,7 @@ def test_a_duplicate_hero_stays_the_same_copy_with_gear_from_others(app):
     # Without a plan in Fribbels the copy that wears most of the build it is.
     for i in data["items"][6:12]:
         i["equippedById"] = None
-    app.path.write_text(json.dumps(data), encoding="utf-8")
+    bring(app, data)
     ov = app("/api/settings", {"keeps": [{"heroId": "kise", "gear": {**KISE, "Ring": FREE["Ring"]}}]})[1]
     assert hero(ov, "kise")["unitId"] == "71"
 
@@ -533,7 +517,7 @@ def test_a_copy_goes_to_the_hero_that_has_it_in_fribbels(app):
     for i in data["items"][6:12]:
         i["ingameEquippedId"] = "71" if i["gear"] != "Ring" else "81"
     data["items"][22]["ingameEquippedId"] = "71"  # a free ring
-    app.path.write_text(json.dumps(data), encoding="utf-8")
+    bring(app, data)
     units = [{"unitId": u, "name": "Kise", "stars": 6, "awaken": 6} for u in ("70", "71")]
     appdata.write_json(appdata.SCAN_FILE, {"items": [{**i, "id": i["ingameId"]} for i in data["items"]], "heroes": units})
     ov = app("/api/settings", {"keeps": [{"heroId": "kise2", "gear": {**KISE, "Ring": FREE["Ring"]}}]})[1]
@@ -544,4 +528,4 @@ def test_several_builds_are_used_all_or_none(app):
     good = {"heroId": "kise", "gear": AKI}
     assert app("/api/settings", {"keeps": [good, {"heroId": "aki", "gear": {"Ring": "999999"}}]})[0] == 422
     assert app("/api/settings", {"keeps": [good, {}]})[0] == 422
-    assert not appdata.load_settings().get("keeps")
+    assert not plans.can_undo()

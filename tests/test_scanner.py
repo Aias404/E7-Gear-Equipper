@@ -188,9 +188,12 @@ def test_scan_session_reports_decoder_failure():
 
 
 def test_a_level_the_scan_lacks_stays_as_the_save_has_it():
-    from e7ge.moves import _fresh_stats
+    from e7ge.plan import current_gear
+    from e7ge.save import parse_save
 
-    assert _fresh_stats({"level": 78, "enhance": 12}, {"level": 0, "enhance": 15}) == {"level": 78, "enhance": 15}
+    save = parse_save({"items": [{"id": "a", "ingameId": "1", "gear": "Ring", "level": 78, "enhance": 12}]})
+    item = current_gear(save, {"items": [{"id": "1", "ingameId": "1", "gear": "Ring", "level": 0, "enhance": 15}]})[0].items[0]
+    assert (item.level, item.enhance) == (78, 15)
 
 
 def test_import_fribbels_gear_txt(save_dict):

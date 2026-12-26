@@ -362,7 +362,7 @@ function renderPicker() {
   $("pickNote").textContent = plan.length ? "No hero with that name in your plan." : "No heroes in your plan yet. Add them on the PC under Optimizer.";
   $("heroCards").innerHTML = shown.map((h) => `<button type="button" class="card el-${esc(h.element)}" data-hero="${esc(h.heroId)}">${portrait(h)}<b>${esc(h.displayName)}</b><small>Rank ${h.rank}</small></button>`).join("");
 }
-// `form` null: the hero's last search in Fribbels, or no filters.
+// `form` null: the hero's search brought over from Fribbels, or no filters.
 async function search(hero, form) {
   const same = opt && opt.hero.heroId === hero.heroId;
   if (opt && opt.busy) cancelSearch(opt); // the PC has one search less to do
@@ -426,7 +426,7 @@ function renderBuilds() {
     return;
   }
   const old = box.querySelector(".scroll"), at = old ? [old.scrollLeft, old.scrollTop] : [0, 0];
-  $("filterReset").textContent = r.fromFribbels ? "Fribbels' search" : "Clear filters";
+  $("filterReset").textContent = r.fromFribbels ? "Search from Fribbels" : "Clear filters";
   const builds = r.builds || [], list = o.list = [...(r.current ? [[`Planned now${r.current.items.length < 6 ? ` (${r.current.items.length} of 6)` : ""}`, r.current]] : []), ...r.saved.map((b) => ["★ " + b.name, b]), ...builds.map((b, n) => [`Build ${n + 1}`, b])];
   const note = o.error ? "" : !builds.length && !r.complete ? `No build found yet. ${stoppedText(r)}` : !builds.length ? `No build fits these filters. Lower a minimum, allow more main stats or raise the top %.`
     : `${builds.length === 1 ? "1 build fits" : `The best ${builds.length} builds by ${sortText(o.form)}`}, out of ${permutations(r)} permutations (${optNum(Object.values(r.candidates).reduce((n, c) => n + c, 0))} of ${optNum(r.itemCount)} items).${r.complete ? "" : ` ${stoppedText(r)}`}`;
