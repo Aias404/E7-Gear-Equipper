@@ -78,14 +78,23 @@ def test_a_build_that_counts_on_modifications(app):
     code, got = app("/api/optimize", {"heroId": "kise", "form": form})
     best = got["builds"][0]
     assert code == 200 and set(best["items"]) == set(got["current"]["items"]) and len(best["mods"]) == 2
-    assert all(m == {"from": "Speed", "to": "Health", "text": "Health 259", "was": 3} for m in best["mods"].values())  # level 90
+    assert all(m == {"from": "Speed", "to": "Health", "value": 259, "text": "Health 259", "was": 3} for m in best["mods"].values())  # level 90
     assert best["stats"]["hp"] > got["current"]["stats"]["hp"]
 
     ids = {got["items"][i]["ingameId"]: m for i, m in best["mods"].items()}
     code, ov = app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": ids}})
     assert code == 200 and ov["keepCount"] == 0  # its own gear: nothing else changes
     swaps = {s["item"]["ingameId"]: s["swap"] for s in hero(ov, "kise")["slots"] if s.get("swap")}
-    assert swaps == {i: {"from": "Speed 3", "to": "Health"} for i in ids}
+    assert swaps == {i: {"from": "Speed 3", "to": "Health 259"} for i in ids}  # with the value the search counted on
+    now = hero(ov, "kise")
+    # The stats themselves are with the gear as it is; this makes them the ones the search showed.
+    assert now["modGain"] == {k: best["stats"][k] - got["current"]["stats"][k] for k in ("hp", "spd")}
+    code, old = app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {i: {"from": "Speed", "to": "Health"} for i in ids}}})
+    assert code == 200 and {s["swap"]["to"] for s in hero(old, "kise")["slots"] if s.get("swap")} == {"Health 214-259"}  # no value kept
+    assert hero(old, "kise")["modGain"] == {} and hero(old, "kise")["stats"] == now["stats"]
+    for odd in ("9", -1, 1e9):
+        assert app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {i: {**m, "value": odd} for i, m in ids.items()}}})[0] == 422
+    app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": ids}})
 
     first, second = sorted(ids)
     ov = app("/api/settings", {"undoMod": {"ingameId": first}})[1]
@@ -166,7 +175,7 @@ def test_a_substat_rolled_again_for_a_higher_value(app):
 
     def note(ov):
         return [s["swap"] for h in ov["heroes"] for s in h["slots"] if s.get("swap")]
-    todo = [{"from": "Speed 3", "to": "higher Speed"}]
+    todo = [{"from": "Speed 3", "to": "Speed 4"}]
     assert note(ov) == todo
 
     def load(value, modified):
@@ -181,6 +190,39 @@ def test_a_substat_rolled_again_for_a_higher_value(app):
     # Chosen on a page that was still open from before that gear load: done, so nothing to do.
     again = {"keep": {"heroId": "kise", "gear": chosen(got), "mods": {ingame: m}}}
     assert note(app("/api/settings", again)[1]) == []
+
+
+def test_a_piece_reforged_before_it_is_modified(app):
+    data = account()
+    for i in data["items"]:
+        i["level"] = 85
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    form = asdict(opt.Request(sort="hp", mods=1, gem="high", mod_to=["Health"], mod_from=["Speed"], keep_current=True))
+
+    def search():
+        got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+        build = next(b for b in got["builds"] if b["mods"] and set(b["items"]) == set(got["current"]["items"]))
+        return got, build, {got["items"][i]["ingameId"]: m for i, m in build["mods"].items()}
+
+    def planned():
+        kise = hero(app("/api/settings", {})[1], "kise")
+        return [s["swap"]["to"] for s in kise["slots"] if s.get("swap")], kise["modGain"]
+    got, build, mods = search()
+    app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": mods}})
+    text, gain = planned()
+    assert text == ["Health 203"]
+
+    unit = opt.Unit(STATUS, {})
+    his = opt.build_stats(unit, [i for i in parse_save(data).items if i.equipped_by_id == "kise"])
+    data["heroes"][1].update({k: his[k] for k in opt.STATS})  # Fribbels' stats, which count the gear as reforged
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    text, more = planned()
+    assert text == ["Health 203"] and more["hp"] == build["stats"]["hp"] - his["hp"] > gain["hp"]
+
+    for i in data["items"]:
+        i["level"] = 90
+    scanner.save_scan({"heroes": [], "items": data["items"]}, "scanner")
+    assert planned()[0] == ["Health 259"] and set(search()[2]) == set(mods)  # what a new search says now
 
 
 def test_several_heroes_with_modifications(app):

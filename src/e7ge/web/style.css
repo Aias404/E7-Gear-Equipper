@@ -329,7 +329,7 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .now, .kept-note { display: flex; gap: 4px 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .now button, .kept-note button { padding: 1px 9px; font-size: 13px; }
 .kept-note { color: var(--ok); }
-.swap-note { color: var(--mod); }
+.swap-note, .stat-sheet .modified { color: var(--mod); }
 .subs li s { color: var(--muted); }
 .done-toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .tag { font-size: 12px; border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; font-weight: 600; background: var(--panel-2); color: var(--muted); }
