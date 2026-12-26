@@ -406,6 +406,29 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .rf-main b { display: block; font-weight: 600; color: var(--text); white-space: nowrap; }
 .score { margin-left: 8px; font: 500 14px var(--narrow); color: var(--muted); font-feature-settings: "tnum"; white-space: nowrap; }
 
+/* ---- the Gear tab (gear.js) ---- */
+#main#main:has(#gearPage) { max-width: 1700px; padding-bottom: 14px; }
+#gearPage { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; height: calc(100vh - var(--top) - 36px); min-height: 480px; }
+#gearFilters { display: flex; flex-direction: column; gap: 13px; overflow-y: auto; padding-right: 6px; } #gearFilters h3 { font-weight: 500; font-size: 15px; color: var(--muted); margin-bottom: 5px; }
+#gearFilters select { width: 100%; } #gearPage > div:last-child { display: flex; flex-direction: column; min-height: 0; } #gearList { flex: 1; overflow-y: auto; min-height: 0; padding: 2px; }
+.gear-icons { display: flex; flex-wrap: wrap; gap: 4px; } .gear-icons button { display: grid; place-items: center; width: 33px; height: 33px; padding: 0; background: var(--panel); border-color: transparent; }
+.gear-icons button .icon { width: 22px; height: 22px; }
+#gearPage button[aria-pressed=true] { border-color: var(--accent); background: var(--panel-2); color: var(--accent); }
+#gearTools .ask { color: var(--warn); border-color: var(--warn); } #gearTools .ask[aria-pressed=true] { background: var(--warn); color: var(--on-accent); }
+.gear-mins { display: grid; gap: 4px; } .gear-mins label { display: flex; justify-content: space-between; align-items: center; font-size: 13px; } .gear-mins input { width: 70px; padding: 3px 6px; }
+.gear-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 9px; grid-auto-flow: dense; }
+.gear-cards article { cursor: pointer; border: 1px solid transparent; } .gear-cards article:hover { border-color: var(--border); background: var(--panel-2); } .gear-cards article.look { border-color: var(--warn); }
+.gear-cards .piece-head button { color: var(--text); font-weight: 600; text-align: left; max-width: 100%; } .gear-cards .by, .gear-cards .by :is(b, .score) { color: var(--accent); }
+.gear-edited { color: var(--accent-2); }
+#gearSlot { grid-column: span 2; grid-row: span 2; } #gearEdit { border: 1px solid var(--accent); padding: 14px 16px; height: 100%; } #gearEdit:focus { outline: none; } #gearClose { font-size: 18px; padding: 4px; color: var(--muted); align-self: start; }
+#gearForm { font-size: 14px; } #gearForm fieldset { border: none; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; } #gearForm p { margin: 0; font-size: 13px; }
+.gear-head { display: flex; gap: 11px; align-items: center; } .gear-head h2 { margin: 0; } .gear-head + p.muted { margin: 8px 0 12px !important; }
+.gear-score { margin-left: auto; text-align: right; font-size: 12px; color: var(--muted); } .gear-score b { display: block; font: 600 25px/1 var(--narrow); color: var(--text); }
+.gear-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .gear-fields label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+.gear-fields :is(select, input) { width: 100%; font-size: 14px; }
+.gear-stat { display: grid; grid-template-columns: minmax(0, 1fr) 68px 50px 28px; gap: 6px; align-items: center; } .gear-stat :is(select, [type=number]) { width: 100%; padding: 5px 7px; } .gear-stat [type=checkbox] { justify-self: center; }
+.gear-stat.head { font-size: 13px; color: var(--muted); margin-top: 4px; } #gearForm .ask { border-color: var(--warn); } #gearError:empty { display: none; }
+
 /* ---- gear to enhance ---- */
 .enh-table tbody tr:not([data-hero]) { cursor: default; }
 .enh-table .num { font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
@@ -705,6 +728,11 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   .settings-page { gap: 24px; grid-template-columns: 160px minmax(0, 1fr); }
   .setting { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 860px) { /* the filters above the cards */
+  #gearPage { grid-template-columns: minmax(0, 1fr); height: auto; } #gearList { height: 80vh; flex: none; }
+  .gear-mins { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 14px; }
+}
+@media (max-width: 520px) { #gearSlot { grid-column: 1 / -1; } .gear-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) {
   .topbar { flex-wrap: wrap; }
   .tabs { order: 3; width: 100%; overflow-x: auto; }

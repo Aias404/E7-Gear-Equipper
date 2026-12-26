@@ -11,6 +11,7 @@ from pathlib import Path
 
 from e7ge import appdata
 from e7ge.save import default_save_dir
+from e7ge.scanner import edits
 from e7ge.scanner.capture import Capture, CaptureError
 from e7ge.scanner.convert import convert_fribbels_export, convert_response
 from e7ge.scanner.decode import DecodeError, FribbelsDecoder
@@ -57,7 +58,7 @@ def write_gear_txt(scan: dict, path: Path | None = None) -> Path | None:
 
 def _store(scan: dict) -> None:
     if scan.get("source") != "Fribbels gear.txt":  # that file came from Fribbels already
-        written = write_gear_txt(scan)
+        written = write_gear_txt(edits.lay_over(scan))
         scan["gearTxt"] = str(written) if written else None
     appdata.write_json(appdata.SCAN_FILE, scan)
 
@@ -69,18 +70,34 @@ def save_scan(result: dict, source: str) -> dict:
     return scan
 
 
-def load_scan():
+def _load_raw():
+    """The scan as the game has it, without the corrections made by hand."""
     scan = appdata.read_json(appdata.SCAN_FILE)
     if isinstance(scan, dict) and isinstance(scan.get("items"), list):
         return scan
     return None
 
 
+def load_scan():
+    scan = _load_raw()
+    return edits.lay_over(scan) if scan else None
+
+
+def edit_gear(ingame_id: str, values: dict | None) -> None:
+    """Correct a piece of the latest gear load by hand (None: back to the game's values)."""
+    with scan_lock:
+        scan = _load_raw()
+        if not scan:
+            raise ValueError("Load your gear from the game first.")
+        edits.put(scan, ingame_id, values)
+        _store(scan)  # gear.txt gets the correction too
+
+
 def record_equip(ingame_id: str, unit_id: str) -> bool:
     """Write into the scan that a unit now wears an item (seen in the game after pressing Change).
     The unit's previous item of that slot goes back to the inventory. False if the scan lacks either."""
     with scan_lock:
-        scan = load_scan()
+        scan = _load_raw()
         if not scan:
             return False
         target = next((d for d in scan["items"] if isinstance(d, dict) and str(d.get("ingameId")) == str(ingame_id)), None)
@@ -101,7 +118,8 @@ def import_fribbels_export(data: dict) -> dict:
     result = convert_fribbels_export(data)
     if not result["items"]:
         raise ValueError("No scanned gear found in that file (items need an in-game ID).")
-    return save_scan(result, "Fribbels gear.txt")
+    with scan_lock:
+        return save_scan(result, "Fribbels gear.txt")
 
 
 class ScanSession:
@@ -179,7 +197,8 @@ class ScanSession:
             self._finish(ERROR, "Traffic was captured but no gear was found. Try again: close Epic Seven, "
                                 "start the scan, then open the game and load into the lobby.")
             return
-        save_scan(result, "scanner")
+        with scan_lock:
+            save_scan(result, "scanner")
         self._finish(DONE, f"Found {len(result['items'])} items and {len(result['heroes'])} heroes.")
         if self.on_done:
             self.on_done()
