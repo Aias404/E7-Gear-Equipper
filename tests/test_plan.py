@@ -1,6 +1,7 @@
 """The app's own plan (plan.py): brought over from Fribbels once, changed here, undone step by step."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -85,10 +86,13 @@ def test_removing_a_hero(app):  # noqa: F811
     assert "kise" not in {i["ownerId"] for i in app("/api/optimize", {"heroId": "aki", "form": form})[1]["items"].values()}  # its gear is free
     ov = undo(app)
     assert ov["heroes"] == before["heroes"]
-    # Added again by itself: a new hero, with what it wears.
+    # Added again: with what it wears now, its setup, and the build it had planned as a saved one.
+    app("/api/settings", {"setup": {"heroId": "kise", "artifact": None, "level": None, "imprint": None, "ee": None, "extra": {"bonusAtk": 7}}})
     app("/api/settings", {"removeHero": {"heroId": "kise"}})
     ov = app("/api/settings", {"addHero": {"unitId": "2"}})[1]
     assert unit(ov, "2")["heroId"] == ov["targetHeroId"] and not unit(ov, "2")["removed"] and unit(ov, "2")["equipped"] == 6 and unit(ov, "2")["rank"] == 3
+    assert ov["targetHeroId"] == "kise" and plans.load().removed == [] and app("/api/hero-setup", {"heroId": "kise"})[1]["extra"]["bonusAtk"] == 7
+    assert [b["name"] for b in app("/api/optimize", {"heroId": "kise", "form": None, "search": False})[1]["saved"]] == ["Kise"]
 
 
 def test_heroes_you_do_not_own_are_marked(app):  # noqa: F811
@@ -202,7 +206,7 @@ def old_settings():
 def test_the_first_plan_is_fribbels_save_with_what_the_app_had_changed(app):  # noqa: F811
     data = account()
     by_ingame = {i["ingameId"]: i for i in data["items"]}
-    data["heroes"].append({"id": "gone", "name": "Kise", "stars": 6})
+    data["heroes"].append({"id": "gone", "name": "Kise", "stars": 6, "artifactName": "Axe", "builds": [{"name": "PvP", "items": ["1", "2"]}]})
     by_ingame["124"]["equippedById"] = "gone"
     data["heroes"][1]["builds"] = [{"name": "Old", "items": [by_ingame[str(n)]["id"] for n in range(113, 119)]}, {"name": "Stays", "items": ["x"]}]
     data["heroes"][2]["equipment"] = {"Ring": by_ingame["117"], "Boots": {**by_ingame["118"], "id": "only-here", "ingameId": "777"}}
@@ -221,6 +225,7 @@ def test_the_first_plan_is_fribbels_save_with_what_the_app_had_changed(app):  # 
     assert worn(new) == {"Ring": "555"} and worn(aki) == {**dict(zip(GEAR_SLOTS[1:], map(str, range(114, 118)))), "Boots": "777"}
     plan = plans.load()
     assert [b["name"] for b in plan.hero("kise").raw["builds"]] == ["Stays", "Mine"] and plan.hidden == ["9"]
+    assert [(h["id"], h["artifactName"], h["builds"][0]["name"]) for h in plan.removed] == [("gone", "Axe", "PvP")]
     assert next(i for i in plan.items if i.ingame_id == "124").equipped_by_id is None  # the removed hero's
     assert [s["swap"]["from"] for s in kise["slots"] if s.get("swap")] == ["Speed 3"]
     assert not ov["undoPlan"] and appdata.load_settings() == old  # an exe that falls back to its own old code still works
@@ -272,3 +277,49 @@ def test_undo_keeps_the_latest_steps(app, monkeypatch):  # noqa: F811
     while app.state.overview()["undoPlan"]:
         seen.append(ranks(undo(app)).index("aki") + 1)
     assert seen == [1, 3, 2]
+
+
+def test_undo_when_windows_keeps_a_file(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(plans, "UNDO_STEPS", 1)
+    unlink, stuck = Path.unlink, []
+    monkeypatch.setattr(Path, "unlink", lambda self, **k: stuck[0]() if stuck and self.parent.name == plans.UNDO_DIR else unlink(self, **k))
+
+    def refuse():
+        raise PermissionError("in use")
+    app("/api/settings", {"rank": {"heroId": "aki", "rank": 1}})
+    stuck.append(refuse)
+    assert ranks(app("/api/settings", {"rank": {"heroId": "kise", "rank": 1}})[1]) == ["kise", "aki", "tama"]  # an old step that stays is no problem
+    code, got = app("/api/settings", {"undoPlan": True})
+    assert code == 409 and "in use" in got["error"] and ranks(app.state.overview()) == ["kise", "aki", "tama"]
+    stuck.clear()
+    assert ranks(undo(app)) == ["aki", "tama", "kise"]
+    # A damaged step is said once and dropped.
+    plans._steps()[-1].write_bytes(b"")
+    code, got = app("/api/settings", {"undoPlan": True})
+    assert code == 422 and "damaged" in got["error"] and not app.state.overview()["undoPlan"] and ranks(app.state.overview()) == ["aki", "tama", "kise"]
+
+
+def test_undoing_the_very_first_plan_leaves_none(tmp_path):
+    """An import before Fribbels' own save could be read: after Undo that one is still brought over."""
+    path = tmp_path / "autosave.json"
+    path.write_text("{", encoding="utf-8")
+    for post in running(path):
+        assert post("/api/settings", {"nickname": {"unitId": "2", "name": "Kissy"}})[0] == 200  # not about the plan
+        gear_txt = {"heroes": [{"id": "1", "name": "Kise", "stars": 6, "awaken": 6}], "items": []}
+        assert "gear.txt" in post("/api/plan/import", gear_txt)[1]["error"]
+        assert post("/api/plan/import", account())[0] == 200 and (appdata.data_dir() / plans.PLAN_FILE).exists()
+        path.write_text(json.dumps(account()), encoding="utf-8")
+        ov = undo(post)
+        assert ranks(ov) == ["tama", "kise", "aki"] and not ov["undoPlan"]
+
+
+def test_a_gear_load_without_a_hero_does_not_change_its_copy(app):  # noqa: F811
+    load_gear()
+    assert app("/api/settings", {"link": {"unitId": "3", "heroId": "aki"}})[0] == 200
+    scan = scanner.load_scan()
+    units = scan["heroes"]
+    for now in ([u for u in units if u["unitId"] != "3"] + [{**units[0], "unitId": "8", "name": "Aki"}], units + [{**units[0], "unitId": "8", "name": "Aki"}]):
+        scanner.save_scan({**scan, "heroes": now}, "scanner")
+        app.state.overview()
+        assert plans.load().links["aki"] == "3"
+    assert hero(app.state.overview(), "aki")["unitId"] == "3"

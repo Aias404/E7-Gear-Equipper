@@ -156,6 +156,8 @@ class AppState:
         save = parse_save(data)
         if not save.heroes:
             raise ValueError("there are no heroes in it")
+        if not any(i.equipped_by_id for i in save.items) and not any({"rarity", "attribute", "equipment"} & h.raw.keys() for h in save.heroes):
+            raise ValueError("it looks like a gear.txt, which has no builds. Import that one under Scan by hand")
         scan = scanner.load_scan()
         with self._plan_lock:
             if (now := plans.load()) is None:  # what older versions of the app changed belongs on it
@@ -168,14 +170,15 @@ class AppState:
 
     def _tidy(self, plan: plans.Plan, ov: dict, scan: dict | None) -> None:
         """What changes by itself, no step for `undo`: modifications done in the game, and which hero in the game each
-        hero of the plan is. That one was found by its name or gear; a second copy later on would make it a guess."""
+        hero of the plan is. That one was found by its name or gear; a second copy later on would make it a guess.
+        One known already stays, also when a gear load misses it."""
         if not scan:
             return
         links = {h["heroId"]: h["unitId"] for h in ov["heroes"] if h["heroId"] and h["unitId"]}
         mods = plans.valid_mods(plan, scan)
         with self._plan_lock:
-            if self._plan is plan and (mods != plan.mods or not links.items() <= plan.links.items()):
-                self._plan = replace(plan, mods=mods, links=plan.links | links)
+            if self._plan is plan and (mods != plan.mods or not links.keys() <= plan.links.keys()):
+                self._plan = replace(plan, mods=mods, links=links | plan.links)
                 plans.write(self._plan, scan)
 
     def overview(self) -> dict:
@@ -1215,6 +1218,10 @@ def _make_handler(state: AppState):
                 self._error(str(e), HTTPStatus.CONFLICT)
             except (ValueError, UnicodeDecodeError) as e:
                 self._error(f"Could not read that file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
+            except ConnectionError:
+                raise  # the page is gone
+            except OSError as e:  # a file open in another program, a full disk: say so instead of dropping the request
+                self._error(f"Windows refused that ({e}). Try again in a moment.", HTTPStatus.CONFLICT)
 
         def _optimize_several(self, body: dict) -> None:
             """One line of JSON per hero as its search ends. The page's Stop closes the connection, which ends it."""
@@ -1244,8 +1251,6 @@ def _make_handler(state: AppState):
             if "undoPlan" in body:
                 state.undo_plan()
                 return None
-            with state.edit() as plan:
-                target = self._change_plan(plan, body)
             settings = appdata.load_settings()
             if "nickname" in body:
                 uid = str(body["nickname"].get("unitId") or "")
@@ -1261,7 +1266,11 @@ def _make_handler(state: AppState):
                 helper.update_settings(settings, body["chibi"])
             if "gameScreen" in body:
                 screen.set_game_size(settings, body["gameScreen"].get("width"), body["gameScreen"].get("height"))
-            if {"nickname", "chibi", "gameScreen"} & body.keys():
+            target, ours = None, {"nickname", "chibi", "gameScreen"}
+            if body.keys() - ours:  # the others work also while the plan can't be read
+                with state.edit() as plan:
+                    target = self._change_plan(plan, body)
+            if ours & body.keys():
                 appdata.save_settings(settings)
             if "chibi" in body:
                 state.chibi_changed(settings)

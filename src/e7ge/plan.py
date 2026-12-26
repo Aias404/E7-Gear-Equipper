@@ -12,6 +12,8 @@ import gzip
 import json
 import time
 import uuid
+import zlib
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -44,12 +46,14 @@ class Plan(Save):
     links: dict = field(default_factory=dict)  # hero ID -> in-game unit ID ("" = unlinked on purpose)
     mods: dict = field(default_factory=dict)  # planned substat modifications, see `valid_mods`
     hidden: list = field(default_factory=list)  # in-game units taken off the plan: off the Heroes tab too
+    removed: list = field(default_factory=list)  # heroes taken off, as they are saved, for when one is added again
     votes: dict = field(default_factory=dict)  # hero ID -> {in-game unit: pieces of the hero's it wore} in Fribbels' save
     last: dict | None = None  # the change that made this plan: {"what": text, "at": time, "group": see `commit`}
 
     def copy(self) -> "Plan":
         return replace(self, heroes=[replace(h, raw=dict(h.raw)) for h in self.heroes], items=[replace(i) for i in self.items],
-                       links=dict(self.links), mods={g: dict(m) for g, m in self.mods.items()}, hidden=list(self.hidden))
+                       links=dict(self.links), mods={g: dict(m) for g, m in self.mods.items()}, hidden=list(self.hidden),
+                       removed=list(self.removed))
 
     def _did(self, what: str, group: str | None = None) -> None:
         self.last = {"what": what, "at": time.time(), "group": group}
@@ -109,8 +113,11 @@ class Plan(Save):
         self._did(f"{source.name}'s build moved to {target.name}")
 
     def add(self, name: str, info: dict, unit_id: str | None = None) -> str:
-        """A hero of the game (`info`: gamedata.lookup), lowest rank, for this hero of the gear load if there is one."""
-        hero = Hero.from_json({"id": str(uuid.uuid4()), "name": name, "rarity": info.get("rarity"), "attribute": info.get("attribute"),
+        """A hero of the game (`info`: gamedata.lookup), lowest rank, for this hero of the gear load if there is one.
+        One that was removed has its setup and saved builds again."""
+        before = next((d for d in reversed(self.removed) if d["name"] == name), None)
+        self.removed = [d for d in self.removed if d is not before]
+        hero = Hero.from_json(dict(before) if before else {"id": str(uuid.uuid4()), "name": name, "rarity": info.get("rarity"), "attribute": info.get("attribute"),
                                "role": info.get("role"), "stars": 6, "builds": []})
         self.heroes.append(hero)
         if unit_id:
@@ -122,14 +129,22 @@ class Plan(Save):
     def remove(self, hero_id: str, unit_id: str | None) -> None:
         """Take a hero off the plan. Its gear is free for the others."""
         hero = self.hero(hero_id)
-        for item in self.items:
-            if item.equipped_by_id == hero_id:
-                item.equipped_by_id = item.equipped_by_name = None
+        self._put_away(hero)
         self.heroes.remove(hero)
         self.links.pop(hero_id, None)
         if unit_id and unit_id not in self.hidden:
             self.hidden.append(unit_id)
         self._did(f"{hero.name} removed")
+
+    def _put_away(self, hero: Hero) -> None:
+        """What a hero taken off had is kept, its planned gear as a saved build."""
+        gear = self.gear_of(hero.id)
+        ids, builds = [gear[s].id for s in GEAR_SLOTS if s in gear], setups.builds_of(hero.raw)
+        if len(ids) == 6 and not any(setups.same_gear(b, ids) for b in builds):
+            builds = [*builds, {"name": hero.name, "items": ids}]
+        self.removed.append({**hero.raw, "id": hero.id, "name": hero.name, "builds": builds})
+        for item in gear.values():
+            item.equipped_by_id = item.equipped_by_name = None
 
     def rank(self, hero_id: str, place: int) -> None:
         """Move a hero to `place` (1 = top) and shift the others."""
@@ -184,10 +199,12 @@ def _path() -> Path:
 
 def _dump(plan: Plan, scan: dict | None) -> bytes:
     """With a gear load, only the pieces the plan is about are kept: the gear load knows the others."""
-    used = {n for h in plan.heroes for b in setups.builds_of(h.raw) for n in b.get("items") or []}
+    heroes = [{**h.raw, "id": h.id, "name": h.name} for h in plan.heroes]
+    used = {n for h in heroes + plan.removed for b in setups.builds_of(h) for n in b.get("items") or []}
+    heroes, removed = ([{k: v for k, v in h.items() if k not in _WORKED_OUT} for h in some] for some in (heroes, plan.removed))
     items = [i for i in plan.items if not scan or i.equipped_by_id or i.id in used]
     return json.dumps({
-        "heroes": [{k: v for k, v in h.raw.items() if k not in _WORKED_OUT} | {"id": h.id, "name": h.name} for h in plan.heroes],
+        "heroes": heroes, "removed": removed,
         "items": [{**i.raw, "equippedById": i.equipped_by_id, "equippedByName": i.equipped_by_name} for i in items],
         "links": plan.links, "mods": plan.mods, "hiddenUnits": plan.hidden, "votes": plan.votes, "last": plan.last}).encode("utf-8")
 
@@ -195,7 +212,7 @@ def _dump(plan: Plan, scan: dict | None) -> bytes:
 def _parse(raw: bytes) -> Plan:
     d = json.loads(raw)
     return Plan(heroes=[Hero.from_json(h) for h in d["heroes"]], items=[Item.from_json(i) for i in d["items"]],
-                links=d["links"], mods=d["mods"], hidden=d["hiddenUnits"], votes=d["votes"], last=d["last"])
+                links=d["links"], mods=d["mods"], hidden=d["hiddenUnits"], removed=d["removed"], votes=d["votes"], last=d["last"])
 
 
 def load() -> Plan | None:
@@ -223,28 +240,49 @@ def can_undo() -> bool:
 
 def commit(old: Plan, new: Plan, scan: dict | None) -> None:
     """Write `new`, and keep the plan from before for `undo`. Changes with the same `group` right after each other
-    are one step."""
-    group = (new.last or {}).get("group")
+    are one step. The step before the very first plan is empty: `undo` then takes the plan away."""
+    group, step = (new.last or {}).get("group"), None
     if not (group and group == (old.last or {}).get("group") and can_undo()):
-        raw = _path().read_bytes() if _path().is_file() else _dump(old, scan)
+        raw = _path().read_bytes() if _path().is_file() else b""
         (appdata.data_dir() / UNDO_DIR).mkdir(exist_ok=True)
         last = _steps()[-1:]
         stamp = max(time.time_ns(), *(int(p.name.split(".")[0]) + 1 for p in last), 0)  # a clock set back mustn't mix them up
-        appdata.write_bytes(f"{UNDO_DIR}/{stamp}.json.gz", gzip.compress(raw, 5))
-    write(new, scan)
+        step = f"{UNDO_DIR}/{stamp}.json.gz"
+        appdata.write_bytes(step, gzip.compress(raw, 5))
+    try:
+        write(new, scan)
+    except OSError:  # nothing changed, so nothing to undo
+        if step:
+            (appdata.data_dir() / step).unlink(missing_ok=True)
+        raise
     for old_step in _steps()[:-UNDO_STEPS]:
-        old_step.unlink(missing_ok=True)
+        with suppress(OSError):  # Windows keeps a file that's open somewhere: gone with a later change
+            old_step.unlink()
 
 
-def undo() -> Plan:
-    """The plan from before the latest change is the plan again."""
+def undo() -> Plan | None:
+    """The plan from before the latest change is the plan again. None: there was no plan yet."""
     steps = _steps()
     if not steps:
         raise ValueError("There's nothing left to undo.")
-    raw = gzip.decompress(steps[-1].read_bytes())
-    plan = _parse(raw)
-    appdata.write_bytes(PLAN_FILE, raw)
-    steps[-1].unlink()
+    packed = steps[-1].read_bytes()
+    try:
+        if not packed:  # reads as an empty step, which means there was no plan
+            raise EOFError
+        raw = gzip.decompress(packed)
+        plan = _parse(raw) if raw else None
+    except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, AttributeError):
+        steps[-1].unlink()
+        raise ValueError("What was kept of the plan before this change is damaged, so it can't be undone. Undo goes one change further back now.") from None
+    steps[-1].unlink()  # first: a step Windows won't let go of would come up again and again
+    try:
+        if raw:
+            appdata.write_bytes(PLAN_FILE, raw)
+        else:
+            _path().unlink(missing_ok=True)
+    except OSError:
+        appdata.write_bytes(f"{UNDO_DIR}/{steps[-1].name}", packed)
+        raise
     return plan
 
 
@@ -287,10 +325,13 @@ def carry_over(save: Save, settings: dict, scan: dict | None) -> Plan:
         for slot, d in h.equipment.items():
             if str(d.get("id") or "") not in listed and (h.id, slot) not in filled:
                 items.append(replace(Item.from_json(d), equipped_by_id=h.id, equipped_by_name=h.name))
+    plan = Plan(heroes=heroes, items=items, mods=dict(settings.get("mods") or {}), hidden=list(settings.get("hiddenUnits") or []))
+    for h in save.heroes:
+        if h.id in removed:
+            plan._put_away(h)
     for i in items:
         if i.equipped_by_id not in by_id:
             i.equipped_by_id = i.equipped_by_name = None
-    plan = Plan(heroes=heroes, items=items, mods=dict(settings.get("mods") or {}), hidden=list(settings.get("hiddenUnits") or []))
     plan.links = {h: u for h, u in (settings.get("links") or {}).items() if h in by_id}
     plan.votes = _vote_units(plan)
     if scan:  # which copy of a hero a build is for: by the plan as Fribbels has it, before gear changed hands here

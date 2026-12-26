@@ -413,7 +413,7 @@ function heroHead(hero, page) {
 
 const removeButton = (hero) => `<button type="button" data-remove-hero="${esc(hero.key)}" title="Takes this hero off the plan, so its gear is free for other heroes. Nothing changes in the game.">Remove hero</button>`;
 async function removeHero(hero) {
-  if (!confirm(`Remove ${hero.displayName} from the plan? Its planned gear becomes free, it leaves the Heroes tab, and what you set for it in this app (planned gear, setup, saved builds) goes too. Undo at the top brings it back.`)) return;
+  if (!confirm(`Remove ${hero.displayName} from the plan? Its planned gear becomes free and it leaves the Heroes tab. Undo at the top brings it back. Add a hero does too, with its setup and saved builds; a full build it had planned is one of those.`)) return;
   const rows = [...document.querySelectorAll("tr[data-rank-hero]")].map((r) => r.dataset.rankHero), at = rows.indexOf(hero.key);
   const picked = hero.key === state.selected;
   await state.saving; // a rank or setup changed just now

@@ -6,12 +6,15 @@ enhanced, reforged or modified, or the decoder knows it now), the correction no 
 
 from __future__ import annotations
 
+import threading
+
 from e7ge import appdata
 from e7ge.scanner.convert import RANK_BY_GRADE
 from e7ge.stats import SET_NAMES, SUBSTAT_TYPES
 
 EDITS_FILE = "gear-edits.json"
 LOCKS_FILE = "locked.json"  # in-game IDs of the pieces no other hero's build may take
+_locking = threading.Lock()  # two pieces locked at the same time: neither is lost
 FIELDS = ("set", "rank", "level", "enhance", "main", "substats")
 
 
@@ -26,13 +29,15 @@ def load() -> dict:
 
 
 def locked() -> set:
-    return set(appdata.read_json(LOCKS_FILE, []) or [])
+    locks = appdata.read_json(LOCKS_FILE, [])
+    return set(locks) if isinstance(locks, list) else set()
 
 
 def lock(ingame_ids: list, on: bool = True) -> None:
-    before = locked()
-    if (after := before | set(ingame_ids) if on else before - set(ingame_ids)) != before:
-        appdata.write_json(LOCKS_FILE, sorted(after))
+    with _locking:
+        before = locked()
+        if (after := before | set(ingame_ids) if on else before - set(ingame_ids)) != before:
+            appdata.write_json(LOCKS_FILE, sorted(after))
 
 
 def lay_over(scan: dict) -> dict:
