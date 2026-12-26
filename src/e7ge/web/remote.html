@@ -274,8 +274,8 @@ async function refresh(kind = tab) {
     if (mine !== turn) return;
     sts[kind] = got;
     ready = !got.locked;
-    if (got.locked && !got.running) { if ($("error").hidden) showError(LOCKED, "poll"); }
-    else if ($("error").dataset.from === "poll") showError("");
+    const words = got.locked && !got.running && kind === tab ? LOCKED : "";
+    if (($("error").hidden || $("error").dataset.from === "poll") && $("error").textContent !== words) showError(words, "poll");
   } catch (e) {
     if (mine !== turn) return;
     ready = false;
