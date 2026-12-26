@@ -506,7 +506,7 @@ def _fresh_stats(raw: dict, fresh: dict | None) -> dict:
     if not fresh:
         return raw
     for key in SCANNED_FIELDS:
-        if key in fresh and fresh[key] not in (None, ""):
+        if key in fresh and fresh[key] not in (None, "", 0):  # level 0: the scan doesn't know it, the save may
             raw[key] = copy.deepcopy(fresh[key])
     return raw
 

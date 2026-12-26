@@ -37,6 +37,24 @@ def test_convert_item_matches_fribbels_conversion():
     assert item["ingameId"] == "42" and item["ingameEquippedId"] == "1001"
 
 
+def test_level_and_main_stat_the_decoder_leaves_out_are_worked_out():
+    """Henwei, 2026-12-26: gear too new for the decoder came in as level 0 with a main stat of 0."""
+    def convert(kind, base, *more):
+        item = convert_item({"id": 1, "f": "set_counter", "g": 5, "type": "weapon", "op": [[kind, base], *more]})
+        return item["level"], item["main"]["value"]
+
+    assert convert("att", 103) == (88, 515) and convert("att", 100) == (85, 500)
+    assert convert("max_hp", 553) == (88, 2765) and convert("def", 62) == (88, 310)
+    assert convert("att_rate", 0.13) == (88, 65) and convert("cri", 0.11) == (85, 55)
+    assert convert("speed", 9) == (88, 45) and convert("speed", 8) == (85, 40)
+    assert convert("att", 105, ["speed", 4], ["speed", 1, "u"]) == (90, 525)  # "u": what reforging added
+    assert convert("att", 95) == (0, 475)  # below 85: the main stat is right, the level isn't needed
+    assert convert("att", None) == (0, 0)
+    known = convert_item({"id": 1, "f": "set_counter", "g": 5, "type": "ring", "level": 78, "mainStatValue": 0.6,
+                          "op": [["att_rate", 0.12]]})
+    assert known["level"] == 78 and known["main"]["value"] == 60  # what the decoder knows stays
+
+
 def test_gear_from_code_letter_and_unequipped():
     item = convert_item({"id": 1, "p": 0, "f": "set_speed", "g": 4, "code": "ecb5b_1", "op": [["speed", 40]],
                          "mainStatValue": 40})
@@ -167,6 +185,12 @@ def test_scan_session_reports_decoder_failure():
     st = session.status()
     assert st["state"] == "error" and "could not read" in st["message"]
     assert scanner.load_scan() is None
+
+
+def test_a_level_the_scan_lacks_stays_as_the_save_has_it():
+    from e7ge.moves import _fresh_stats
+
+    assert _fresh_stats({"level": 78, "enhance": 12}, {"level": 0, "enhance": 15}) == {"level": 78, "enhance": 15}
 
 
 def test_import_fribbels_gear_txt(save_dict):

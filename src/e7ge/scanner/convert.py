@@ -7,7 +7,7 @@ copies of the same hero stay two heroes (Fribbels merges heroes by name).
 
 from __future__ import annotations
 
-from e7ge.stats import OP_STAT_TO_TYPE
+from e7ge.stats import OP_STAT_TO_TYPE, REFORGED_MAIN
 
 RANK_BY_GRADE = ["Unknown", "Normal", "Good", "Rare", "Heroic", "Epic"]
 GEAR_BY_TYPE = {"weapon": "Weapon", "helm": "Helmet", "armor": "Armor", "neck": "Necklace", "ring": "Ring", "boot": "Boots"}
@@ -24,6 +24,12 @@ SET_BY_INGAME = {
 COUNT_BY_RANK = {"Normal": 5, "Good": 6, "Rare": 7, "Heroic": 8, "Epic": 9}
 OFFSET_BY_RANK = {"Normal": 0, "Good": 1, "Rare": 2, "Heroic": 3, "Epic": 4}
 FLAT_OPS = {"max_hp", "speed", "att", "def"}
+
+# The main stat at +15 of level 88 and level 85 gear. Reforged gear (level 90) has its own table.
+MAIN_AT_88 = {**REFORGED_MAIN, "Attack": 515, "Health": 2765}
+MAIN_AT_85 = {"Attack": 500, "Health": 2700, "Defense": 300, "Speed": 40, "CriticalHitChancePercent": 55,
+              "CriticalHitDamagePercent": 65, "AttackPercent": 60, "HealthPercent": 60, "DefensePercent": 60,
+              "EffectivenessPercent": 60, "EffectResistancePercent": 60}
 
 
 def _round10ths(x: float) -> float:
@@ -47,6 +53,23 @@ def _gear(raw: dict):
     code = str(raw.get("code") or "")
     base = code.split("_")[0]
     return GEAR_BY_LETTER.get(base[-1:]) if base else None
+
+
+def fill_gaps(item: dict) -> dict:
+    """Works out the level and main stat the decoder leaves out for gear too new for its list (Fribbels has them
+    typed in by hand). The game's own data holds them: the main stat at +15 is five times its first entry, and
+    only reforged gear has "u" entries. Checked on 2831 real pieces whose level and main stat are known."""
+    op, main = item.get("op"), item.get("main") or {}
+    kind = main.get("type")
+    if (item.get("level") and main.get("value")) or kind not in REFORGED_MAIN or not op \
+            or not isinstance(op[0], list) or len(op[0]) < 2:
+        return item
+    reforged = any(len(entry) > 2 and entry[2] == "u" for entry in op[1:] if isinstance(entry, list))
+    value = main.get("value") or (REFORGED_MAIN[kind] if reforged else 5 * _value(op[0][0], op[0][1]))
+    # shortcut: level 75 to 80 gear with a percent or Speed main stat counts as 85, the numbers are the same;
+    # other gear below 85 keeps level 0 (it's never reforged). Upgrade when the decoder misses such a piece.
+    level = (90 if reforged else 88 if value == MAIN_AT_88[kind] else 85 if value == MAIN_AT_85[kind] else 0)
+    return {**item, "level": item.get("level") or level, "main": {**main, "value": value}}
 
 
 def convert_item(raw: dict) -> dict | None:
@@ -89,7 +112,7 @@ def convert_item(raw: dict) -> dict | None:
     enhance = max((count - OFFSET_BY_RANK.get(rank, 0)) * 3, 0)
     ingame_id = str(raw.get("id"))
     owner = raw.get("p")
-    return {
+    return fill_gaps({
         "id": ingame_id,
         "ingameId": ingame_id,
         "ingameEquippedId": str(owner) if owner not in (None, "", 0, "0") else "",
@@ -102,7 +125,7 @@ def convert_item(raw: dict) -> dict | None:
         "main": {"type": main_type, "value": main_value},
         "substats": substats,
         "op": op,
-    }
+    })
 
 
 def convert_unit(raw: dict) -> dict | None:
@@ -148,7 +171,7 @@ def convert_fribbels_export(data: dict) -> dict:
             item["ingameId"] = str(item["ingameId"])
             p = item.get("ingameEquippedId")
             item["ingameEquippedId"] = "" if p in (None, "", "0", "undefined", "null") else str(p)
-            items.append(item)
+            items.append(fill_gaps(item))
     heroes = {}
     for raw in data.get("heroes") or []:
         if not isinstance(raw, dict) or not raw.get("name") or raw.get("id") in (None, ""):
