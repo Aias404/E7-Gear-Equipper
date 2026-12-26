@@ -41,7 +41,7 @@ button.danger { border-color: var(--bad); color: var(--bad); }
 button.link { background: none; border: none; padding: 0; color: var(--accent-2); }
 button.link:hover { text-decoration: underline; }
 /* a Start/Equip request is on its way (app.js `starting`): no second press */
-.starting :is(#watchStart, #equipLive, #equipGuide, #equipUndo, #equipResume, #fleetStart, #fleetResume, #shopStart, #shopResume) {
+.starting :is(#watchStart, #equipLive, #equipGuide, #equipUndo, #equipResume, #fleetStart, #fleetResume, #shopStart, #shopResume, #shopCheck) {
   opacity: .5; pointer-events: none; cursor: progress; }
 input[type=search], input[type=text], input[type=number] {
   background: var(--bg); color: var(--text); border: 1px solid var(--border);
@@ -365,6 +365,8 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 
 /* ---- Secret Shop ---- */
 .shop { width: fit-content; max-width: 760px; }
+.shop-have { margin: 0 0 14px; }
+.shop-have button { margin-left: 8px; }
 .shop-budget input { width: 5.5em; margin: 0 4px; }
 .shop-table { width: 100%; border-collapse: collapse; margin: 16px 0; }
 .shop-table :is(th, td) { padding: 9px 28px 9px 0; text-align: right; font: 500 16px var(--narrow); font-feature-settings: "tnum"; border-bottom: 1px solid var(--border); }

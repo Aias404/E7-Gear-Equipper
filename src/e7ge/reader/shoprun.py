@@ -12,6 +12,7 @@ bottom (6 rows, about 4 on screen), buy again, then Refresh. Safety (every buy a
 - a refresh counts when the skystones went down or the rows changed; 3 that didn't = stop.
 A click on Buy or Refresh only opens a dialog, so a click lost (a Steam notification over the corner) is
 pressed again once; a confirm is pressed again only while its dialog is still up after a few looks.
+A run with budget 0 only checks the skystones: in the shop it reads the header and ends, without a click there.
 """
 
 from __future__ import annotations
@@ -64,7 +65,7 @@ class Step:
 @dataclass
 class ShopState:
     want: set  # keys of shop.WANTED to buy
-    budget: int  # skystones to spend
+    budget: int  # skystones to spend; 0: only read how many there are
     spent: int = 0
     refreshes: int = 0
     gold_spent: int = 0
@@ -120,6 +121,14 @@ def shop_step(r: dict, st: ShopState) -> Step:
         if st.unknown >= UNKNOWN_LOOKS:
             return Step("stop", "The game isn't showing the Secret Shop. Open it, then start again.")
         return Step("wait", "Waiting for the Secret Shop…")
+    if not st.budget:
+        if r.get("skystones") is None:
+            st.unknown += 1
+            if st.unknown >= UNKNOWN_LOOKS:
+                return Step("stop", "Can't read the skystones at the top.")
+            return Step("wait", "Reading your skystones…")
+        st.skystones = r["skystones"]
+        return Step("finish", f"You have {st.skystones:,} skystones.")
     st.unknown = 0
     if r.get("gold") is not None:
         st.gold = r["gold"]
@@ -462,7 +471,7 @@ class ShopRun:
     def resumable(self) -> bool:
         with self._lock:
             st = dict(self._state)
-        return not self.running and st["state"] == "stopped" and st["stoppedBy"] in RESUMABLE
+        return bool(self.st.budget) and not self.running and st["state"] == "stopped" and st["stoppedBy"] in RESUMABLE
 
     def resume(self) -> None:
         if self.running:
@@ -473,6 +482,7 @@ class ShopRun:
         if self.st.pending:
             self.st.pending.update(looks=0, presses=0)
         self.st.unknown = 0
+        self.st.skystones = None  # may have changed since: read again before it's shown or written down
         if self._way is not None:
             self._way = Way(arrived=self._way.arrived)
         self._stove = 0
@@ -484,7 +494,8 @@ class ShopRun:
             out = dict(self._state)
             out["log"] = list(out["log"][-40:])
             out.update(self.st.summary())
-            out["canResume"] = out["state"] == "stopped" and out["stoppedBy"] in RESUMABLE and not self.running
+            out["canResume"] = (bool(self.st.budget) and out["state"] == "stopped" and out["stoppedBy"] in RESUMABLE
+                                and not self.running)
             return out
 
     def frame(self) -> bytes | None:
@@ -767,14 +778,16 @@ class ShopRun:
             self._frame = frame
 
     def _write_history(self) -> None:
-        """Append what this run spent and bought since the last line (a resumed run adds its own line)."""
+        """Append what this run spent and bought since the last line (a resumed run adds its own line), and the
+        skystones left ("have")."""
         if self._history is None:
             return
         st, old = self.st, self._logged
         line = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "refreshes": st.refreshes - old.refreshes,
                 "skystones": st.spent - old.spent, "gold": st.gold_spent - old.gold_spent,
-                "bought": {k: n - old.bought.get(k, 0) for k, n in st.bought.items() if n - old.bought.get(k, 0)}}
-        if not (line["refreshes"] or line["gold"]):
+                "bought": {k: n - old.bought.get(k, 0) for k, n in st.bought.items() if n - old.bought.get(k, 0)},
+                "have": st.skystones}
+        if not (line["refreshes"] or line["gold"] or st.skystones is not None):
             return
         try:
             with open(self._history, "a", encoding="utf-8") as f:
@@ -837,8 +850,9 @@ class OpenGame(ShopRun):
 
 
 def history_totals(path) -> dict:
-    """All shop runs added up, with what the drop rates would give for that many refreshes."""
-    out = {"runs": 0, "refreshes": 0, "skystones": 0, "gold": 0, "bought": {}}
+    """All shop runs added up, with what the drop rates would give for that many refreshes, and the skystones
+    last seen (`have`, at `haveAt`)."""
+    out = {"runs": 0, "refreshes": 0, "skystones": 0, "gold": 0, "bought": {}, "have": None, "haveAt": None}
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -849,7 +863,9 @@ def history_totals(path) -> dict:
             line = json.loads(text)
         except ValueError:
             continue
-        out["runs"] += 1
+        if line.get("have") is not None:
+            out["have"], out["haveAt"] = line["have"], line.get("at")
+        out["runs"] += bool(line.get("refreshes") or line.get("gold"))  # a check of the skystones isn't one
         for k in ("refreshes", "skystones", "gold"):
             out[k] += int(line.get(k) or 0)
         for k, n in (line.get("bought") or {}).items():

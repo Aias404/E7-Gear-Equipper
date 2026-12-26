@@ -150,6 +150,32 @@ def test_buys_what_shows_up_and_stops_at_the_budget(tmp_path):
     assert last["end"]["state"] == "finished" and "Budget used" in last["end"]["message"]
 
 
+def test_a_check_only_reads_the_skystones(tmp_path):
+    game = Game([junk((0, COV))], skystones=1288)
+    r, inp = run(game, want=(), budget=0, tmp_path=tmp_path)
+    s = r.status()
+    assert s["state"] == "finished" and s["message"] == "You have 1,288 skystones." and s["skystones"] == 1288
+    assert inp.clicks == 0 and not game.bottom and not game.bought
+    totals = shoprun.history_totals(tmp_path / "h.jsonl")
+    assert totals["have"] == 1288 and totals["haveAt"] and totals["runs"] == 0
+    run(game, budget=3, tmp_path=tmp_path)
+    totals = shoprun.history_totals(tmp_path / "h.jsonl")
+    assert totals["have"] == 1285 and totals["runs"] == 1  # the count after the last refresh
+
+
+def test_a_check_that_cannot_read_stops():
+    game = Game([junk()], skystones=None)
+    r, inp = run(game, want=(), budget=0)
+    assert r.status()["stoppedBy"] == "check" and inp.clicks == 0
+
+
+def test_a_stopped_check_is_not_resumable():
+    game = Game([junk()])
+    r, _ = run(game, want=(), budget=0)
+    r._update(state="stopped", stoppedBy="user")
+    assert not r.resumable and not r.status()["canResume"]
+
+
 def test_friendship_points_when_ticked(tmp_path):
     game = Game([junk((3, FP))])
     run(game, want=("covenant", "friendship"), budget=3)
@@ -246,6 +272,35 @@ def test_resume_after_a_user_stop(tmp_path):
     assert len(lines) == 2 and sum(json.loads(x)["refreshes"] for x in lines) == 2
 
 
+def test_resume_never_writes_down_an_old_count(tmp_path):
+    game = Game([junk()])
+    r, inp = run(game, budget=3, tmp_path=tmp_path)
+    r._update(state="stopped", stoppedBy="user")
+    begin = inp.begin
+
+    def moved():
+        begin()
+        inp.stop("mouse_moved")
+        inp.check()
+    inp.begin = moved
+    r.resume()
+    r._thread.join(20)
+    assert r.status()["stoppedBy"] == "user" and r.status()["skystones"] is None
+    assert len((tmp_path / "h.jsonl").read_text().splitlines()) == 1
+
+
+def test_the_count_is_there_as_soon_as_a_run_says_it_ended(save_file):
+    from types import SimpleNamespace
+    from e7ge import appdata
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    appdata.data_dir().mkdir(parents=True, exist_ok=True)
+    (appdata.data_dir() / shoprun.HISTORY).write_text('{"at": "2026-12-26 11:48:13", "have": 300}\n')
+    # the thread is still closing the chibi
+    state.shop = SimpleNamespace(running=True, helper=None, status=lambda: {"running": False, "seq": 6})
+    assert state.shop_status()["totals"]["have"] == 300
+
+
 def test_server_start_checks_and_one_run_at_a_time(save_file):
     pytest.importorskip("cv2")
     from e7ge.server import AppState
@@ -259,6 +314,10 @@ def test_server_start_checks_and_one_run_at_a_time(save_file):
         state.shop_start(["covenant", "gems"], 30, grab=grab, read=game.read, inp=FakeInput(game))
     with pytest.raises(ValueError):
         state.shop_start(["covenant"], 2, grab=grab, read=game.read, inp=FakeInput(game))
+    state.shop_start([], 0, grab=grab, read=game.read, inp=FakeInput(game), check=True)
+    state.shop._thread.join(20)
+    st = state.shop_status()
+    assert st["state"] == "finished" and st["totals"]["have"] == 300 and not game.bought
     st = state.shop_start(["covenant"], 3, grab=grab, read=game.read, inp=FakeInput(game))
     assert st["budget"] == 3 and "totals" in st
     assert st["running"]  # already in the start's answer, or the page never polls (live 2026-12-21)
@@ -457,6 +516,14 @@ def test_from_a_closed_game_to_the_shop():
     assert s["bought"] == {"covenant": 2} and s["refreshes"] == 1
     assert world.keys == ["esc"]  # only the popup the app doesn't know
     assert inp.kinds[:5] == ["tap", "button", "tap", "menu", "item"]  # title, check-in, Tap to close, Secret Shop
+
+
+def test_a_check_from_a_closed_game():
+    world = World(Game([junk((0, COV))]))
+    r, inp = run_world(world, budget=0)
+    s = r.status()
+    assert world.started == 1 and s["state"] == "finished" and s["skystones"] == 300
+    assert inp.kinds == ["tap", "button", "tap", "menu"]  # nothing clicked once the shop is open
 
 
 def test_an_open_shop_is_never_left():
