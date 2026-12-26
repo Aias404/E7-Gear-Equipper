@@ -115,7 +115,8 @@ class Plan(Save):
     def add(self, name: str, info: dict, unit_id: str | None = None) -> str:
         """A hero of the game (`info`: gamedata.lookup), lowest rank, for this hero of the gear load if there is one.
         One that was removed has its setup and saved builds again."""
-        before = next((d for d in reversed(self.removed) if d["name"] == name), None)
+        named = [d for d in reversed(self.removed) if d["name"] == name]
+        before = next((d for d in named if unit_id and d.get("unitId") == unit_id), named[0] if named else None)
         self.removed = [d for d in self.removed if d is not before]
         hero = Hero.from_json(dict(before) if before else {"id": str(uuid.uuid4()), "name": name, "rarity": info.get("rarity"), "attribute": info.get("attribute"),
                                "role": info.get("role"), "stars": 6, "builds": []})
@@ -129,20 +130,20 @@ class Plan(Save):
     def remove(self, hero_id: str, unit_id: str | None) -> None:
         """Take a hero off the plan. Its gear is free for the others."""
         hero = self.hero(hero_id)
-        self._put_away(hero)
+        self._put_away(hero, unit_id)
         self.heroes.remove(hero)
         self.links.pop(hero_id, None)
         if unit_id and unit_id not in self.hidden:
             self.hidden.append(unit_id)
         self._did(f"{hero.name} removed")
 
-    def _put_away(self, hero: Hero) -> None:
-        """What a hero taken off had is kept, its planned gear as a saved build."""
+    def _put_away(self, hero: Hero, unit_id: str | None = None) -> None:
+        """What a hero taken off had is kept, its planned gear as a saved build. `unit_id`: which copy of the hero it was."""
         gear = self.gear_of(hero.id)
         ids, builds = [gear[s].id for s in GEAR_SLOTS if s in gear], setups.builds_of(hero.raw)
         if len(ids) == 6 and not any(setups.same_gear(b, ids) for b in builds):
             builds = [*builds, {"name": hero.name, "items": ids}]
-        self.removed.append({**hero.raw, "id": hero.id, "name": hero.name, "builds": builds})
+        self.removed.append({**hero.raw, "id": hero.id, "name": hero.name, "unitId": unit_id, "builds": builds})
         for item in gear.values():
             item.equipped_by_id = item.equipped_by_name = None
 

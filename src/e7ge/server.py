@@ -1220,8 +1220,8 @@ def _make_handler(state: AppState):
                 self._error(f"Could not read that file: {e}", HTTPStatus.UNPROCESSABLE_ENTITY)
             except ConnectionError:
                 raise  # the page is gone
-            except OSError as e:  # a file open in another program, a full disk: say so instead of dropping the request
-                self._error(f"Windows refused that ({e}). Try again in a moment.", HTTPStatus.CONFLICT)
+            except OSError as e:  # a file open in another program, a full disk: say so (without the path: the phone sees this too)
+                self._error(f"Windows refused that ({e.strerror or e}). Try again in a moment.", HTTPStatus.CONFLICT)
 
         def _optimize_several(self, body: dict) -> None:
             """One line of JSON per hero as its search ends. The page's Stop closes the connection, which ends it."""
