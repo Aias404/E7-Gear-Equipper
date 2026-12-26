@@ -27,21 +27,25 @@ def piece(gid):
     return next(d for d in scanner.load_scan()["items"] if d["ingameId"] == gid)
 
 
+def edited():
+    return scanner.load_scan().get("edited", [])
+
+
 def test_a_correction_outlives_a_gear_load_but_not_a_change_in_the_game(gear):
     result, gid, values = gear
     scanner.edit_gear(gid, values)
-    assert piece(gid)["level"] == 88 and piece(gid)["edited"]
+    assert piece(gid)["level"] == 88 and edited() == [gid]
     scanner.save_scan(copy.deepcopy(result), "game start")
     assert piece(gid)["set"] == "HitSet"
     unit = result["heroes"][0]["unitId"]
     assert scanner.record_equip(gid, unit)  # an equip writes the scan: the game's own values must stay in it
-    assert piece(gid)["edited"] and piece(gid)["ingameEquippedId"] == unit
+    assert edited() == [gid] and piece(gid)["ingameEquippedId"] == unit
     assert next(d for d in scanner._load_raw()["items"] if d["ingameId"] == gid)["level"] == 85
 
     changed = copy.deepcopy(result)
     next(d for d in changed["items"] if d["ingameId"] == gid)["level"] = 90  # reforged in the game
     scanner.save_scan(changed, "game start")
-    assert piece(gid)["level"] == 90 and "edited" not in piece(gid)
+    assert piece(gid)["level"] == 90 and edited() == []
 
 
 def test_back_to_the_games_values(gear):
@@ -71,7 +75,7 @@ def test_values_a_piece_cant_have_are_refused(gear, change):
     _, gid, values = gear
     with pytest.raises(ValueError):
         scanner.edit_gear(gid, {**values, **change})
-    assert "edited" not in piece(gid)
+    assert edited() == []
 
 
 def test_gear_page_lists_every_piece_and_says_which_need_a_look(gear):
@@ -85,3 +89,12 @@ def test_gear_page_lists_every_piece_and_says_which_need_a_look(gear):
     scanner.edit_gear(gid, values)
     row = next(i for i in state.gear()["items"] if i["ingameId"] == gid)
     assert row["edited"] and not row["look"] and row["setName"] == "HitSet"
+
+
+def test_a_correction_in_our_own_gear_txt_is_not_marked_after_importing_it(gear):
+    _, gid, values = gear
+    scanner.edit_gear(gid, values)
+    ours = scanner.fribbels_gear(scanner.load_scan())
+    assert not any("edited" in d for d in ours["items"])
+    scanner.import_fribbels_export(ours)
+    assert piece(gid)["level"] == 88 and edited() == []

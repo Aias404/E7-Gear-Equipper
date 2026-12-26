@@ -20,7 +20,10 @@ const gearId = (item) => item.ingameId || item.id;
 async function loadGear(key) {
   gearTab.busy = true;
   gearTab.key = key;
-  try { Object.assign(gearTab, await call("/api/gear"), { error: "" }); } catch (e) { gearTab.error = e.message; }
+  try { Object.assign(gearTab, await call("/api/gear"), { error: "" }); } catch (e) {
+    gearTab.error = e.message;
+    setTimeout(() => { gearTab.key = ""; }, 4000); // the next refresh tries again
+  }
   gearTab.busy = false;
   if (state.route.page === "gear") render();
 }
@@ -31,7 +34,7 @@ function gearFits(i) {
     && Object.entries(f.min).every(([k, least]) => gearValue(i, k) >= least)
     && (!f.worn || (f.worn === "worn") === Boolean(i.wornBy)) && (!f.look || i.look) && (!f.edited || i.edited);
 }
-const gearLine = (s) => `<span>${picture("stat", MAIN_PIC[s.type])}${esc((MAIN_LABEL[s.type] || "").replace(/ %| \(flat\)/, ""))}</span><b>${s.value ? `${s.value}${s.type.endsWith("Percent") ? "%" : ""}` : `<span class="warn">?</span>`}</b>`;
+const gearLine = (s) => `<span>${picture("stat", MAIN_PIC[s.type])}${esc((MAIN_LABEL[s.type] || "").replace(/ %| \(flat\)/, ""))}</span><b>${s.value ? `${esc(s.value)}${s.type.endsWith("Percent") ? "%" : ""}` : `<span class="warn">?</span>`}</b>`;
 
 function gearCard(i, wearers) {
   const hero = wearers.get(i.wornBy), by = gearTab.sort.by;
@@ -43,22 +46,20 @@ function gearCard(i, wearers) {
     <div class="piece-score ${by === "score" ? "by" : ""}"><span>Score</span>${scoreOf(i)}</div></article>`;
 }
 
-function gearForm(i, wearers) {
+function gearForm(i) {
   const options = (list, chosen, name = (v) => v, none = "") => `${none || !list.includes(chosen) ? `<option value="">${none || "Choose…"}</option>` : ""}${list.map((v) => `<option value="${v}" ${v === chosen ? "selected" : ""}>${esc(name(v))}</option>`).join("")}`;
-  const number = (name, value, min, max, label) => `<input type="number" name="${name}" value="${value || ""}" min="${min}" max="${max}" step="1" aria-label="${label}" class="${value || !name.match(/^(level|main)/) ? "" : "ask"}">`;
-  const mains = LONE_MAIN[i.gear] || MAINS[i.gear], hero = wearers.get(i.wornBy);
-  const planned = state.overview.heroes.find((h) => h.slots.some((s) => s.item && gearId(s.item) === gearId(i)));
-  const link = (h) => `<a href="#/hero/${encodeURIComponent(h.key)}">${esc(h.displayName)}</a>`;
+  const number = (name, value, min, max, label) => `<input type="number" name="${name}" value="${esc(value || "")}" min="${min}" max="${max}" step="1" aria-label="${label}" class="${value || !name.match(/^(level|main)/) ? "" : "ask"}">`;
+  const mains = LONE_MAIN[i.gear] || MAINS[i.gear];
   const sub = (n) => { const s = i.stats[n] || {}; return `<div class="gear-stat"><select name="type${n}" aria-label="Substat ${n + 1}">${options(Object.keys(MAIN_LABEL), s.type, (k) => MAIN_LABEL[k], "None")}</select>
     ${number(`value${n}`, s.value, 1, 9999, `Value of substat ${n + 1}`)}${number(`rolls${n}`, s.rolls, 1, 6, `Rolls of substat ${n + 1}`)}
     <input type="checkbox" name="mod${n}" ${s.modified ? "checked" : ""} aria-label="Substat ${n + 1} was changed with a Modification"></div>`; };
   return `<form id="gearForm" data-id="${esc(gearId(i))}">
     <div class="gear-head">${tile(i)}<div><h2>${esc(i.set)} ${esc(i.gear.toLowerCase())}</h2>${i.look ? `<span class="warn">Something is missing here</span>` : i.edited ? `<span class="muted">Changed by you</span>` : ""}</div>
       <span class="gear-score" title="The game's Equipment Score"><b>${i.score}</b>score</span><button type="button" id="gearClose" class="link" aria-label="Close this piece" title="Close without saving (Esc)">✕</button></div>
-    <p class="muted">${hero ? `Worn by ${link(hero)}` : i.storage ? "In storage" : "Worn by nobody"}${planned ? ` · planned for ${link(planned)}` : ""}</p>
+    <p id="gearOwner" class="muted"></p>
     <fieldset ${gearTab.canEdit ? "" : "disabled"}>
     <div class="gear-fields"><label>Set<select name="set">${options(ALL_SETS, i.setName, setName)}</select></label><label>Rank<select name="rank">${options(GEAR_RANKS, i.rank)}</select></label>
-      <label>Level${number("level", i.level, 1, 100, "Level")}</label><label>Enhance<input type="number" name="enhance" value="${i.enhance}" min="0" max="15" step="1"></label></div>
+      <label>Level${number("level", i.level, 1, 100, "Level")}</label><label>Enhance<input type="number" name="enhance" value="${esc(i.enhance)}" min="0" max="15" step="1"></label></div>
     <div class="gear-stat head"><span>Main stat</span><span>Value</span></div>
     <div class="gear-stat"><select name="mainType" aria-label="Main stat">${options(mains, i.mainStat.type, (k) => MAIN_LABEL[k])}</select>${number("mainValue", i.mainStat.value, 1, 9999, "Value of the main stat")}</div>
     <div class="gear-stat head"><span>Substats</span><span>Value</span><span title="How often the game put points in it, the first time included">Rolls</span><span title="Changed in the game with a Modification">Mod</span></div>
@@ -66,6 +67,12 @@ function gearForm(i, wearers) {
     ${gearTab.canEdit ? `<p id="gearError" class="warn" role="alert"></p><div class="buttons"><button type="submit" class="primary" title="The searches, Equip and the export to Fribbels use these values from now on">Save</button>
       ${i.edited ? `<button type="button" id="gearReset" title="Forget your changes to this piece">Back to the game's values</button>` : ""}<span id="gearSaved" class="muted" role="status">${gearTab.saved === gearId(i) ? "Saved" : ""}</span></div>
       <p class="muted">This only changes the app, not the game. Your values stay until a gear load shows that this piece changed in the game.</p>` : `<p class="muted">Load your gear from the game to change values.</p>`}</fieldset></form>`;
+}
+
+function gearOwner(i, wearers) { // apart from the form: a redraw of that would lose what was typed
+  const hero = wearers.get(i.wornBy), planned = state.overview.heroes.find((h) => h.slots.some((s) => s.item && gearId(s.item) === gearId(i)));
+  const link = (h) => `<a href="#/hero/${encodeURIComponent(h.key)}">${esc(h.displayName)}</a>`;
+  return `${hero ? `Worn by ${link(hero)}` : i.storage ? "In storage" : "Worn by nobody"}${planned ? ` · planned for ${link(planned)}` : ""}`;
 }
 
 function renderGear() {
@@ -98,9 +105,11 @@ function renderGear() {
     <span class="progress"><b>${list.length.toLocaleString("en-US")}</b> piece${list.length === 1 ? "" : "s"}</span>${gearTab.error ? `<span class="warn">${esc(gearTab.error)}</span>` : ""}`);
   put($("gearList"), list.length ? `<div class="gear-cards">${list.slice(0, gearTab.cards).map((i) => gearCard(i, wearers)).join("")}</div>`
     : `<p class="muted">${all.length ? "No gear like that." : "No gear yet: load it on the <a href='#/sync'>Sync</a> page."}</p>`);
+  if (gearTab.top) { gearTab.top = false; $("gearList").scrollTop = 0; }
   if (picked) {
     if (gearEdit.parentElement !== $("gearSlot")) $("gearSlot").append(gearEdit);
-    put(gearEdit, gearForm(picked, wearers));
+    put(gearEdit, gearForm(picked));
+    put($("gearOwner"), gearOwner(picked, wearers));
   } else { gearEdit.remove(); put(gearEdit, ""); }
   if (focus && !focus.isConnected && mark) document.querySelector(`#gearPage [${mark.name}="${CSS.escape(mark.value)}"]`)?.focus({ preventScroll: true });
   else if (focus && focus !== document.activeElement && gearEdit.contains(focus)) focus.focus({ preventScroll: true });
@@ -112,7 +121,7 @@ function pickGear(id) {
   if (id) { gearEdit.scrollIntoView({ block: "nearest" }); gearEdit.focus({ preventScroll: true }); }
   else document.querySelector(`#gearList [data-gear="${CSS.escape(old)}"]`)?.focus();
 }
-function filterGear() { Object.assign(gearTab, { cards: GEAR_CARDS, pick: null }); renderGear(); $("gearList").scrollTop = 0; }
+function filterGear() { Object.assign(gearTab, { cards: GEAR_CARDS, pick: null, top: true }); render(); } // render waits while the mouse button is down
 
 async function saveGear(ingameId, values) {
   const buttons = $("gearForm").querySelectorAll("button");

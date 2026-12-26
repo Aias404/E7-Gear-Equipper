@@ -332,11 +332,11 @@ class AppState:
         scan = scanner.load_scan()
         save = None if scan else self.save()
         gear = [d for d in scan["items"] if isinstance(d, dict)] if scan else [i.raw for i in save.items] if save else []
-        out = []
+        out, edited = [], set(scan.get("edited", [])) if scan else set()
         for d in gear:
             item = Item.from_json(d)
             out.append({**item_summary(item), "setName": item.set, "mainStat": item.main, "stats": item.substats,
-                        "wornBy": item.ingame_equipped_id, "storage": item.storage, "edited": bool(d.get("edited")),
+                        "wornBy": item.ingame_equipped_id, "storage": item.storage, "edited": item.ingame_id in edited,
                         "look": edits.needs_a_look(d)})
         return {"items": out, "canEdit": bool(scan)}
 

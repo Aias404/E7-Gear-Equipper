@@ -25,15 +25,18 @@ def load() -> dict:
 
 
 def lay_over(scan: dict) -> dict:
-    """The scan with the corrections that still apply; a corrected piece has `edited`."""
+    """The scan with the corrections that still apply; `edited` has the in-game IDs of those pieces."""
     edits = load()
     if not edits:
         return scan
-    items = []
+    items, edited = [], []
     for item in scan["items"]:
         edit = edits.get(str(item.get("ingameId"))) if isinstance(item, dict) else None
-        items.append({**item, **edit["values"], "edited": True} if edit and edit["was"] == _values(item) else item)
-    return {**scan, "items": items}
+        if edit and edit["was"] == _values(item):
+            edited.append(str(item["ingameId"]))
+            item = {**item, **edit["values"]}
+        items.append(item)
+    return {**scan, "items": items, "edited": edited}
 
 
 def put(scan: dict, ingame_id: str, values: dict | None) -> None:

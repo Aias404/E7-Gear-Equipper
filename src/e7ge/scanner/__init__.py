@@ -118,7 +118,8 @@ def import_fribbels_export(data: dict) -> dict:
     result = convert_fribbels_export(data)
     if not result["items"]:
         raise ValueError("No scanned gear found in that file (items need an in-game ID).")
-    return save_scan(result, "Fribbels gear.txt")
+    with scan_lock:
+        return save_scan(result, "Fribbels gear.txt")
 
 
 class ScanSession:
@@ -196,7 +197,8 @@ class ScanSession:
             self._finish(ERROR, "Traffic was captured but no gear was found. Try again: close Epic Seven, "
                                 "start the scan, then open the game and load into the lobby.")
             return
-        save_scan(result, "scanner")
+        with scan_lock:
+            save_scan(result, "scanner")
         self._finish(DONE, f"Found {len(result['items'])} items and {len(result['heroes'])} heroes.")
         if self.on_done:
             self.on_done()
