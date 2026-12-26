@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 from e7ge import gamedata, gearscore, moves as build_moves, setups
 from e7ge.locator import Locator
 from e7ge.save import Hero, Item, Save
-from e7ge.stats import GEAR_SLOTS, format_stat, set_label, stat_label
+from e7ge.stats import REFORGE_GAIN, GEAR_SLOTS, format_stat, set_label, stat_label
 
 EQUIPPED = "equipped"  # the hero already wears it in game
 ON_OTHER_HERO = "on_other_hero"
@@ -182,14 +182,23 @@ def _locate(entry: dict, location) -> None:
                              "index": location.index, "total": location.total}
 
 
+def _new_value(item: Item, old: dict, swap: dict):
+    """The value a planned modification counts on, on the piece as it is now: reforging it since raises that too.
+    None: chosen before the app kept the value."""
+    value = swap.get("value")
+    if not value or item.level != 90 or swap.get("level") == 90:
+        return value
+    return value + REFORGE_GAIN[swap["to"]][min(max(int(old.get("rolls") or 1), 1), 6)]
+
+
 def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     """The substat modification the item's build counts on (chosen under Find a build), until the gear load shows it."""
     old = next((s for s in item.substats if swap and s.get("type") == swap["from"]), None)
     again = old is not None and swap["to"] == swap["from"]  # rolled again for a higher value
     if old is None or not again and any(s.get("type") == swap["to"] for s in item.substats):
         return None
-    if swap.get("value"):
-        to = format_stat(swap["to"], swap["value"])
+    if value := _new_value(item, old, swap):
+        to = format_stat(swap["to"], value)
     else:  # chosen before the app kept the value: what the gem can give
         to = ("higher " if again else "") + stat_label(swap["to"])
         try:
@@ -202,19 +211,20 @@ def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     return {"from": format_stat(old["type"], old.get("value")), "to": to}
 
 
-def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict) -> dict:
-    """What the planned substat modifications still change in the build's stats (hero stat -> difference)."""
+def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict, reforged: bool) -> dict:
+    """What the planned substat modifications still change in the build's stats (hero stat -> difference).
+    `reforged`: the stats shown count the gear as reforged."""
     def done(item):
         swap = mods.get(item.ingame_id) or {}
         n = next((n for n, s in enumerate(item.substats) if s.get("type") == swap.get("from")), None)
         if n is None or not swap.get("value"):
             return item
         from e7ge import optimizer
-        return optimizer.swapped(item, (n, swap["to"], swap["value"]))
+        return optimizer.swapped(item, (n, swap["to"], _new_value(item, item.substats[n], swap)))
 
-    if not (now := _own_stats(hero, info, items)):
+    if not (now := _own_stats(hero, info, items, reforged)):
         return {}
-    then = _own_stats(hero, info, [done(i) for i in items])
+    then = _own_stats(hero, info, [done(i) for i in items], reforged)
     return {k: then[k] - v for k, v in now.items() if then[k] != v}
 
 
@@ -259,14 +269,18 @@ def _build_score(stats: dict, hero: Hero, items: list[Item]) -> dict:
     return {"points": dict(zip(optimizer.STATS, points)), "priority": last.priority if last else {}}
 
 
+def _counts_reforged(hero: Hero, info: dict, planned: list[Item]) -> bool:
+    """Whether Fribbels' stats for the build count its gear as reforged: he doesn't say so."""
+    his = hero.stats
+    return bool(his) and any(abs(v - (his.get(k) or 0)) > 1 for k, v in _own_stats(hero, info, planned).items()) \
+        and all(abs(v - (his.get(k) or 0)) <= 1 for k, v in _own_stats(hero, info, planned, reforge=True).items())
+
+
 def _worn_stats(hero: Hero, info: dict, worn: list[Item], planned: list[Item]) -> dict:
     """The stats with the gear the hero wears now, to compare with the planned build's. Fribbels' stats can count
     gear as reforged without saying so: then the worn gear counts as reforged too, or the reforging would show up
     as a difference between the two builds."""
-    his = hero.stats
-    reforged = bool(his) and any(abs(v - (his.get(k) or 0)) > 1 for k, v in _own_stats(hero, info, planned).items()) \
-        and all(abs(v - (his.get(k) or 0)) <= 1 for k, v in _own_stats(hero, info, planned, reforge=True).items())
-    return _own_stats(hero, info, worn, reforged, least=1)
+    return _own_stats(hero, info, worn, _counts_reforged(hero, info, planned), least=1)
 
 
 def build_overview(save: Save | None = None, scan: dict | None = None, settings: dict | None = None) -> dict:
@@ -421,7 +435,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "ratings": _ratings(hero, info, stats, list(targets[hero.id].values())) if hero else {},
             "buildScore": _build_score(stats, hero, planned_items) if hero else {},
             # `stats` are with the gear as it is now; this comes on top once it's modified.
-            "modGain": _mod_gain(hero, info, planned_items, settings.get("mods") or {}) if any(s.get("swap") for s in slots) else {},
+            "modGain": _mod_gain(hero, info, planned_items, settings.get("mods") or {},
+                                  _counts_reforged(hero, info, list(targets[hero.id].values()))) if any(s.get("swap") for s in slots) else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             # Only while something planned isn't on yet.
             "wornStats": _worn_stats(hero, info, list(worn[uid].values()), list(targets[hero.id].values()))

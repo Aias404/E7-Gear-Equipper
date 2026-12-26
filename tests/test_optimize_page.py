@@ -192,6 +192,39 @@ def test_a_substat_rolled_again_for_a_higher_value(app):
     assert note(app("/api/settings", again)[1]) == []
 
 
+def test_a_piece_reforged_before_it_is_modified(app):
+    data = account()
+    for i in data["items"]:
+        i["level"] = 85
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    form = asdict(opt.Request(sort="hp", mods=1, gem="high", mod_to=["Health"], mod_from=["Speed"], keep_current=True))
+
+    def search():
+        got = app("/api/optimize", {"heroId": "kise", "form": form})[1]
+        build = next(b for b in got["builds"] if b["mods"] and set(b["items"]) == set(got["current"]["items"]))
+        return got, build, {got["items"][i]["ingameId"]: m for i, m in build["mods"].items()}
+
+    def planned():
+        kise = hero(app("/api/settings", {})[1], "kise")
+        return [s["swap"]["to"] for s in kise["slots"] if s.get("swap")], kise["modGain"]
+    got, build, mods = search()
+    app("/api/settings", {"keep": {"heroId": "kise", "gear": chosen(got), "mods": mods}})
+    text, gain = planned()
+    assert text == ["Health 203"]
+
+    unit = opt.Unit(STATUS, {})
+    his = opt.build_stats(unit, [i for i in parse_save(data).items if i.equipped_by_id == "kise"])
+    data["heroes"][1].update({k: his[k] for k in opt.STATS})  # Fribbels' stats, which count the gear as reforged
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    text, more = planned()
+    assert text == ["Health 203"] and more["hp"] == build["stats"]["hp"] - his["hp"] > gain["hp"]
+
+    for i in data["items"]:
+        i["level"] = 90
+    scanner.save_scan({"heroes": [], "items": data["items"]}, "scanner")
+    assert planned()[0] == ["Health 259"] and set(search()[2]) == set(mods)  # what a new search says now
+
+
 def test_several_heroes_with_modifications(app):
     form = asdict(opt.Request(sort="hp", mods=1, mod_keep=["HealthPercent"], lower_ranked_only=True))
     rows, _ = several(app, {"kise": form, "aki": form})

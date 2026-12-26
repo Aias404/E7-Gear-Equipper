@@ -1539,7 +1539,7 @@ def _make_handler(state: AppState):
                 if (value := m.get("value")) is not None:  # a page still open from before there was one sends none
                     if not isinstance(value, (int, float)) or not 0 < value < 10000:
                         raise ValueError("The new substat's value isn't a number the game can give.")
-                    planned[i]["value"] = value
+                    planned[i] |= {"value": value, "level": ids[i].get("level")}  # reforged since: overview.py adds what that gives
                 if m["from"] == m["to"]:
                     was = next((s.get("value") for s in ids[i].get("substats") or [] if s.get("type") == m["to"]), None)
                     planned[i]["was"] = was
