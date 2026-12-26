@@ -183,6 +183,14 @@ def test_changing_the_plan_from_the_phone(server, allowed_phone):
     assert change(undoPlan=shown) == 422  # the phone was behind: that would bring the hero back instead
     assert change(undoPlan=json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])["undoPlan"]) == 200
     assert change(undoPlan=shown) == 200 and [h.id for h in state.plan().heroes] == order
+    change(rank={"heroId": last, "rank": 1})
+    shown = json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])
+    shown = {k: shown[k] for k in ("undoPlan", "planAt")}
+    with state.edit() as plan:
+        plan.rank(last, 2)
+        plan.last["what"] = shown["undoPlan"]  # the same words, another change
+    assert change(**shown) == 422
+    assert state.undo_plan() is None and change(**shown) == 200 and [h.id for h in state.plan().heroes] == order
     now = state.plan()
     for wrong in ({}, {"chibi": {"on": True}}, {"rank": {"heroId": last}}, {"rank": {"heroId": last, "rank": "1"}}, {"rank": 1},
                   {"undoPlan": "Something else"}, {"keep": {"heroId": last, "gear": {}}}, {"move": {"fromHeroId": "gone"}}):
@@ -208,7 +216,7 @@ def test_undoing_an_unreadable_plan_from_the_phone(server, allowed_phone):
 def test_a_missing_file_shows_no_path(server, allowed_phone, monkeypatch):
     base, state = server
 
-    def gone(what):
+    def gone(*_):
         raise FileNotFoundError(2, "No such file or directory", "C:\\Users\\me\\x.json.gz")
     monkeypatch.setattr(state, "undo_plan", gone)
     status, answer = ask(base, "/api/optimize/plan", PHONE, {"undoPlan": "x"})

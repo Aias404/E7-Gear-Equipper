@@ -155,10 +155,14 @@ class AppState:
             last = {"what": "What made the plan unreadable"}
         return last["what"] if plans.can_undo() else None
 
-    def undo_plan(self, what: str | None = None) -> None:
-        """`what`: the change the phone showed, which doesn't look again all the time. Another one by now isn't undone."""
+    def _undoes_at(self) -> float | None:
+        """When that change was made: two in a row can have the same words."""
+        return (self._plan and self._plan.last or {}).get("at")
+
+    def undo_plan(self, what: str | None = None, at: float | None = None) -> None:
+        """`what` and `at`: the change the phone showed, which doesn't look again all the time. Another one by now isn't undone."""
         with self._plan_lock:
-            if what is not None and what != self._undoes():
+            if what is not None and what != self._undoes() or at is not None and at != self._undoes_at():
                 raise ValueError("Your plan changed meanwhile, so nothing was undone. Look again what Undo would undo.")
             self._plan = plans.undo()
 
@@ -375,8 +379,7 @@ class AppState:
     def optimize_heroes(self) -> dict:
         """What the phone needs of the overview to plan builds: every hero, who wears what, and what can be undone."""
         ov = self.overview()
-        last = self._plan and self._plan.last or {}  # its time: two changes in a row can have the same `undoPlan`
-        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "planAt": last.get("at"),
+        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "planAt": self._undoes_at(),
                 "planError": ov["planError"], "heroes": [
             {**{k: h[k] for k in ("key", "heroId", "unitId", "name", "displayName", "rank", "element", "iconCode", "skills", "setup",
                                   "searched", "wearing", "removed")},
@@ -1155,7 +1158,7 @@ def _make_handler(state: AppState):
                     body = self._body_json()
                     try:
                         if "undoPlan" in body:
-                            state.undo_plan(str(body["undoPlan"]))
+                            state.undo_plan(str(body["undoPlan"]), body.get("planAt"))
                         elif change := {k: v for k, v in body.items() if k in remote.PLAN}:
                             self._update_settings(change)
                         else:
