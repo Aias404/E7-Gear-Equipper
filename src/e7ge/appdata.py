@@ -25,6 +25,11 @@ def data_dir() -> Path:
     return base
 
 
+def clean_path(text: str) -> Path:
+    """Accept what Windows' 'Copy as path' gives: quotes around it."""
+    return Path(str(text).strip().strip('"').strip("'")).expanduser()
+
+
 def read_json(name: str, default=None):
     path = data_dir() / name
     try:
@@ -78,7 +83,6 @@ SETTINGS_FILE = "settings.json"
 def load_settings() -> dict:
     s = read_json(SETTINGS_FILE, {}) or {}
     s.setdefault("nicknames", {})  # in-game unit ID -> nickname
-    s.setdefault("links", {})  # optimizer hero ID -> in-game unit ID
     return s
 
 

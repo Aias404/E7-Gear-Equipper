@@ -8,12 +8,11 @@ import sys
 import threading
 import time
 import webbrowser
-from pathlib import Path
 
 from e7ge import __version__
-from e7ge import appdata, scanner
-from e7ge.overview import EQUIPPED, IN_INVENTORY, IN_STORAGE, MISSING, NOT_SCANNED, ON_OTHER_HERO, build_overview
-from e7ge.save import default_save_path, load_save
+from e7ge import appdata
+from e7ge.overview import EQUIPPED, IN_INVENTORY, IN_STORAGE, MISSING, NOT_SCANNED, ON_OTHER_HERO
+from e7ge.save import default_save_path
 
 STATUS_TEXT = {
     EQUIPPED: "already equipped",
@@ -25,10 +24,6 @@ STATUS_TEXT = {
 }
 
 
-def _save_path(arg: str | None) -> Path:
-    return Path(arg).expanduser() if arg else default_save_path()
-
-
 def cmd_serve(args) -> int:
     from e7ge import desktop
     from e7ge.scanner.auto import AutoScanner
@@ -36,13 +31,12 @@ def cmd_serve(args) -> int:
     from e7ge import boot
     from e7ge.update import Updater
 
-    path = _save_path(args.save)
     auto = AutoScanner()
     updater = Updater()
     restarted = bool(os.environ.get("E7GE_RESTART"))
     from e7ge import cursor
     try:
-        server = _start_server(path, args.port, auto, updater)
+        server = _start_server(default_save_path(), args.port, auto, updater)
     except OSError:  # the port is taken: most likely the app is already open
         if desktop.bring_forward():
             boot.started()  # this start ran the update far enough; else the next start marks it bad
@@ -68,7 +62,6 @@ def cmd_serve(args) -> int:
             updater.stop()
         return 0
     print(f"E7 Gear Equipper {__version__} running at {url}")
-    print(f"Save file: {path}{'' if path.is_file() else '  (not found - pick one in the page)'}")
     if not args.browser and not args.no_browser and sys.platform == "win32":
         print("Tip: install pywebview to get the app in its own window: py -3.15 -m pip install pywebview")
     print("Press Ctrl+C to stop.")
@@ -95,14 +88,14 @@ def cmd_serve(args) -> int:
     return 0
 
 
-def _start_server(path, port, auto, updater):
+def _start_server(save_path, port, auto, updater):
     """make_server; after an update restart, wait for the old app to free the port."""
     from e7ge.server import make_server
 
     deadline = time.monotonic() + (20 if os.environ.pop("E7GE_RESTART", None) else 0)
     while True:
         try:
-            return make_server(path, port=port, auto=auto, updater=updater)
+            return make_server(save_path, port=port, auto=auto, updater=updater)
         except OSError:
             if time.monotonic() >= deadline:
                 raise
@@ -159,13 +152,12 @@ def cmd_selftest(args) -> int:
 
 
 def cmd_list(args) -> int:
-    path = _save_path(args.save)
-    try:
-        save = load_save(path)
-    except FileNotFoundError:
-        print(f"Save file not found: {path}. Pass --save PATH.", file=sys.stderr)
+    from e7ge.server import AppState
+
+    overview = AppState(default_save_path()).overview()
+    if overview["planError"]:
+        print(overview["planError"], file=sys.stderr)
         return 1
-    overview = build_overview(save, None if args.no_scan else scanner.load_scan(), appdata.load_settings())
     heroes = overview["heroes"]
     if args.hero:
         heroes = [h for h in heroes if args.hero.lower() in h["displayName"].lower()]
@@ -364,12 +356,11 @@ def _overlay_report(helper, inp) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="e7ge", description="Show the gear plan from Fribbels' Epic 7 Optimizer.")
+    parser = argparse.ArgumentParser(prog="e7ge", description="Plan, find and equip gear in Epic Seven.")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command")
 
     serve = sub.add_parser("serve", help="open the app window (default; the browser if pywebview isn't installed)")
-    serve.add_argument("--save", help="save file (default: Documents/FribbelsOptimizerSaves/autosave.json)")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--browser", action="store_true", help="open it in your browser instead of its own window")
     serve.add_argument("--no-browser", action="store_true", help="only serve; open nothing")
@@ -377,10 +368,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.set_defaults(func=cmd_serve)
 
     lst = sub.add_parser("list", help="print what to equip in the terminal")
-    lst.add_argument("--save", help="save file (default: Documents/FribbelsOptimizerSaves/autosave.json)")
     lst.add_argument("--hero", help="only heroes whose name contains this")
     lst.add_argument("--all", action="store_true", help="also show heroes and slots that are already done")
-    lst.add_argument("--no-scan", action="store_true", help="ignore the app's own scan, use only the save")
     lst.add_argument("--width", type=int, default=5, help="items per row in the in-game gear list (default 5)")
     lst.set_defaults(func=cmd_list)
 

@@ -32,28 +32,11 @@ def test_serves_page_and_overview(server):
     assert data["heroCount"] == 4
 
 
-def test_reloads_when_file_changes(server):
-    base, path = server
-    data = json.loads(path.read_text())
-    data["heroes"] = data["heroes"][:1]
-    path.write_text(json.dumps(data))
-    import os
-    os.utime(path, (1, 1))
-    assert json.loads(_get(base + "/api/overview")[1])["heroCount"] == 1
-
-
 def _post(base, path, payload):
     req = urllib.request.Request(base + path, data=json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req) as r:
         return json.loads(r.read())
-
-
-def test_missing_file_is_refused(server, tmp_path):
-    base, _ = server
-    with pytest.raises(urllib.error.HTTPError) as e:
-        _post(base, "/api/save-path", {"path": str(tmp_path / "nope.json")})
-    assert e.value.code == 404
 
 
 def test_overview_works_without_any_save(tmp_path):
@@ -62,7 +45,7 @@ def test_overview_works_without_any_save(tmp_path):
     t.start()
     try:
         data = json.loads(_get(f"http://127.0.0.1:{srv.server_address[1]}/api/overview")[1])
-        assert data["heroes"] == [] and "not found" in data["saveError"]
+        assert data["heroes"] == [] and data["planError"] is None
     finally:
         srv.shutdown()
         srv.server_close()
@@ -128,17 +111,17 @@ def test_icons_are_downloaded_once_and_cached(server, monkeypatch):
             urllib.request.urlopen(base + bad)
 
 
-def test_upload_and_cross_origin_refused(server, save_dict):
+def test_importing_a_fribbels_save_and_cross_origin_refused(server, save_dict):
     base, _ = server
-    body = json.dumps(save_dict).encode()
-    req = urllib.request.Request(base + "/api/upload", data=body, method="POST",
-                                 headers={"Content-Type": "application/json", "X-File-Name": "x.json"})
-    assert json.loads(urllib.request.urlopen(req).read())["savePath"] == "x.json (uploaded)"
-    bad = urllib.request.Request(base + "/api/upload", data=body, method="POST",
-                                 headers={"Origin": "http://evil.example"})
-    with pytest.raises(urllib.error.HTTPError) as e:
-        urllib.request.urlopen(bad)
-    assert e.value.code == 403
+    _post(base, "/api/settings", {"rank": {"heroId": "hero-kise", "rank": 1}})
+    save = save_dict | {"heroes": save_dict["heroes"][:2]}
+    ov = _post(base, "/api/plan/import", save)
+    assert [h["heroId"] for h in ov["heroes"]] == ["hero-ruele", "hero-tama"] and "imported" in ov["undoPlan"]
+    assert _post(base, "/api/settings", {"undoPlan": True})["heroCount"] == 4
+    for data, headers, code in (({"items": [], "heroes": []}, {}, 422), ({"x": 1}, {}, 422), (save, {"Origin": "http://evil.example"}, 403)):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(urllib.request.Request(base + "/api/plan/import", json.dumps(data).encode(), headers, method="POST"))
+        assert e.value.code == code
 
 
 def test_other_host_refused(server):
@@ -147,7 +130,7 @@ def test_other_host_refused(server):
     port = base.rsplit(":", 1)[1]
     assert _get(base.replace("127.0.0.1", "localhost") + "/api/overview")[0] == 200
     for req in (urllib.request.Request(base + "/api/overview", headers={"Host": f"evil.example:{port}"}),
-                urllib.request.Request(base + "/api/save-path", data=b"{}", method="POST",
+                urllib.request.Request(base + "/api/plan/import", data=b"{}", method="POST",
                                        headers={"Host": f"evil.example:{port}",
                                                 "Origin": f"http://evil.example:{port}"})):
         with pytest.raises(urllib.error.HTTPError) as e:
@@ -162,113 +145,32 @@ def test_no_path_traversal(server):
     assert e.value.code == 404
 
 
-def test_move_export_and_open_fribbels(server, tmp_path, monkeypatch):
-    base, save_path = server
+def test_moving_a_build(server, save_dict):
+    base, _ = server
+    planned = lambda ov, name: [s["item"]["id"] for h in ov["heroes"] if h["name"] == name for s in h["slots"] if s["item"]]  # noqa: E731
+    before = json.loads(_get(base + "/api/overview")[1])
     ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toHeroId": "hero-kise"}})
-    assert ov["moveCount"] == 1
-    assert next(h for h in ov["heroes"] if h["name"] == "Kise")["movedFrom"] == "Ruele of Light"
-    assert {o["name"] for o in ov["optimizerHeroes"]} >= {"Kise", "Ruele of Light"}
-    res = _post(base, "/api/export/fribbels-save", {})
-    exported = json.loads(open(res["path"], encoding="utf-8").read())
-    assert _post(base, "/api/export/fribbels-save", {})["path"] == res["path"]  # replaced, not a new file
-    assert res["path"].endswith("e7ge-export.json")
-    assert res["moves"] == 1 and str(save_path.parent) in res["path"]
-    assert any(i.get("equippedById") == "hero-kise" and i["id"] == "uuid-2" for i in exported["items"])
-    ov = _post(base, "/api/settings", {"undoMove": {"heroId": "hero-kise"}})
-    assert ov["moveCount"] == 0
-    with pytest.raises(urllib.error.HTTPError) as e:
-        _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toHeroId": "nobody"}})
-    assert e.value.code == 422
+    assert ov["targetHeroId"] == "hero-kise" and planned(ov, "Kise") == planned(before, "Ruele of Light") and planned(ov, "Ruele of Light") == []
+    armor = next(s for h in ov["heroes"] if h["name"] == "Kise" for s in h["slots"] if s["slot"] == "Armor")
+    assert armor["status"] == "on_other_hero" and armor["currentOwner"] == "Tamarinne"  # who wears it in the game still
+    for wrong in ({"fromHeroId": "hero-kise", "toHeroId": "nobody"}, {"fromHeroId": "hero-empty", "toHeroId": "hero-tama"},
+                  {"fromHeroId": "hero-kise", "toHeroId": "hero-kise"}, {"fromHeroId": "hero-kise", "toNewHeroName": "Not A Hero"}):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _post(base, "/api/settings", {"move": wrong})
+        assert e.value.code == 422
+    ov = _post(base, "/api/settings", {"undoPlan": True})
+    assert planned(ov, "Kise") == planned(before, "Kise") and ov["undoPlan"] is None
 
-    from e7ge import appdata, fribbels
-    started = []
-    monkeypatch.setattr(fribbels, "launch", lambda exe: started.append(exe))
-    monkeypatch.setattr(fribbels, "default_locations", lambda: [tmp_path / "nowhere" / fribbels.EXE_NAME])
-    with pytest.raises(urllib.error.HTTPError) as e:
-        _post(base, "/api/fribbels/open", {})
-    assert e.value.code == 404 and json.loads(e.value.read())["needsPath"] is True
-    exe = tmp_path / "Fribbels" / fribbels.EXE_NAME
-    exe.parent.mkdir()
-    exe.write_bytes(b"MZ")
-    with pytest.raises(urllib.error.HTTPError):
-        _post(base, "/api/fribbels/open", {"path": str(tmp_path / "Fribbels" / "notes.txt")})
-    assert _post(base, "/api/fribbels/open", {"path": f'"{exe}"'})["started"] == str(exe)  # quotes from 'Copy as path'
-    assert appdata.load_settings()["fribbelsExe"] == str(exe)
-    assert _post(base, "/api/fribbels/open", {})["started"] == str(exe)  # remembered
-    assert _post(base, "/api/fribbels/path", {"path": ""})["fribbelsExe"] is None  # empty: the default folder again
-    assert len(started) == 2
-
-
-def test_move_to_hero_missing_from_fribbels_creates_it(server, save_dict):
-    base, save_path = server
-    items = [i for i in save_dict["items"] if i.get("ingameId")]
-    _post(base, "/api/scan/import", {"items": items, "heroes": [
+    # To a hero that isn't in the plan yet: one of two copies in the game.
+    _post(base, "/api/scan/import", {"items": [i for i in save_dict["items"] if i.get("ingameId")], "heroes": [
         {"id": "1001", "name": "Ruele of Light"}, {"id": "2001", "name": "Aki"}, {"id": "2002", "name": "Aki"}]})
     names = [h["name"] for h in json.loads(_get(base + "/api/gamedata/heroes")[1])]
     assert "Aki" in names and names == sorted(names, key=str.lower)
-
     ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toUnitId": "2001"}})
-    aki1 = next(h for h in ov["heroes"] if h["unitId"] == "2001")
-    assert aki1["createdHere"] and aki1["movedFrom"] == "Ruele of Light" and aki1["assigned"] == 5
-    assert next(h for h in ov["heroes"] if h["unitId"] == "2002")["heroId"] is None  # the other Aki untouched
-    with pytest.raises(urllib.error.HTTPError) as e:
-        _post(base, "/api/settings", {"move": {"fromHeroId": "hero-kise", "toNewHeroName": "Not A Hero"}})
-    assert e.value.code == 422
-
-    exported = json.loads(open(_post(base, "/api/export/fribbels-save", {})["path"], encoding="utf-8").read())
-    new = next(h for h in exported["heroes"] if h["id"] == aki1["heroId"])
-    assert new["name"] == "Aki" and new["stars"] == 6 and new["rarity"] == 5 and new["builds"] == []
-    assert new["equipment"]["Helmet"]["id"] == "uuid-2"
-
-    # Fribbels loads the export and autosaves: the created hero and the move are done.
-    save_path.write_text(json.dumps(exported))
-    import os
-    os.utime(save_path, (5, 5))
-    ov = json.loads(_get(base + "/api/overview")[1])
-    assert ov["moveCount"] == 0
-    aki1 = next(h for h in ov["heroes"] if h["unitId"] == "2001")
-    assert not aki1["createdHere"] and aki1["assigned"] == 5
-
-
-def test_undo_removes_hero_created_for_the_move(server):
-    base, _ = server
-    ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toNewHeroName": "Aki"}})
-    created = next(o for o in ov["optimizerHeroes"] if o["created"])
-    assert created["name"] == "Aki"
-    ov = _post(base, "/api/settings", {"undoMove": {"heroId": created["heroId"]}})
-    assert not any(o["created"] for o in ov["optimizerHeroes"]) and ov["moveCount"] == 0
-
-
-def _write_save(save_path, data, when):
-    import os
-    save_path.write_text(json.dumps(data))
-    os.utime(save_path, (when, when))
-
-
-def test_hero_added_in_fribbels_before_export_is_used_not_copied(server, save_dict):
-    base, save_path = server
-    items = [i for i in save_dict["items"] if i.get("ingameId")]
-    _post(base, "/api/scan/import", {"items": items, "heroes": [
-        {"id": "1001", "name": "Ruele of Light"}, {"id": "2001", "name": "Aki"}]})
-    ov = _post(base, "/api/settings", {"move": {"fromHeroId": "hero-ruele", "toUnitId": "2001"}})
-    assert next(h for h in ov["heroes"] if h["unitId"] == "2001")["createdHere"]
-
-    # The user adds Aki in Fribbels by hand before exporting; Fribbels gives it its own ID.
-    data = json.loads(save_path.read_text())
-    data["heroes"].append({"id": "fribbels-aki", "name": "Aki", "rarity": 5, "stars": 6, "artifactName": "Kept"})
-    _write_save(save_path, data, 5)
-    ov = json.loads(_get(base + "/api/overview")[1])
-    aki = next(h for h in ov["heroes"] if h["unitId"] == "2001")
-    assert aki["heroId"] == "fribbels-aki" and not aki["createdHere"]
-    assert aki["movedFrom"] == "Ruele of Light" and aki["assigned"] == 5 and ov["moveCount"] == 1
-
-    exported = json.loads(open(_post(base, "/api/export/fribbels-save", {})["path"], encoding="utf-8").read())
-    akis = [h for h in exported["heroes"] if h["name"] == "Aki"]
-    assert len(akis) == 1 and akis[0]["id"] == "fribbels-aki" and akis[0]["artifactName"] == "Kept"
-    assert akis[0]["equipment"]["Helmet"]["id"] == "uuid-2"
-
-    _write_save(save_path, exported, 10)
-    assert json.loads(_get(base + "/api/overview")[1])["moveCount"] == 0
+    copies = {h["unitId"]: h for h in ov["heroes"] if h["name"] == "Aki"}
+    assert copies["2001"]["heroId"] == ov["targetHeroId"] and copies["2001"]["assigned"] == 5 and copies["2002"]["heroId"] is None
+    ov = _post(base, "/api/settings", {"undoPlan": True})  # the hero goes with its build
+    assert not any(h["heroId"] for h in ov["heroes"] if h["name"] == "Aki")
 
 
 class _FakeRun:
@@ -386,24 +288,25 @@ def test_a_refused_start_answers_409(server, monkeypatch):
     assert e.value.code == 409 and b"already running" in e.value.read()
 
 
-def test_keep_worn_gear_and_export(server, save_dict):
+def test_keep_worn_gear(server, save_dict):
     from e7ge import scanner
     from e7ge.scanner.convert import convert_response
-    from sample_scan import response_for
+    from sample_scan import raw_item, response_for
     base, _ = server
-    scanner.save_scan(convert_response(response_for(save_dict, {"400": "1001"})), "test")
-    ov = _post(base, "/api/settings", {"keep": {"heroId": "hero-ruele", "unitId": "1001", "slots": ["Helmet"]}})
-    ruele = next(h for h in ov["heroes"] if h["name"] == "Ruele of Light")
-    assert ruele["kept"] == ["Helmet"] and ov["keepCount"] == 1
-    res = _post(base, "/api/export/fribbels-save", {})
-    assert res["kept"] == 1
-    exported = json.loads(open(res["path"], encoding="utf-8").read())
-    assert next(i for i in exported["items"] if i.get("ingameId") == "400")["equippedById"] == "hero-ruele"
-    ov = _post(base, "/api/settings", {"undoKeep": {"heroId": "hero-ruele"}})
-    assert ov["keepCount"] == 0
-    with pytest.raises(urllib.error.HTTPError) as e:
-        _post(base, "/api/settings", {"keep": {"heroId": "hero-ruele", "unitId": "1001", "slots": ["Ring"]}})
-    assert e.value.code == 422
+    boots = raw_item({"ingameId": "9999", "gear": "Boots", "op": [["speed", 45], ["speed", 12]], "name": "New boots"}, owner=1001)
+    tama_weapon = next(i["ingameId"] for i in save_dict["items"] if i["gear"] == "Weapon" and i.get("equippedById") == "hero-tama")
+    scanner.save_scan(convert_response(response_for(save_dict, {"400": "1001", tama_weapon: "1001"}, [boots])), "test")
+    slots = lambda ov, hero: {s["slot"]: s["item"]["ingameId"] for h in ov["heroes"] if h["heroId"] == hero for s in h["slots"] if s["item"]}  # noqa: E731
+    keep = lambda *what: _post(base, "/api/settings", {"keep": {"heroId": "hero-ruele", "unitId": "1001", "slots": list(what) or None}})  # noqa: E731
+    ov = keep("Helmet")
+    assert slots(ov, "hero-ruele")["Helmet"] == "400" and slots(ov, "hero-ruele")["Armor"] == "600"  # only that slot
+    ov = keep()  # everything it wears: also Tamarinne's weapon, and boots that Fribbels never had
+    ruele = slots(ov, "hero-ruele")
+    assert (ruele["Weapon"], ruele["Boots"], ruele["Armor"]) == (tama_weapon, "9999", "600") and "Weapon" not in slots(ov, "hero-tama")
+    for wrong in (["Ring"], ["Helmet"]):  # wears nothing there; is its planned gear
+        with pytest.raises(urllib.error.HTTPError) as e:
+            keep(*wrong)
+        assert e.value.code == 422
 
 
 def test_runs_resize_the_game_first_and_refuse_a_game_too_small_to_read(slow_state, monkeypatch):

@@ -5,8 +5,9 @@ import copy
 import pytest
 import sample_scan
 
-from e7ge import moves, scanner
+from e7ge import plan as plans, scanner
 from e7ge.save import parse_save
+from e7ge.scanner import edits
 from e7ge.scanner.convert import convert_response
 from e7ge.server import AppState
 
@@ -56,14 +57,25 @@ def test_back_to_the_games_values(gear):
     assert piece(gid) == before
 
 
-def test_the_search_and_the_export_use_the_correction(gear, save_dict):
+def test_the_search_uses_the_correction(gear, save_dict):
     _, gid, values = gear
     scanner.edit_gear(gid, values)
     save, scan = parse_save(save_dict), scanner.load_scan()
-    found = next(i for i in moves.current_gear(save, scan)[0].items if i.ingame_id == gid)
+    found = next(i for i in plans.current_gear(save, scan)[0].items if i.ingame_id == gid)
     assert (found.level, found.main["value"], found.set) == (88, 65, "HitSet")
-    out = next(d for d in moves.export_fribbels_save(save, [], scan)["items"] if str(d.get("ingameId")) == gid)
-    assert out["level"] == 88 and out["substats"] == values["substats"]
+
+
+def test_locked_gear(gear, save_dict):
+    """Fribbels' locks come along with the plan; from then on the app has its own."""
+    _, gid, _ = gear
+    first, free = save_dict["items"][0], next(i for i in save_dict["items"] if not i.get("equippedById"))
+    free["locked"] = True
+    plan = plans.carry_over(parse_save(save_dict), {}, scanner.load_scan())
+    assert {d["ingameId"] for d in scanner.load_scan()["items"] if d.get("locked")} == {free["ingameId"]}
+    edits.lock([gid])
+    edits.lock([free["ingameId"]], False)
+    now = {i.ingame_id: i.locked for i in plans.current_gear(plan, scanner.load_scan())[0].items}
+    assert now[gid] and not now[free["ingameId"]] and not now[first["ingameId"]]
 
 
 @pytest.mark.parametrize("change", [
@@ -89,12 +101,3 @@ def test_gear_page_lists_every_piece_and_says_which_need_a_look(gear):
     scanner.edit_gear(gid, values)
     row = next(i for i in state.gear()["items"] if i["ingameId"] == gid)
     assert row["edited"] and not row["look"] and row["setName"] == "HitSet"
-
-
-def test_a_correction_in_our_own_gear_txt_is_not_marked_after_importing_it(gear):
-    _, gid, values = gear
-    scanner.edit_gear(gid, values)
-    ours = scanner.fribbels_gear(scanner.load_scan())
-    assert not any("edited" in d for d in ours["items"])
-    scanner.import_fribbels_export(ours)
-    assert piece(gid)["level"] == 88 and edited() == []

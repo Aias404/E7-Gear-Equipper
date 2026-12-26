@@ -204,10 +204,7 @@ class HeroContext:
     def __init__(self, hero: dict, items: list, unit_names: dict, has_scan: bool):
         self.hero, self.items, self.unit_names, self.has_scan = hero, items, unit_names, has_scan
         self.by_ingame = {i.ingame_id: i for i in items if i.ingame_id}
-        stats = hero.get("stats") or {}
-        # Stats of a moved build are the source hero's, so they are only compared on the hero itself.
-        # All zero: Fribbels hasn't worked them out for this hero.
-        self.plan_stats = None if hero.get("movedFrom") or not any(stats.values()) else stats
+        self.plan_stats = hero.get("stats") or None
 
     def slot_entry(self, slot: str | None) -> dict | None:
         return next((s for s in self.hero["slots"] if s["slot"] == slot), None)
