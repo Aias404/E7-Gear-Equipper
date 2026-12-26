@@ -115,7 +115,7 @@ def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):
     monkeypatch.setattr(state, "overview", lambda: {"dataDir": "C:\\private", "scan": {"itemCount": 1}, "undoPlan": "Aki added", "planError": None, "heroes": [
         {**hero, "slots": [{"current": {"ingameId": "7", "name": "x"}}, {"current": None}]}]})
     assert json.loads(ask(base, "/api/optimize/heroes", PHONE)[1]) == {
-        "loaded": True, "undoPlan": "Aki added", "planError": None, "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
+        "loaded": True, "undoPlan": "Aki added", "planAt": None, "planError": None, "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
     monkeypatch.setattr(state, "optimize", lambda hero_id, form, search, search_id: {"heroId": hero_id, "form": form})
     assert json.loads(ask(base, "/api/optimize", PHONE, {"heroId": "a", "form": None})[1]) == {"heroId": "a", "form": None}
 
@@ -179,6 +179,7 @@ def test_changing_the_plan_from_the_phone(server, allowed_phone):
     assert appdata.load_settings() == before and "1" not in state.plan().links.values()
     shown = json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])["undoPlan"]
     assert change(removeHero={"heroId": first}) == 200 and first not in [h.id for h in state.plan().heroes]
+    assert json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])["planAt"] == state.plan().last["at"]
     assert change(undoPlan=shown) == 422  # the phone was behind: that would bring the hero back instead
     assert change(undoPlan=json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])["undoPlan"]) == 200
     assert change(undoPlan=shown) == 200 and [h.id for h in state.plan().heroes] == order

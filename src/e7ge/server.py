@@ -375,7 +375,9 @@ class AppState:
     def optimize_heroes(self) -> dict:
         """What the phone needs of the overview to plan builds: every hero, who wears what, and what can be undone."""
         ov = self.overview()
-        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "planError": ov["planError"], "heroes": [
+        last = self._plan and self._plan.last or {}  # its time: two changes in a row can have the same `undoPlan`
+        return {"loaded": bool(ov["scan"]), "undoPlan": ov["undoPlan"], "planAt": last.get("at"),
+                "planError": ov["planError"], "heroes": [
             {**{k: h[k] for k in ("key", "heroId", "unitId", "name", "displayName", "rank", "element", "iconCode", "skills", "setup",
                                   "searched", "wearing", "removed")},
              "worn": [s["current"]["ingameId"] for s in h["slots"] if s["current"]]} for h in ov["heroes"]]}
