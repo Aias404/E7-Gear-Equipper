@@ -82,7 +82,7 @@ def adopt_fribbels_copies(save: Save | None, created: list, moves: list, links: 
 def reconcile(save: Save | None, settings: dict) -> bool:
     """Bring the moves and created heroes up to date with Fribbels' save. True if anything changed."""
     from e7ge import setups
-    ours = ("createdHeroes", "moves", "keeps", "setups", "builds", "heroOrder")
+    ours = ("createdHeroes", "removedHeroes", "moves", "keeps", "setups", "builds", "heroOrder")
     if save is None or not any(settings.get(k) for k in ours):
         return False
     before = (settings.get("createdHeroes") or [], settings.get("moves") or [], settings.get("links") or {})
@@ -92,30 +92,63 @@ def reconcile(save: Save | None, settings: dict) -> bool:
     created = valid_created(save, created)
     keeps = [{**k, "heroId": adopted.get(k.get("heroId"), k.get("heroId"))} for k in old[0]]
     by_hero = {n: {adopted.get(h, h): v for h, v in d.items()} for n, d in (("setups", old[1]), ("builds", old[2]))}
-    full = add_created(save, created)
+    removed = settings.get("removedHeroes") or []
+    left = [h for h in removed if any(h == s.id for s in save.heroes)]  # the rest is gone in Fribbels too
+    full = own_heroes(save, {"createdHeroes": created, "removedHeroes": left})
     mv, keeps = active(full, mv, keeps)
     order = [adopted.get(h, h) for h in old[3]]
     if setups.ranked(full.heroes, order) == full.heroes:
         order = []  # Fribbels has it
     new = (keeps, *setups.valid(full, by_hero), order)
-    if (created, mv, links) == before and new == old:
+    if (created, mv, links) == before and new == old and left == removed:
         return False
+    settings["removedHeroes"] = left
     settings["createdHeroes"], settings["moves"], settings["links"] = created, mv, links
     settings["keeps"], settings["setups"], settings["builds"], settings["heroOrder"] = new
     follow_mods(settings, adopted)
     return True
 
 
-def remove_created(settings: dict, hero_id: str) -> None:
-    """Take a hero added in this app off the plan again, with everything planned for it."""
+def remove_hero(save: Save, settings: dict, hero_id: str, unit_id: str | None) -> None:
+    """Take a hero off the plan, with everything planned for it in this app. One of Fribbels' (`save`) is only left
+    out (`own_heroes`), so it can come back; `unit_id`: the hero in the game it is now, which it is again then."""
     created = settings.get("createdHeroes") or []
-    if not any(c["id"] == hero_id for c in created):
-        raise ValueError("Only heroes added in this app can be removed here. Remove this one in Fribbels.")
+    ours, his = any(c["id"] == hero_id for c in created), _hero(save, hero_id)
+    if not ours and (his is None or hero_id in (settings.get("removedHeroes") or [])):
+        raise ValueError("That hero isn't in your plan.")
+    plan = planned(own_heroes(save, settings), settings)
+    given = [m["targetHeroId"] for m in settings.get("moves") or [] if m["sourceHeroId"] == hero_id]
     settings["createdHeroes"] = [c for c in created if c["id"] != hero_id]
     settings["moves"] = undo_move(settings.get("moves") or [], hero_id)
     settings["keeps"] = undo_keep(settings.get("keeps") or [], hero_id)
-    for name in ("setups", "builds", "links"):
+    for name in ("setups", "builds"):
         (settings.get(name) or {}).pop(hero_id, None)
+    if unit_id and unit_id not in settings.setdefault("hiddenUnits", []):
+        settings["hiddenUnits"].append(unit_id)  # off the Heroes tab too, until it's in the plan again
+    if ours:
+        (settings.get("links") or {}).pop(hero_id, None)
+        return
+    settings["removedHeroes"] = [*(settings.get("removedHeroes") or []), hero_id]
+    if unit_id:
+        settings.setdefault("links", {})[hero_id] = unit_id
+    full = own_heroes(save, settings)
+    for target in given:  # the hero its build was moved to keeps it
+        gear = {i.gear: i.raw for i in plan.items if i.equipped_by_id == target and i.ingame_id}
+        now = {i.ingame_id for i in planned(full, settings).items if i.equipped_by_id == target}
+        if not {str(d["ingameId"]) for d in gear.values()} <= now:
+            add_keep(full, settings, target, gear)
+
+
+def own_heroes(save: Save, settings: dict) -> Save:
+    """`save` with the heroes added in this app and without the ones removed here, whose gear is free."""
+    created = valid_created(save, settings.get("createdHeroes") or [])
+    removed = {h.id for h in save.heroes} & set(settings.get("removedHeroes") or [])
+    if removed:
+        free = {"equippedById": None, "equippedByName": None}
+        save = Save(path=save.path, heroes=[h for h in save.heroes if h.id not in removed],
+                    items=[replace(i, equipped_by_id=None, equipped_by_name=None, raw={**i.raw, **free})
+                           if i.equipped_by_id in removed else i for i in save.items])
+    return add_created(save, created)
 
 
 def add_created(save: Save, created: list) -> Save:

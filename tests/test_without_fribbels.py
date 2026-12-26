@@ -91,7 +91,56 @@ def test_a_hero_added_here_can_be_removed_but_not_by_undoing_a_move(app):  # noq
     code, ov = app("/api/settings", {"removeHero": {"heroId": added}})
     s = appdata.load_settings()
     assert code == 200 and unit(ov, "4")["heroId"] is None and not (s["createdHeroes"] or s["keeps"] or s["builds"] or s["moves"])
-    assert app("/api/settings", {"removeHero": {"heroId": "kise"}})[0] == 422  # Fribbels' own
+    assert unit(ov, "4")["removed"] and not ov["removedHeroes"]
+    assert app("/api/settings", {"removeHero": {"heroId": added}})[0] == 422  # pressed twice
+
+
+@pytest.mark.parametrize("back", [{"heroId": "kise"}, {"unitId": "2"}, {"name": "Kise"}])
+def test_a_hero_of_fribbels_can_be_removed_and_brought_back(app, back):  # noqa: F811
+    load_gear()
+    before = worn(hero(app.state.overview(), "kise"))
+    code, ov = app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    kise = unit(ov, "2")
+    assert code == 200 and kise["heroId"] is None and kise["removed"] and not worn(kise) and ranks(ov) == ["tama", "aki"]
+    assert ov["removedHeroes"] == [{"heroId": "kise", "name": "Kise", "unitId": "2"}]
+    app.state._save = None  # Fribbels' save read again
+    assert ranks(app.state.overview()) == ["tama", "aki"]
+    assert app("/api/settings", {"removeHero": {"heroId": "kise"}})[0] == 422 == app("/api/settings", {"removeHero": {"heroId": "x"}})[0]
+    assert app("/api/settings", {"addHero": {"all": True}})[1]["removedHeroes"]  # only when asked for by name
+    # Its gear is free, for the search too, and the export leaves the hero out.
+    form = {**app("/api/optimize", {"heroId": "aki", "form": None})[1]["form"], "sort": "hp"}
+    got = app("/api/optimize", {"heroId": "aki", "form": form})[1]
+    assert "kise" not in {i["ownerId"] for i in got["items"].values()}
+    out = json.loads(open(app("/api/export/fribbels-save", {})[1]["path"], encoding="utf-8").read())
+    assert [h["id"] for h in out["heroes"]] == ["tama", "aki"] and len(out["items"]) == 24
+    assert not any(i.get("equippedById") == "kise" for i in out["items"])
+
+    ov = app("/api/settings", {"addHero": back})[1]
+    assert ov["moveTargetHeroId"] == "kise" == unit(ov, "2")["heroId"] and not unit(ov, "2")["removed"]
+    assert worn(hero(ov, "kise")) == before and ranks(ov) == ["tama", "kise", "aki"] and not ov["removedHeroes"]
+    assert not appdata.load_settings().get("createdHeroes")
+
+    app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    settings = appdata.load_settings()
+    assert moves.reconcile(parse_save(out), settings) and settings["removedHeroes"] == []  # gone in Fribbels too
+
+
+def test_a_build_moved_away_stays_when_its_old_hero_is_removed(app):  # noqa: F811
+    load_gear()
+    tama = worn(hero(app.state.overview(), "tama"))
+    app("/api/settings", {"move": {"fromHeroId": "tama", "toHeroId": "aki"}})
+    ov = app("/api/settings", {"removeHero": {"heroId": "tama"}})[1]
+    assert worn(hero(ov, "aki")) == tama and not appdata.load_settings()["moves"]
+    ov = app("/api/settings", {"addHero": {"heroId": "tama"}})[1]  # what it gave away stays there
+    assert worn(hero(ov, "aki")) == tama and not worn(hero(ov, "tama"))
+
+
+def test_heroes_you_do_not_own_are_marked(app):  # noqa: F811
+    assert all(h["owned"] for h in app.state.overview()["heroes"])  # nothing loaded yet, so nobody knows
+    load_gear()
+    gamedata.set_hero_data({**gamedata.hero_data(), "Ruele of Light": {"code": "c2002", "status": STATUS}})
+    ov = app("/api/settings", {"addHero": {"name": "Ruele of Light"}})[1]
+    assert [h["name"] for h in ov["heroes"] if not h["owned"]] == ["Ruele of Light"]
 
 
 def test_add_a_hero_you_do_not_own(app):  # noqa: F811
@@ -225,3 +274,56 @@ def test_no_plan_is_started_next_to_one_that_cannot_be_read(tmp_path):
     for post in running(path):
         code, got = post("/api/settings", {"addHero": {"unitId": "2"}})
         assert code == 422 and "Could not read" in got["error"]
+
+
+def two_akis(app):
+    """Fribbels has two builds called Aki; the game has the copies 3 and 4."""
+    load_gear()
+    data = account()
+    data["heroes"].append({"id": "aki-2", "name": "Aki", "stars": 6})
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    app.state._save = None
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": [*UNITS, {**UNITS[2], "unitId": "4"}], "items": scan["items"]}, "scanner")
+
+
+def test_removing_a_copy_leaves_the_other_one_alone(app):  # noqa: F811
+    two_akis(app)
+    app("/api/settings", {"link": {"heroId": "aki", "unitId": "3"}})
+    assert unit(app.state.overview(), "4")["heroId"] == "aki-2"
+    ov = app("/api/settings", {"removeHero": {"heroId": "aki"}})[1]
+    assert unit(ov, "4")["heroId"] == "aki-2" and unit(ov, "3")["heroId"] is None
+    ov = app("/api/settings", {"addHero": {"heroId": "aki"}})[1]
+    assert (unit(ov, "3")["heroId"], unit(ov, "4")["heroId"]) == ("aki", "aki-2") and not appdata.load_settings()["hiddenUnits"]
+
+
+def test_adding_all_leaves_a_removed_build_out(app):  # noqa: F811
+    two_akis(app)
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": UNITS, "items": scan["items"]}, "scanner")  # one Aki: the first build has it
+    app("/api/settings", {"link": {"heroId": "aki", "unitId": "3"}})
+    ov = app("/api/settings", {"removeHero": {"heroId": "aki"}})[1]
+    assert unit(ov, "3")["heroId"] == "aki-2"
+    ov = app("/api/settings", {"addHero": {"all": True}})[1]
+    assert unit(ov, "3")["heroId"] == "aki-2" and [h["heroId"] for h in ov["removedHeroes"]] == ["aki"]
+
+
+def test_removing_without_a_gear_load_ties_no_hero_in_game(app):  # noqa: F811
+    data = account()
+    for i in data["items"]:
+        i["ingameEquippedId"] = "3" if i.get("equippedById") == "kise" else ""  # Aki wore Kise's gear
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    app.state._save = None
+    app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    load_gear()
+    ov = app("/api/settings", {"addHero": {"heroId": "kise"}})[1]
+    assert unit(ov, "2")["heroId"] == "kise" and unit(ov, "3")["heroId"] == "aki"
+
+
+def test_a_build_moved_to_a_removed_hero_brings_it_back(app):  # noqa: F811
+    load_gear()
+    app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    ov = app("/api/settings", {"move": {"fromHeroId": "aki", "toUnitId": "2"}})[1]
+    assert unit(ov, "2")["heroId"] == "kise" and not ov["removedHeroes"]
+    ov = app("/api/settings", {"undoMove": {"heroId": "kise"}})[1]
+    assert unit(ov, "2")["heroId"] == "kise" and worn(unit(ov, "2"))

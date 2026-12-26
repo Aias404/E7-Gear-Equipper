@@ -189,6 +189,9 @@ class AppState:
         ov["saveTime"] = changed
         ov["savePathSetting"] = str(self.save_path) if self.save_path else None
         waiting = settings if save else {}  # for the export; without Fribbels nothing waits for it
+        removed, links = settings.get("removedHeroes") or [], settings.get("links") or {}
+        ov["removedHeroes"] = [{"heroId": h.id, "name": h.name, "unitId": links.get(h.id) or None}
+                               for h in (save or NO_SAVE).heroes if h.id in removed]
         ov["createdCount"] = len(waiting.get("createdHeroes") or [])
         ov["moveCount"] = len(waiting.get("moves") or [])
         ov["keepCount"] = sum(len(k["slots"]) for k in waiting.get("keeps") or [])
@@ -298,7 +301,7 @@ class AppState:
             if self._save_error:  # there is a plan, so don't start another one without it
                 raise ValueError(self._save_error)
             save = NO_SAVE
-        return setups.apply(moves.add_created(save, moves.valid_created(save, settings.get("createdHeroes") or [])), settings)
+        return setups.apply(moves.own_heroes(save, settings), settings)
 
     def hero_setup(self, hero_id: str) -> dict:
         """One optimizer hero's setup and what can be chosen, for the Rank and setup page."""
@@ -1306,10 +1309,15 @@ def _make_handler(state: AppState):
                 moves.follow_mods(settings, {str(body["move"].get("fromHeroId") or ""): target})
             if "addHero" in body:
                 add = body["addHero"]
-                target = self._add_new(settings, str(add["name"])) if "name" in add else \
-                    self._add_heroes(settings, None if add.get("all") else str(add["unitId"]))
+                target = self._bring_back(settings, str(add["heroId"])) if "heroId" in add else \
+                    self._add_new(settings, str(add["name"])) if "name" in add else self._add_heroes(settings, None if add.get("all") else str(add["unitId"]))
             if "removeHero" in body:
-                moves.remove_created(settings, str(body["removeHero"].get("heroId") or ""))
+                hero_id = str(body["removeHero"].get("heroId") or "")
+                heroes = state.overview()["heroes"] if scanner.load_scan() else []  # without a gear load the units are a guess
+                gone = next((h for h in heroes if h["heroId"] == hero_id), {})
+                self._keep_copies(settings, heroes, {gone.get("name")})
+                unit_id = gone.get("unitId")
+                moves.remove_hero(state.save() or NO_SAVE, settings, hero_id, unit_id)
             if "rank" in body:
                 self._rank(settings, body["rank"])
             if "undoMove" in body:
@@ -1356,6 +1364,8 @@ def _make_handler(state: AppState):
                 for h, u in list(settings["links"].items()):
                     if u == uid:
                         settings["links"][h] = ""
+                        if h in (settings.get("removedHeroes") or []):
+                            del settings["links"][h]  # found by its name when it comes back
                 if link.get("previousHeroId"):
                     settings["links"][str(link["previousHeroId"])] = str(link.get("previousUnitId") or "")  # a swap
                 if hero_id:
@@ -1374,6 +1384,7 @@ def _make_handler(state: AppState):
             created = moves.new_hero(name, info, unit_id, [h.id for h in (state.save() or NO_SAVE).heroes if h.name == name]
                                      + [c["id"] for c in ours if c["name"] == name])
             ours.append(created)
+            self._unhide(settings, unit_id)
             if unit_id:
                 for h, u in list(settings["links"].items()):
                     if u == unit_id:
@@ -1381,10 +1392,23 @@ def _make_handler(state: AppState):
                 settings["links"][created["id"]] = unit_id
             return created["id"]
 
+        def _bring_back(self, settings: dict, hero_id: str) -> str:
+            """A hero of Fribbels' that was removed here is in the plan again, with what it has in Fribbels."""
+            settings["removedHeroes"] = [h for h in settings.get("removedHeroes") or [] if h != hero_id]
+            if not any(h.id == hero_id for h in state.full_save(settings).heroes):
+                raise ValueError("That hero isn't in Fribbels any more. Add it again by its name.")
+            self._unhide(settings, settings["links"].get(hero_id))
+            return hero_id
+
+        @staticmethod
+        def _unhide(settings: dict, unit_id: str | None) -> None:
+            settings["hiddenUnits"] = [u for u in settings.get("hiddenUnits") or [] if u != unit_id]
+
         def _add_heroes(self, settings: dict, unit_id: str | None) -> str | None:
             """Take a hero of the gear load into the plan, with the gear it wears (None: every hero that wears six
             pieces), so other heroes' builds don't take that gear for free."""
-            heroes = [h for h in state.overview()["heroes"] if h["unitId"] and h["wearing" if unit_id is None else "unitId"] == (unit_id or 6)]
+            heroes = [h for h in state.overview()["heroes"] if h["unitId"] and h["wearing" if unit_id is None else "unitId"] == (unit_id or 6)
+                      and not (unit_id is None and h["removed"])]
             if not heroes:
                 raise ValueError("That hero isn't in your latest scan." if unit_id is not None else "No hero wears six pieces.")
             if unit_id is not None and heroes[0]["heroId"]:
@@ -1393,8 +1417,10 @@ def _make_handler(state: AppState):
             for d in (scanner.load_scan() or {}).get("items") or []:
                 if isinstance(d, dict) and d.get("ingameEquippedId"):
                     worn.setdefault(str(d["ingameEquippedId"]), []).append(d)
-            plan = moves.planned(state.full_save(settings), settings)
+            if unit_id is not None and (back := self._removed_from(settings, unit_id)):
+                return self._bring_back(settings, back)
             target = None
+            plan = moves.planned(state.full_save(settings), settings)
             for hero in heroes:
                 if hero["heroId"] or (unit_id is None and not gamedata.lookup(hero["name"])):
                     continue
@@ -1410,9 +1436,29 @@ def _make_handler(state: AppState):
             links it by its name."""
             for hero in sorted((h for h in state.overview()["heroes"] if h["name"] == name), key=lambda h: not h["heroId"]):
                 return hero["heroId"] or self._add_heroes(settings, hero["unitId"])  # the page was behind
+            if back := self._removed_named(settings, name):
+                return self._bring_back(settings, back)
             target = self._create(settings, name)
             settings["createdHeroes"][-1]["added"] = True
             return target
+
+        @staticmethod
+        def _keep_copies(settings: dict, heroes: list, names: set) -> None:
+            """Write down which hero in game each build of these names has: of two builds with one name the first gets
+            it, so another order or one build less would change that."""
+            for h in heroes:
+                if h["heroId"] and h["unitId"] and h["name"] in names:
+                    settings["links"].setdefault(h["heroId"], h["unitId"])
+
+        @staticmethod
+        def _removed_from(settings: dict, unit_id: str) -> str | None:
+            """The hero of Fribbels', removed here, whose build this hero in game had."""
+            return next((h for h in settings.get("removedHeroes") or [] if settings["links"].get(h) == unit_id), None)
+
+        @staticmethod
+        def _removed_named(settings: dict, name: str) -> str | None:
+            removed = settings.get("removedHeroes") or []
+            return next((h.id for h in (state.save() or NO_SAVE).heroes if h.name == name and h.id in removed), None)
 
         def _rank(self, settings: dict, rank: dict) -> None:
             """Move a hero to place `rank` (1 = top) and shift the others, or `reset`: Fribbels' order again."""
@@ -1426,9 +1472,7 @@ def _make_handler(state: AppState):
             order, names = [h.id for h in heroes], [h.name for h in heroes]
             if hero_id not in order:
                 raise ValueError("That hero isn't in your plan.")
-            for h in state.overview()["heroes"]:  # of two builds with one name, the first gets the hero in game: keep it so
-                if h["heroId"] and h["unitId"] and names.count(h["name"]) > 1:
-                    settings["links"].setdefault(h["heroId"], h["unitId"])
+            self._keep_copies(settings, state.overview()["heroes"], {n for n in names if names.count(n) > 1})
             order.remove(hero_id)
             order.insert(max(place, 1) - 1, hero_id)
             settings["heroOrder"] = order
@@ -1441,8 +1485,12 @@ def _make_handler(state: AppState):
                 unit = next((u for u in (scanner.load_scan() or {}).get("heroes") or [] if u.get("unitId") == unit_id), None)
                 if unit is None:
                     raise ValueError("That hero isn't in your latest scan.")
-                to_hero = self._create(settings, unit["name"], unit_id)
-            to_hero = to_hero or self._create(settings, str(move.get("toNewHeroName") or ""))
+                back = self._removed_from(settings, unit_id)
+                to_hero = self._bring_back(settings, back) if back else self._create(settings, unit["name"], unit_id)
+            if not to_hero:
+                name = str(move.get("toNewHeroName") or "")
+                back = self._removed_named(settings, name)
+                to_hero = self._bring_back(settings, back) if back else self._create(settings, name)
             full = state.full_save(settings)
             if to_hero != source:  # what was chosen for the target would win over the build it gets
                 settings["keeps"] = moves.undo_keep(settings.get("keeps") or [], to_hero)
