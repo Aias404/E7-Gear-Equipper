@@ -213,7 +213,7 @@ def test_the_saved_builds_page_shows_every_build_with_its_gear_and_stats(kise):
     plain, normal, modded = saved()
     base = STATUS["lv60SixStarFullyAwakened"]["atk"]
     assert normal["stats"] == plain["current"]["stats"] and not any(i["gone"] for i in plain["items"].values())
-    assert modded["items"] == ids and modded["mods"] == {ids[1]: {"from": "HealthPercent", "to": "AttackPercent", "text": "Attack 9%", "was": 4}}
+    assert modded["items"] == ids and modded["mods"] == {ids[1]: {"from": "HealthPercent", "to": "AttackPercent", "value": 9, "text": "Attack 9%", "was": 4}}
     assert modded["stats"]["atk"] - normal["stats"]["atk"] == pytest.approx(base * .09, abs=1) and modded["stats"]["hp"] < normal["stats"]["hp"]
     _, other, changed = saved(bonusAtk=1000)  # a setup changed since counts for both
     assert changed["stats"]["atk"] - modded["stats"]["atk"] == other["stats"]["atk"] - normal["stats"]["atk"] == 1000

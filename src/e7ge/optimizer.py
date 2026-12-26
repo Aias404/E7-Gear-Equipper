@@ -275,6 +275,11 @@ def _rolls(substat: dict) -> int:
 
 # --- Substat modifications ---------------------------------------------------------------------------------
 
+def gem_value(item: Item, kind: str, rolls: int, pick):
+    """What a Greater gem gives for a substat rolled so often, on the item as it is now. `pick`: min, max, …"""
+    return pick(GEM[kind][rolls - 1]) + (REFORGE_GAIN[kind][rolls] if item.level == 90 else 0)
+
+
 def swaps(item: Item, req: Request) -> list[tuple]:
     """Every modification the item can get: (which substat, the new stat, its value on the item as it is now). The new
     stat can be the old one, for a higher value: then the substat doesn't go, so `mod_keep` and `mod_from` don't stop
@@ -291,7 +296,7 @@ def swaps(item: Item, req: Request) -> list[tuple]:
             continue
         goes = old not in req.mod_keep and (not req.mod_from or old in req.mod_from)
         for k in [*(new if goes else ()), *([old] if not req.mod_to or old in req.mod_to else ())]:
-            value = GEM_ROLLS[req.gem](GEM[k][rolls - 1]) + (REFORGE_GAIN[k][rolls] if item.level == 90 else 0)
+            value = gem_value(item, k, rolls, GEM_ROLLS[req.gem])
             if k != old or value > (s.get("value") or 0):
                 out.append((n, k, value))
     return [w for w in out if has_forced(swapped(item, w), req)] if req.forced else out
