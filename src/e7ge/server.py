@@ -364,23 +364,27 @@ class AppState:
         planned = {i.gear: i for i in gear.items if i.equipped_by_id == hero_id}
         now = [planned[s] for s in opt.GEAR_SLOTS if s in planned]
         own = {tuple(setups.item_ids(plan, k)): k for k in (settings.get("builds") or {}).get(hero_id, {})}
+        known = {i.id: i for i in plan.items}
         builds, unusable = [], []  # his builds with substat modifications, or with gear that's gone
         for b, key in zip(setups.builds_of(hero.raw), setups.keys(plan, hero.raw)):
-            items = [by_id[n] for n in b.get("items") or [] if n in by_id]
-            if len(items) == 6 and not setups.modded(b):
+            items = [i for n in b.get("items") or [] if (i := by_id.get(n) or known.get(n))]
+            items.sort(key=lambda i: opt.GEAR_SLOTS.index(i.gear))
+            if len(items) == 6 and all(i.id in by_id for i in items) and not setups.modded(b):
                 builds.append((b, items))
             else:
                 if not setups.modded(b):  # a modded one may share its gear with a build of ours
                     key = key or own.get(tuple(b.get("items") or []))
-                unusable.append({"name": b.get("name") or hero.name, "key": key})
-        shown = {i.id: i for i in [*now, *(i for _, items in builds for i in items)]}
+                unusable.append((b, key, items, opt.swaps_to_do(b, items)))
+        shown = {i.id: i for i in [*now, *(i for b in builds for i in b[1]), *(i for b in unusable for i in b[2])]}
 
         def described(items):
-            return {k: {**item_summary(i), "ownerId": i.equipped_by_id, "storage": i.storage} for k, i in items.items()}
+            return {k: {**item_summary(i), "ownerId": i.equipped_by_id, "storage": i.storage, "gone": k not in by_id} for k, i in items.items()}
         out.update(
             saved=[{"name": b.get("name") or hero.name, "items": [i.id for i in items], "stats": opt.build_stats(unit, items, reforge)}
                    for b, items in builds],
-            savedGone=unusable, items=described(shown),
+            savedGone=[{"name": b.get("name") or hero.name, "key": key, "items": [i.id for i in items], "mods": _swaps_text({"items": items, "mods": mods}),
+                        "stats": opt.build_stats(unit, [opt.swapped(i, mods[i.id]) if i.id in mods else i for i in items], reforge) if len(items) == 6 else None}
+                       for b, key, items, mods in unusable], items=described(shown),
             current={"items": [i.id for i in now], "stats": opt.build_stats(unit, now, reforge)} if now else None)
         if not search:
             return out
