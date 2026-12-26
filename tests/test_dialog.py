@@ -313,7 +313,7 @@ def test_a_run_stopped_by_the_mouse_resumes_where_it_was(setup, at):
     e.run()
     st = e.status()
     assert st["state"] == "stopped" and st["stoppedBy"] == "user" and st["canResume"]
-    assert "moved the mouse" in st["message"] and recorded == []
+    assert "the mouse moved" in st["message"] and recorded == []
     e.resume()
     e._thread.join(5)
     st = e.status()

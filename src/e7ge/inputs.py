@@ -8,7 +8,7 @@ scaling all work.
 Safety, checked before every step and every few milliseconds in between (a watcher thread):
 - F12 (the stop key) stops everything.
 - Live: the user moving the mouse more than `MOUSE_SLACK` px from where this layer last put
-  it stops everything.
+  it stops everything. A smaller nudge doesn't; a click puts the cursor back on its spot first.
 - Live: the game must be the window in front. This layer never brings it forward.
 - A position outside the game picture is refused.
 Once stopped, every further call raises `Stopped` until `begin()` is called again.
@@ -37,7 +37,9 @@ import re
 import threading
 import time
 
-MOUSE_SLACK = 4  # px the cursor may drift from where we put it before we count it as the user's
+# px the cursor may drift from where we put it before we count it as the user's. 4 was too strict: a run stopped
+# without anyone touching the mouse (live 2026-12-26). Taking the mouse passes 40 px in a moment.
+MOUSE_SLACK = 40
 WATCH_PERIOD = 0.015  # s between the watcher thread's looks at F12 and the mouse
 STEP = 0.01  # s: waits are cut into steps this long, with a check after each
 PAUSE = 0.06  # s between the parts of a click (move, press, release)
@@ -57,15 +59,16 @@ class Stopped(InputError):
 
     MESSAGES = {
         "stop_key": "Stopped: you pressed F12.",
-        "mouse_moved": "Stopped: you moved the mouse.",
+        "mouse_moved": "Stopped: the mouse moved.",
         "not_in_front": "Stopped: Epic Seven isn't the window in front.",
         "window_gone": "Stopped: the Epic Seven window is gone or minimised.",
         "page": "Stopped from the page.",
     }
 
-    def __init__(self, reason: str):
-        self.reason = reason
-        super().__init__(self.MESSAGES.get(reason, f"Stopped: {reason}."))
+    def __init__(self, reason: str, moved: int = 0):
+        self.reason, self.moved = reason, moved  # moved: px, for mouse_moved
+        super().__init__(f"Stopped: the mouse moved {moved} px." if moved
+                         else self.MESSAGES.get(reason, f"Stopped: {reason}."))
 
 
 # --- backends: where the input actually goes ---
@@ -178,10 +181,10 @@ class Win32Backend:
         return bool(fg) and (fg == hwnd or self.user32.GetAncestor(fg, 2) == hwnd)  # GA_ROOT
 
     def cursor(self):
+        """Screen pixels, or None when Windows won't say (it refuses while a secure screen is up)."""
         with self._dpi():
             p = self.wintypes.POINT()
-            self.user32.GetCursorPos(self.ctypes.byref(p))
-            return p.x, p.y
+            return (p.x, p.y) if self.user32.GetCursorPos(self.ctypes.byref(p)) else None
 
     def key_down(self, vk: int) -> bool:
         return bool(self.user32.GetAsyncKeyState(vk) & 0x8000)
@@ -279,7 +282,9 @@ class Input:
             pass
 
     def _game_point(self, screen_xy):
-        """A screen point in game-picture pixels, or None when it isn't over the game."""
+        """A screen point in game-picture pixels, or None when it isn't over the game (or isn't known)."""
+        if screen_xy is None:
+            return None
         try:
             ox, oy, w, h = self.backend.client_rect()
         except Exception:  # noqa: BLE001
@@ -319,13 +324,13 @@ class Input:
     def __exit__(self, *exc):
         self.end()
 
-    def stop(self, reason: str) -> None:
+    def stop(self, reason: str, moved: int = 0) -> None:
         """Stop from outside (e.g. a Stop button on the page)."""
         with self._lock:
             # the game losing the front can be a popup of its own (forget_front): a later F12 or mouse move wins
             if self.stopped is not None and (self.stopped.reason != "not_in_front" or reason == "not_in_front"):
                 return
-            self.stopped = Stopped(reason)
+            self.stopped = Stopped(reason, moved)
         self._active(False)  # the arrow back right away, before the run has even noticed
 
     def forget_front(self) -> None:
@@ -341,7 +346,7 @@ class Input:
             try:
                 self._look()
             except Stopped as e:
-                self.stop(e.reason)
+                self.stop(e.reason, e.moved)
             except Exception:  # noqa: BLE001  a failed look must not kill the stop key
                 pass
             time.sleep(WATCH_PERIOD)
@@ -353,11 +358,15 @@ class Input:
         if self.dry_run:
             return
         with self._lock:
-            if self._expected is not None:
-                cx, cy = self.backend.cursor()
-                ex, ey = self._expected
-                if abs(cx - ex) > MOUSE_SLACK or abs(cy - ey) > MOUSE_SLACK:
-                    raise Stopped("mouse_moved")
+            if (moved := self._drift()) > MOUSE_SLACK:
+                raise Stopped("mouse_moved", moved)
+
+    def _drift(self) -> int:
+        """px between the cursor and where we left it (the larger of across and down); 0 when either isn't known."""
+        at = self.backend.cursor()
+        if self._expected is None or at is None:
+            return 0
+        return max(abs(at[0] - self._expected[0]), abs(at[1] - self._expected[1]))
 
     def check(self) -> None:
         """Raise Stopped if anything says stop. Call it between reads; every action calls it too.
@@ -368,7 +377,7 @@ class Input:
                 if not self.dry_run and not self._paused and not self.backend.in_front():
                     raise Stopped("not_in_front")
             except Stopped as e:
-                self.stop(e.reason)
+                self.stop(e.reason, e.moved)
         if self.stopped is not None:
             raise self.stopped
 
@@ -406,10 +415,9 @@ class Input:
         with self._lock:
             self.backend.move(sx, sy)
             self._expected = (sx, sy)
-            got = self.backend.cursor()
-            if abs(got[0] - sx) > 1 or abs(got[1] - sy) > 1:
+            if self._drift() > 1:
                 self.stop("cursor_misplaced")
-                raise InputError(f"The cursor went to {got}, not {(sx, sy)}: that spot is off "
+                raise InputError(f"The cursor went to {self.backend.cursor()}, not {(sx, sy)}: that spot is off "
                                  "the screen (move the whole game window onto it), or display scaling is off.")
 
     def _present(self, x, y, kind: str, lead: float = 0.0) -> None:
@@ -447,6 +455,8 @@ class Input:
         if self.dry_run:
             return
         with self._lock:
+            if self._drift():  # nudged since the move: never press beside the button
+                self._move_to(sx, sy)
             self.backend.button(True)
         try:
             self.wait(self.pause)

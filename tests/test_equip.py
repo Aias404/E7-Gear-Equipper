@@ -429,8 +429,8 @@ def test_the_users_turn_hands_over_the_mouse():
         inp.check()  # F12 still does
     backend.stop_down, backend.front = False, True
     inp.begin()
-    backend.cursor_pos = (510, 500)
-    with pytest.raises(inputs.Stopped, match="moved the mouse"):
+    backend.cursor_pos = (560, 500)
+    with pytest.raises(inputs.Stopped, match="the mouse moved"):
         inp.check()
 
 
