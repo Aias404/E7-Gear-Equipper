@@ -351,10 +351,14 @@ class AppState:
             raise ValueError("That hero isn't in your Fribbels optimizer.")
         status = _base_stats(hero)
         asked = opt.Request.last_in_fribbels(hero.raw)
-        unit = opt.Unit(status, hero.raw)
         out = {"fromFribbels": asked is not None}
         if form is None:
             out["form"] = form = asdict(asked or opt.Request())
+        try:
+            req, wrong = opt.Request.from_page(form), ""
+        except ValueError as e:
+            req, wrong = None, str(e)
+        unit = opt.Unit(status, hero.raw, req and req.priority)
         reforge = bool(form.get("reforge", True)) if isinstance(form, dict) else True
         by_id = {i.id: i for i in gear.items}
         planned = {i.gear: i for i in gear.items if i.equipped_by_id == hero_id}
@@ -384,11 +388,12 @@ class AppState:
             current={"items": [i.id for i in now], "stats": opt.build_stats(unit, now, reforge)} if now else None)
         if not search:
             return out
+        if wrong:  # with the form, so the page can show what to change
+            return {**out, "error": wrong}
         try:
-            req = opt.Request.from_page(form)
             start = time.monotonic()
             found = opt.search(gear, hero_id, status, req, seconds=SEARCH_SECONDS, stop=stop)
-        except ValueError as e:  # with the form, so the page can show what to change
+        except ValueError as e:
             return {**out, "error": str(e)}
         took = time.monotonic() - start
         shown.update({i.id: i for b in found.builds for i in b["items"]})
@@ -429,7 +434,7 @@ class AppState:
                     form = asdict(last)
                 req = opt.Request.from_page(form)
                 out.update(form=form)
-                unit, own = opt.Unit(status, hero.raw), _by_owner(gear.items).get(hero.id, [])
+                unit, own = opt.Unit(status, hero.raw, req.priority), _by_owner(gear.items).get(hero.id, [])
                 if hero.id in before:
                     out["now"] = opt.build_stats(unit, before[hero.id], req.reforge)
                 req.exclude_heroes, req.then = [*req.exclude_heroes, *done], []  # equal builds: see below, not by an earlier sort

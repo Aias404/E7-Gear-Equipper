@@ -10,6 +10,7 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
+from e7ge import gearscore  # noqa: E402
 from e7ge import optimizer as opt  # noqa: E402
 from e7ge.save import Item, parse_save  # noqa: E402
 from e7ge.stats import GEAR_SLOTS, SET_NAMES  # noqa: E402
@@ -54,7 +55,7 @@ def account(per_slot, seed, sets=SET_NAMES):
 def every_build(save, req):
     """The scores of every build that fits, best first, worked out without the search's code for sets and sums. With
     modifications: the best score of every six items. A score is one number, or [sort, *then] when there is a `then`."""
-    unit = opt.Unit(STATUS, save.heroes[0].raw)
+    unit = opt.Unit(STATUS, save.heroes[0].raw, req.priority)
     pool = opt.candidates(save, "h", unit, req)
     six = {s: [i.id for i in pool[s]] for s in GEAR_SLOTS}
     if req.mods:
@@ -77,7 +78,7 @@ def every_build(save, req):
         ok |= np.logical_and.reduce([held[s] >= n for s, n in need.items()] or [np.ones(len(index), bool)])
     for name, (lo, hi) in req.limits.items():
         value = opt.measure(name, total.T.__getitem__, factor, unit.skills)
-        ok &= (value >= (lo or 0)) & (value <= (hi or 1e12))
+        ok &= (value >= (-1e12 if lo is None else lo)) & (value <= (hi or 1e12))
     score = opt.measure(req.sort, total.T.__getitem__, factor, unit.skills)
     if req.then:
         score = np.column_stack([score, *(opt.measure(n, total.T.__getitem__, factor, unit.skills) for n in req.then)])
@@ -94,6 +95,8 @@ def every_build(save, req):
 
 TWO = [s for s in SET_NAMES if s not in opt.FOUR_PIECE]
 FOUR = sorted(opt.FOUR_PIECE)
+SORTS = opt.SUMS + opt.RATINGS
+PRIORITY = {"spd": 2, "hp": .5, "atk": -1, "res": -2}  # build scores on both sides of 0
 
 
 def random_request(r):
@@ -106,8 +109,9 @@ def random_request(r):
         "ehp": (r.randint(30, 60) * 1000, None), "mcdmg": (r.randint(2, 6) * 1000, r.choice([None, 9000])),
         "hp": (r.randint(8, 14) * 1000, None), "dmg": (2500, None), "eff": (None, 40),
         "ehpps": (6000, None), "cp": (r.randint(40, 70) * 1000, r.choice([None, 90000])), "s1": (1500, None),
-        "s3": (r.randint(5, 10) * 100, r.choice([None, 1500]))}.items() if r.random() < .3}
-    return opt.Request(sets=sets, limits=limits, sort=r.choice([s for s in opt.STATS + opt.RATINGS if s != "s2"]))
+        "s3": (r.randint(5, 10) * 100, r.choice([None, 1500])),
+        "bs": (r.randint(-50, 150), r.choice([None, 170]))}.items() if r.random() < .3}
+    return opt.Request(sets=sets, limits=limits, sort=r.choice([s for s in SORTS if s != "s2"]), priority=PRIORITY)
 
 
 @pytest.fixture(params=["C", "numpy"])
@@ -139,17 +143,17 @@ def test_with_modifications_too(seed, engine, monkeypatch):
     r = random.Random(seed)
     limits = {n: v for n, v in {"spd": (r.randint(120, 160), r.choice([None, 175])), "cr": (r.randint(15, 45), r.choice([None, 60])),
                                 "ehp": (25000, None), "eff": (None, 30), "mcdmg": (None, 6000), "s3": (300, r.choice([None, 900])),
-                                "cp": (30000, r.choice([None, 60000])), "s2": (None, 100)}.items() if r.random() < .3}
-    req = opt.Request(limits=limits, sort=r.choice([s for s in opt.STATS + opt.RATINGS if s != "s2"]), mods=r.randint(1, 6), gem=r.choice(list(opt.GEM_ROLLS)),
+                                "cp": (30000, r.choice([None, 60000])), "s2": (None, 100), "bs": (r.randint(-50, 100), r.choice([None, 120]))}.items() if r.random() < .3}
+    req = opt.Request(limits=limits, sort=r.choice([s for s in SORTS if s != "s2"]), mods=r.randint(1, 6), gem=r.choice(list(opt.GEM_ROLLS)),
                       mod_rolls=r.randint(1, 2), mod_to=r.sample(list(opt.GEM), 2), mod_keep=r.sample(list(opt.GEM), 3), mod_from=r.choice([[], r.sample(list(opt.GEM), 6)]),
-                      priority={"atk": 1, "spd": 2}, reforge=r.random() < .5,
+                      priority=PRIORITY, reforge=r.random() < .5,
                       forced=r.choice([{}, {"Speed": None, "Health": None, "AttackPercent": None}]))
     save = account(2, seed, ["HealthSet", "SpeedSet", "PenetrationSet"])
     found = opt.search(save, "h", STATUS, req, keep=25)
     assert found.complete
     assert [b["stats"][req.sort] for b in found.builds] == every_build(save, req)[:25].tolist()
     assert all(len(b["mods"]) <= req.mods for b in found.builds)
-    unit = opt.Unit(STATUS, save.heroes[0].raw)
+    unit = opt.Unit(STATUS, save.heroes[0].raw, PRIORITY)
     for b in found.builds:  # the stats are those of the build with its swaps, and it needs every one of them
         def stats(mods):
             return opt.build_stats(unit, [opt.swapped(i, mods[i.id]) if i.id in mods else i for i in b["items"]], req.reforge)
@@ -157,7 +161,7 @@ def test_with_modifications_too(seed, engine, monkeypatch):
         for n in b["mods"]:
             less = stats({k: v for k, v in b["mods"].items() if k != n})
             assert less[req.sort] < b["stats"][req.sort] or any(
-                less[k] < (lo or 0) or less[k] > (hi or 1e12) for k, (lo, hi) in limits.items())
+                less[k] < (-1e12 if lo is None else lo) or less[k] > (hi or 1e12) for k, (lo, hi) in limits.items())
 
 
 @pytest.mark.parametrize("mods", [0, 2])
@@ -166,8 +170,8 @@ def test_equal_builds_are_picked_by_the_earlier_sorts(seed, mods, engine, monkey
     """Also which of the equal ones are in the list at all, when there is no room for each of them."""
     monkeypatch.setattr(opt, "SEEDS", (2,))
     r = random.Random(seed)
-    sort, *then = r.choice([["spd", "eff", "cr"], ["eff", "spd"], ["res", "cd", "ehp"], ["cr", "spd", "s1"], ["spd", "cp"]])
-    req = opt.Request(sort=sort, then=then, mods=mods, gem="high", mod_to=["EffectivenessPercent", "Speed"],
+    sort, *then = r.choice([["spd", "eff", "cr"], ["eff", "spd"], ["res", "cd", "ehp"], ["cr", "spd", "s1"], ["spd", "cp"], ["bs", "spd"], ["cr", "bs"]])
+    req = opt.Request(sort=sort, then=then, mods=mods, priority=PRIORITY, gem="high", mod_to=["EffectivenessPercent", "Speed"],
                       limits=r.choice([{}, {"hp": (9000, None)}, {sort: (None, 130)}]))
     save = account(2 if mods else 6, seed, ["HealthSet", "SpeedSet", "PenetrationSet"])
     everything = every_build(save, req)
@@ -289,7 +293,32 @@ def test_stats_of_a_build():
     assert got["s1"] == int((1745 * .9 + 16722 * .08) * .95 * 1.871 * 2.2 / 6)  # 1500 defense divides damage by 6
     assert got["s2"] == 0  # not in the data: it deals no damage
     assert got["s3"] == int((1745 * .5 + 910 * .7) * (1 + 197.5 * .0015) * 1.871 / 3.5)  # half the defense, never crits
-    assert opt.Unit(STATUS, {"stars": 5}).start.tolist() == [800, 5000, 500, 105, 15, 150, 0, 18]
+    assert opt.Unit(STATUS, {"stars": 5}).start.tolist() == [800, 5000, 500, 105, 15, 150, 0, 18, 0]
+
+    def build_score(**priority):
+        return opt.build_stats(opt.Unit(STATUS, hero, priority), items)["bs"]
+    # Points: speed 2 x 10 + the boots' main stat (26), health two main stats, attack one, crit chance 5 x 1.6.
+    assert build_score(spd=2, hp=1, atk=-1) == 46 + 52 / 2 - 26 / 2  # each next to the highest priority
+    assert build_score(spd=.2, hp=.1, atk=-.1) == 59
+    assert build_score(atk=-3) == -26 and build_score() == build_score(eff=1) == 0
+    everything = dict.fromkeys(opt.STATS, 1)
+    assert build_score(**everything) == sum(gearscore.score(i) for i in items)
+
+
+@pytest.mark.parametrize("priority", [PRIORITY, {"spd": 1}, {"atk": -1, "cr": -.5}])
+def test_the_best_build_score(priority, engine):
+    save = account(6, 3)
+    req = opt.Request(sort="bs", priority=priority)
+    found = opt.search(save, "h", STATUS, req, keep=60)
+    assert found.complete and [b["stats"]["bs"] for b in found.builds] == every_build(save, req)[:60].tolist()
+
+
+def test_a_build_score_needs_priorities():
+    save = account(2, 1)
+    with pytest.raises(ValueError, match="stats with a priority"):
+        opt.search(save, "h", STATUS, opt.Request(sort="bs"))
+    # Sorted by it before the priorities went: no reason to stop.
+    assert opt.search(save, "h", STATUS, opt.Request(sort="spd", then=["bs", "hp"]), keep=2).builds
 
 
 def test_skill_damage_is_what_another_calculator_gives(monkeypatch):

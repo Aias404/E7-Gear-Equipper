@@ -1192,7 +1192,7 @@ async function loadSaved(hero, form) {
 }
 function sortSaved(o) { // highest first, builds without the stat last; equal ones by the columns clicked before
   const b = pickedBuild(), { sort, then = [] } = o.form;
-  o.result.builds.sort((x, y) => [sort, ...then].reduce((d, k) => d || (y.stats?.[k] ?? -1) - (x.stats?.[k] ?? -1), 0));
+  o.result.builds.sort((x, y) => [sort, ...then].reduce((d, k) => d || (y.stats?.[k] ?? -Infinity) - (x.stats?.[k] ?? -Infinity), 0));
   if (o.pick !== "now") o.pick = String(o.result.builds.indexOf(b));
 }
 
@@ -1369,12 +1369,19 @@ function loadGameHeroes() { // again after an hour (a new hero), or a minute whe
   call("/api/gamedata/heroes").then((list) => { state.gameHeroes = list; if (state.route.page === "move") rerenderMoveKeepingFocus(); else if (state.route.page === "ranks") render(); })
     .catch(() => {}); // asked for again
 }
-const rankStat = (h, k) => h.stats[k] ?? h.ratings[k];
+const rankStat = (h, k) => k === "bs" ? buildScore(h) : h.stats[k] ?? h.ratings[k];
+// The planned build's score by the priorities of the hero's last search, the same sum as optimizer.py's.
+function buildScore(h) {
+  const { points, priority } = h.buildScore, p = (manyForm(h) || { priority }).priority;
+  const top = p ? Math.max(...Object.values(p).map(Math.abs), 0) : 0;
+  return points && top ? Math.floor(OPT_STATS.reduce((sum, [k]) => sum + points[k] * (p[k] || 0) / top, 0) + 1e-3) : null;
+}
 function sortedRanks() {
   const { by, up } = state.rankSort, heroes = rankHeroes();
   if (by === "rank") return heroes;
-  const known = heroes.filter((h) => rankStat(h, by) != null); // heroes without the stat go last both ways
-  return [...known.sort((a, b) => (rankStat(a, by) - rankStat(b, by)) * (up ? 1 : -1)), ...heroes.filter((h) => rankStat(h, by) == null)];
+  const value = new Map(heroes.map((h) => [h, rankStat(h, by)]));
+  const known = heroes.filter((h) => value.get(h) != null); // heroes without the stat go last both ways
+  return [...known.sort((a, b) => (value.get(a) - value.get(b)) * (up ? 1 : -1)), ...heroes.filter((h) => value.get(h) == null)];
 }
 function renderRanks() {
   if (state.rankDrag) return; // the row in the hand stays; the drop draws the list again
@@ -1399,7 +1406,7 @@ function renderRanks() {
       <td class="rank-place"><span class="grip" title="Drag ${esc(h.displayName)} to another place"></span><input type="number" min="1" max="${all.length}" value="${h.rank}" data-rank="${esc(h.heroId)}" aria-label="Rank of ${esc(h.displayName)}" title="Type another place and press Enter. 1 gets its gear first."></td>
       <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<button type="button" class="link name" title="Click for ${esc(h.displayName)}'s setup on the right, double-click to find a build">${esc(h.displayName)}</button></span></td>
       ${!setup ? "" : `<td class="rank-setup" title="${esc([artifact, rest].filter(Boolean).join(", "))}">${h.setup ? picture("artifact", h.setup.artifact) : ""}${artifact || rest ? `${esc(artifact || "No artifact")}<span class="muted">${esc(rest)}</span>` : `<span class="muted">Not filled in</span>`}</td>`}
-      ${columns.map(([k]) => `<td class="rank-stat ${k === by ? "by" : ""}">${rankStat(h, k) == null ? "" : optNum(rankStat(h, k))}</td>`).join("")}</tr>`; };
+      ${columns.map(([k]) => { const v = rankStat(h, k); return `<td class="rank-stat ${k === by ? "by" : ""}">${v == null ? "" : optNum(v)}</td>`; }).join("")}</tr>`; };
   const shown = sortedRanks().filter((h) => !q || h.displayName.toLowerCase().includes(q) || h.name.toLowerCase().includes(q));
   const at = $("rankList").contains(document.activeElement) ? document.activeElement : null;
   if (!at || !at.matches("input") || at.value === at.defaultValue) put($("rankList"), !shown.length ? `<p class="muted">No hero called that.</p>` : `<table class="reforge-table rank-table"><thead><tr><th aria-sort="${byRank ? "ascending" : "none"}"><button type="button" class="link" data-rank-sort="rank" title="${byRank ? "1 gets its gear first. Drag a hero or type another number: the others move along." : "Sort by rank again. Then you can drag heroes to another place."}">Rank</button></th><th>Hero</th>${setup ? `<th class="rank-setup">Setup</th>` : ""}

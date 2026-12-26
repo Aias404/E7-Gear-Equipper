@@ -49,14 +49,19 @@ WORTH = .1  # below this chance of reaching the goal it's better to stop
 
 def score(item: Item, reforged: bool = False) -> int:
     """The piece's Equipment Score as the game shows it; `reforged`: once level 85 gear at +15 is reforged."""
-    points = MAIN_POINTS if reforged else _main_points(item)
+    return math.floor(sum(points(item, reforged).values()) + 1e-6)
+
+
+def points(item: Item, reforged: bool = False) -> dict:
+    """Gear stat -> its share of the Equipment Score, before the game rounds the sum down."""
+    out = {item.main.get("type"): MAIN_POINTS if reforged else _main_points(item)}
     for s in item.substats:
         kind, value = s.get("type"), float(s.get("value") or 0)
         if kind in WEIGHT:
             if reforged:
                 value += REFORGE_GAIN[kind][_rolls(s)]
-            points += WEIGHT[kind] * value
-    return math.floor(points + 1e-6)
+            out[kind] = out.get(kind, 0) + WEIGHT[kind] * value
+    return out
 
 
 def _main_points(item: Item) -> float:
