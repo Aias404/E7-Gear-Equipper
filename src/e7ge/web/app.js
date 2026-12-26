@@ -435,10 +435,11 @@ async function removeHero(hero) {
   const fribbels = hero.createdHere ? "" : `\n\nAdd a hero brings it back with what it has in Fribbels. The next Export to Fribbels leaves it out there too.`;
   if (!confirm(`Remove ${hero.displayName} from the plan? Its planned gear becomes free, it leaves the Heroes tab, and what you set for it in this app (chosen gear, setup, saved builds) is forgotten.${fribbels}`)) return;
   const rows = [...document.querySelectorAll("tr[data-rank-hero]")].map((r) => r.dataset.rankHero), at = rows.indexOf(hero.key);
+  const picked = hero.key === state.selected;
   await state.saving; // a rank or setup changed just now
   await load("/api/settings", { removeHero: { heroId: hero.heroId } });
   const gone = !rankHeroes().some((h) => h.heroId === hero.heroId), next = rows[at + 1] || rows[at - 1];
-  if (gone && hero.key === state.selected && next && state.route.page === "ranks") pickRank(next); // the list stays where it is
+  if (gone && picked && next && state.route.page === "ranks") pickRank(next); // the list stays where it is
 }
 function keepAllButton(hero) {
   const keep = hero.slots.filter((s) => keepable(hero, s));

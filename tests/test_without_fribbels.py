@@ -274,3 +274,56 @@ def test_no_plan_is_started_next_to_one_that_cannot_be_read(tmp_path):
     for post in running(path):
         code, got = post("/api/settings", {"addHero": {"unitId": "2"}})
         assert code == 422 and "Could not read" in got["error"]
+
+
+def two_akis(app):
+    """Fribbels has two builds called Aki; the game has the copies 3 and 4."""
+    load_gear()
+    data = account()
+    data["heroes"].append({"id": "aki-2", "name": "Aki", "stars": 6})
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    app.state._save = None
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": [*UNITS, {**UNITS[2], "unitId": "4"}], "items": scan["items"]}, "scanner")
+
+
+def test_removing_a_copy_leaves_the_other_one_alone(app):  # noqa: F811
+    two_akis(app)
+    app("/api/settings", {"link": {"heroId": "aki", "unitId": "3"}})
+    assert unit(app.state.overview(), "4")["heroId"] == "aki-2"
+    ov = app("/api/settings", {"removeHero": {"heroId": "aki"}})[1]
+    assert unit(ov, "4")["heroId"] == "aki-2" and unit(ov, "3")["heroId"] is None
+    ov = app("/api/settings", {"addHero": {"heroId": "aki"}})[1]
+    assert (unit(ov, "3")["heroId"], unit(ov, "4")["heroId"]) == ("aki", "aki-2") and not appdata.load_settings()["hiddenUnits"]
+
+
+def test_adding_all_leaves_a_removed_build_out(app):  # noqa: F811
+    two_akis(app)
+    scan = scanner.load_scan()
+    scanner.save_scan({"heroes": UNITS, "items": scan["items"]}, "scanner")  # one Aki: the first build has it
+    app("/api/settings", {"link": {"heroId": "aki", "unitId": "3"}})
+    ov = app("/api/settings", {"removeHero": {"heroId": "aki"}})[1]
+    assert unit(ov, "3")["heroId"] == "aki-2"
+    ov = app("/api/settings", {"addHero": {"all": True}})[1]
+    assert unit(ov, "3")["heroId"] == "aki-2" and [h["heroId"] for h in ov["removedHeroes"]] == ["aki"]
+
+
+def test_removing_without_a_gear_load_ties_no_hero_in_game(app):  # noqa: F811
+    data = account()
+    for i in data["items"]:
+        i["ingameEquippedId"] = "3" if i.get("equippedById") == "kise" else ""  # Aki wore Kise's gear
+    app.path.write_text(json.dumps(data), encoding="utf-8")
+    app.state._save = None
+    app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    load_gear()
+    ov = app("/api/settings", {"addHero": {"heroId": "kise"}})[1]
+    assert unit(ov, "2")["heroId"] == "kise" and unit(ov, "3")["heroId"] == "aki"
+
+
+def test_a_build_moved_to_a_removed_hero_brings_it_back(app):  # noqa: F811
+    load_gear()
+    app("/api/settings", {"removeHero": {"heroId": "kise"}})
+    ov = app("/api/settings", {"move": {"fromHeroId": "aki", "toUnitId": "2"}})[1]
+    assert unit(ov, "2")["heroId"] == "kise" and not ov["removedHeroes"]
+    ov = app("/api/settings", {"undoMove": {"heroId": "kise"}})[1]
+    assert unit(ov, "2")["heroId"] == "kise" and worn(unit(ov, "2"))
