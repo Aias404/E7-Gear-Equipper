@@ -101,10 +101,19 @@ def test_each_copy_of_a_removed_hero_gets_its_own_back(app):  # noqa: F811
     aki = next(u for u in scan["heroes"] if u["unitId"] == "3")
     scanner.save_scan({**scan, "heroes": [*scan["heroes"], {**aki, "unitId": "4"}]}, "scanner")
     app("/api/settings", {"link": {"unitId": "3", "heroId": "aki"}})
+    app("/api/settings", {"removeHero": {"heroId": "aki"}})  # the other copy added now doesn't get what this one had
     second = app("/api/settings", {"addHero": {"unitId": "4"}})[1]["targetHeroId"]
+    assert second != "aki" and app("/api/settings", {"addHero": {"unitId": "3"}})[1]["targetHeroId"] == "aki"
     for h in ("aki", second):
         app("/api/settings", {"removeHero": {"heroId": h}})
     assert [app("/api/settings", {"addHero": {"unitId": u}})[1]["targetHeroId"] for u in ("3", "4")] == ["aki", second]
+
+
+def test_a_refused_nickname_leaves_the_plan_alone(app):  # noqa: F811
+    load_gear()
+    before = ranks(app.state.overview())
+    assert app("/api/settings", {"removeHero": {"heroId": "kise"}, "nickname": {"unitId": "", "name": "x"}})[0] == 422
+    assert ranks(app.state.overview()) == before
 
 
 def test_heroes_you_do_not_own_are_marked(app):  # noqa: F811
