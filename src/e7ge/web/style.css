@@ -479,6 +479,7 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 #detail:has(#optPage) > .opt-tabs { margin-bottom: 10px; }
 #optPage { flex: 1; display: grid; gap: 8px 16px; grid-template: "band band" auto "form list" minmax(220px, 1fr) "form gear" auto / 292px minmax(0, 1fr); }
 #optPage:has(> .folded) { grid-template-columns: 112px minmax(0, 1fr); }
+#optPage.saved-builds { grid-template: "band" auto "list" auto "gear" auto / minmax(0, 1fr); align-content: start; } /* no settings; the list is as long as it needs */
 #optBand { grid-area: band; }
 #optForm { grid-area: form; }
 #optBuilds { grid-area: list; }
@@ -566,6 +567,9 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .tick:hover { background: var(--border); }
 .tick input { margin: 0; width: 15px; height: 15px; flex: none; accent-color: var(--accent); }
 #optBuilds > .opt-results { flex: 1 1 0; min-height: 190px; max-height: none; margin: 0; }
+.saved-builds > #optBuilds > .opt-results { flex: none; min-height: 0; max-height: max(230px, 100vh - 610px); }
+.saved-builds .opt-results :is(th, td):first-child { text-align: left; }
+.saved-builds td .badge { margin-left: 6px; }
 #optBuilds .reforge-table :is(th, td) { padding: 3px 6px; }
 @media (max-width: 1640px) { /* every column fits from about 1360 px on */
   #optBuilds .reforge-table :is(th, td) { padding: 3px; font-size: 14px; }
