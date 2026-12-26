@@ -482,6 +482,7 @@ class ShopRun:
         if self.st.pending:
             self.st.pending.update(looks=0, presses=0)
         self.st.unknown = 0
+        self.st.skystones = None  # may have changed since: read again before it's shown or written down
         if self._way is not None:
             self._way = Way(arrived=self._way.arrived)
         self._stove = 0

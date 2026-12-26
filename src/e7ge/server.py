@@ -876,12 +876,14 @@ class AppState:
 
     def shop_status(self) -> dict:
         from e7ge.reader import shoprun
-        running = self.shop is not None and self.shop.running
+        # The run's own word, not the thread's: that still closes the chibi after `running` turned False, and the
+        # page asks no more once it saw that.
+        st = self.shop.status() if self.shop else {"running": False, "seq": 0, "state": None}
         # the totals only between runs: the overlay strip polls this 4 times a second
-        totals = None if running else shoprun.history_totals(appdata.data_dir() / shoprun.HISTORY)
+        totals = None if st["running"] else shoprun.history_totals(appdata.data_dir() / shoprun.HISTORY)
         if self.shop is None:
-            return {"running": False, "seq": 0, "state": None, "totals": totals}
-        return {**self.shop.status(), "chibi": _helper_status(self.shop), "totals": totals}
+            return {**st, "totals": totals}
+        return {**st, "chibi": _helper_status(self.shop), "totals": totals}
 
     def export_dir(self) -> Path:
         if self.save_path is not None and self.save_path.parent.is_dir():

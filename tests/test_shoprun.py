@@ -271,6 +271,35 @@ def test_resume_after_a_user_stop(tmp_path):
     assert len(lines) == 2 and sum(json.loads(x)["refreshes"] for x in lines) == 2
 
 
+def test_resume_never_writes_down_an_old_count(tmp_path):
+    game = Game([junk()])
+    r, inp = run(game, budget=3, tmp_path=tmp_path)
+    r._update(state="stopped", stoppedBy="user")
+    begin = inp.begin
+
+    def moved():
+        begin()
+        inp.stop("mouse_moved")
+        inp.check()
+    inp.begin = moved
+    r.resume()
+    r._thread.join(20)
+    assert r.status()["stoppedBy"] == "user" and r.status()["skystones"] is None
+    assert len((tmp_path / "h.jsonl").read_text().splitlines()) == 1
+
+
+def test_the_count_is_there_as_soon_as_a_run_says_it_ended(save_file):
+    from types import SimpleNamespace
+    from e7ge import appdata
+    from e7ge.server import AppState
+    state = AppState(save_file)
+    appdata.data_dir().mkdir(parents=True, exist_ok=True)
+    (appdata.data_dir() / shoprun.HISTORY).write_text('{"at": "2026-12-26 11:48:13", "have": 300}\n')
+    # the thread is still closing the chibi
+    state.shop = SimpleNamespace(running=True, helper=None, status=lambda: {"running": False, "seq": 6})
+    assert state.shop_status()["totals"]["have"] == 300
+
+
 def test_server_start_checks_and_one_run_at_a_time(save_file):
     pytest.importorskip("cv2")
     from e7ge.server import AppState
