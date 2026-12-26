@@ -307,10 +307,11 @@ function statLine(hero) {
 const SHEET = [["Attack", "atk", "Atk"], ["Defense", "def", "Def"], ["Health", "hp", "HP"], ["Speed", "spd", "Spd"],
   ["Crit chance", "cr", "CC", "%"], ["Crit damage", "cd", "CD", "%"], ["Effectiveness", "eff", "Eff", "%"], ["Effect resistance", "res", "Res", "%"]];
 function statSheet(hero) {
-  const s = hero.stats || {}, worn = hero.wornStats || {};
+  const s = hero.stats || {}, worn = hero.wornStats || {}, gain = hero.modGain || {};
   const rows = SHEET.filter(([, k]) => typeof s[k] === "number").map(([label, k, short, unit]) => {
     const change = k in worn ? optDiff(s[k] - worn[k]) : "";
     return `<div><dt>${picture("stat", STAT_KEY[short])}${label}</dt><dd>${change ? `<span class="change" title="With the gear ${esc(hero.displayName)} wears now, and what the planned gear changes. When Fribbels' stats count gear as reforged, so do these.">${change}<span>now ${optNum(worn[k])}</span></span>` : ""}
+      ${gain[k] ? `<span class="change" title="What the modifications this build counts on (Modify, on the pieces) still change. The big number is without them.">${optDiff(gain[k])}<span class="modified">modified</span></span>` : ""}
       <span>${optNum(s[k])}${unit ? `<small>${unit}</small>` : ""}</span></dd></div>`; });
   return rows.length ? `<dl class="stat-sheet" title="${statTip(hero)}">${rows.join("")}</dl>` : "";
 }
@@ -389,7 +390,7 @@ function slotCard(hero, slot) {
       <button type="button" class="keep" data-keep="${esc(slot.slot)}" title="Make the ${esc(slot.slot.toLowerCase())} ${esc(hero.displayName)} wears now its planned piece instead of this one, so Equip leaves it on. Export to Fribbels writes it into Fribbels' build too.">Keep worn</button></div>` : "";
   const kept = slot.kept ? `<div class="kept-note" title="You kept this piece from the game or chose it on the Optimize page${slot.keptFrom ? `; Fribbels had it planned for ${esc(slot.keptFrom)}, so it's off that hero's plan now` : ""}. Export to Fribbels writes it into Fribbels' build.">Chosen in this app${slot.keptFrom ? ` (was ${esc(slot.keptFrom)}'s)` : ""}
       <button type="button" data-unkeep="${esc(slot.slot)}" title="Forget this and plan Fribbels' piece for this slot again">Undo</button></div>` : "";
-  const swap = slot.swap ? `<div class="kept-note swap-note" title="The build you chose counts on this. Use a Greater or Epic modification gem on it in game, then load your gear again (Sync tab), so Equip knows the item's new stats."><span>Modify: ${esc(slot.swap.from)} → ${esc(slot.swap.to)}${MODIFIED_ICON}</span>
+  const swap = slot.swap ? `<div class="kept-note swap-note" title="The build you chose counts on this new value. A range is what the gem can give: that build was chosen before the app kept the value. Use a Greater or Epic modification gem on it in game, then load your gear again (Sync tab), so Equip knows the item's new stats."><span>Modify: ${esc(slot.swap.from)} → ${esc(slot.swap.to)}${MODIFIED_ICON}</span>
       <button type="button" data-unmod="${esc(item.ingameId)}" title="Leave this substat as it is, and don't show this again">Forget</button></div>` : "";
   const tick = todo ? `<label class="done-toggle" title="Tick when you've equipped this item yourself, to dim the card and lower the hero's count. Only kept on this PC; the app also notices equips by itself."><input type="checkbox" data-slot="${esc(slot.slot)}" ${done ? "checked" : ""}> Done</label>` : "";
   const owner = slot.status === "on_other_hero" && wearer(item);

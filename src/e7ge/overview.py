@@ -188,7 +188,34 @@ def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     again = old is not None and swap["to"] == swap["from"]  # rolled again for a higher value
     if old is None or not again and any(s.get("type") == swap["to"] for s in item.substats):
         return None
-    return {"from": format_stat(old["type"], old.get("value")), "to": ("higher " if again else "") + stat_label(swap["to"])}
+    if swap.get("value"):
+        to = format_stat(swap["to"], swap["value"])
+    else:  # chosen before the app kept the value: what the gem can give
+        to = ("higher " if again else "") + stat_label(swap["to"])
+        try:
+            from e7ge import optimizer as opt
+            if not again:
+                low, high = (opt.gem_value(item, swap["to"], min(opt._rolls(old), 5), pick) for pick in (min, max))
+                to = format_stat(swap["to"], f"{low}-{high}")
+        except ImportError:  # no numpy
+            pass
+    return {"from": format_stat(old["type"], old.get("value")), "to": to}
+
+
+def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict) -> dict:
+    """What the planned substat modifications still change in the build's stats (hero stat -> difference)."""
+    def done(item):
+        swap = mods.get(item.ingame_id) or {}
+        n = next((n for n, s in enumerate(item.substats) if s.get("type") == swap.get("from")), None)
+        if n is None or not swap.get("value"):
+            return item
+        from e7ge import optimizer
+        return optimizer.swapped(item, (n, swap["to"], swap["value"]))
+
+    if not (now := _own_stats(hero, info, items)):
+        return {}
+    then = _own_stats(hero, info, [done(i) for i in items])
+    return {k: then[k] - v for k, v in now.items() if then[k] != v}
 
 
 def _own_stats(hero: Hero, info: dict, items: list[Item], reforge: bool = False, least: int = 6) -> dict:
@@ -370,7 +397,8 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
         counts = Counter(s["status"] for s in slots)
         planned = [s["item"] for s in slots if s["item"]]
         worn_now = [s["current"] for s in slots if s["current"]]
-        stats = hero.stats or _own_stats(hero, info, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]) if hero else {}
+        planned_items = [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()] if hero else []
+        stats = hero.stats or _own_stats(hero, info, planned_items) if hero else {}
         heroes_out.append({
             "key": e["key"],
             "unitId": uid,
@@ -391,7 +419,9 @@ def build_overview(save: Save | None = None, scan: dict | None = None, settings:
             "iconCode": info.get("code") if info.get("icon") else None,
             "stats": stats,
             "ratings": _ratings(hero, info, stats, list(targets[hero.id].values())) if hero else {},
-            "buildScore": _build_score(stats, hero, [by_ingame.get(i.ingame_id, i) for i in targets[hero.id].values()]) if hero else {},
+            "buildScore": _build_score(stats, hero, planned_items) if hero else {},
+            # `stats` are with the gear as it is now; this comes on top once it's modified.
+            "modGain": _mod_gain(hero, info, planned_items, settings.get("mods") or {}) if any(s.get("swap") for s in slots) else {},
             "ownStats": hero is not None and not hero.stats,  # worked out by the app, not Fribbels'
             # Only while something planned isn't on yet.
             "wornStats": _worn_stats(hero, info, list(worn[uid].values()), list(targets[hero.id].values()))
