@@ -810,14 +810,16 @@ class AppState:
         return {**self.fleet.status(), "chibi": _helper_status(self.fleet)}
 
     # --- refreshing the Secret Shop (reader/shoprun.py) ---
-    def shop_start(self, want: list, budget: int, grab=None, read=None, inp=None, game=None) -> dict:
+    def shop_start(self, want: list, budget: int, grab=None, read=None, inp=None, game=None, check=False) -> dict:
         """Refresh the Secret Shop and buy the ticked items, until `budget` skystones are spent. From any
-        screen: a closed game is started, and the run finds its way to the Secret Shop (phase 4)."""
+        screen: a closed game is started, and the run finds its way to the Secret Shop (phase 4). `check`: only read there how many skystones there are."""
         from e7ge.reader import shop, shoprun
         want = set(want or ())
-        if not want or not want <= set(shop.WANTED):
+        if check:
+            want, budget = set(), 0
+        elif not want or not want <= set(shop.WANTED):
             raise ValueError("Tick at least one item to buy.")
-        if not isinstance(budget, int) or budget < shoprun.REFRESH_COST:
+        elif not isinstance(budget, int) or budget < shoprun.REFRESH_COST:
             raise ValueError(f"The budget must be at least {shoprun.REFRESH_COST} skystones (one refresh).")
         with self._starting():
             from e7ge import reader
@@ -1232,6 +1234,9 @@ def _make_handler(state: AppState):
                     self._json(state.fleet_resume(open_game=bool(self._body_json().get("openGame"))))
                 elif path == "/api/shop/start":
                     body = self._body_json()
+                    if body.get("check") is True:
+                        self._json(state.shop_start([], 0, check=True))
+                        return
                     want, budget = body.get("want"), body.get("budget")
                     if not (isinstance(want, list) and all(isinstance(k, str) for k in want)):
                         raise ValueError("want must be a list of items.")

@@ -75,14 +75,16 @@ def test_nothing_from_outside_until_it_is_turned_on(server):
 def test_start_and_stop_from_the_phone(server, allowed_phone, monkeypatch):
     base, state = server
     started = []
-    monkeypatch.setattr(state, "shop_start", lambda want, budget: started.append((want, budget)) or {"running": True})
+    monkeypatch.setattr(state, "shop_start", lambda want, budget, check=False: started.append((want, budget, check)) or {"running": True})
     monkeypatch.setattr(state, "shop_stop", lambda: {"running": False})
     order = {"want": ["covenant"], "budget": 9}
     assert ask(base, "/api/shop/start", {**PHONE, "Origin": "https://evil.example"}, order)[0] == 403
     assert ask(base, "/api/shop/start", {**PHONE, "Origin": f"http://{HOST}"}, order)[0] == 403
     assert started == []
     assert ask(base, "/api/shop/start", {**PHONE, "Origin": f"https://{HOST}"}, order)[0] == 200
-    assert started == [(["covenant"], 9)]
+    assert started == [(["covenant"], 9, False)]
+    assert ask(base, "/api/shop/start", {**PHONE, "Origin": f"https://{HOST}"}, {"check": True})[0] == 200
+    assert started[1:] == [([], 0, True)]
     assert ask(base, "/api/shop/stop", {**PHONE, "Origin": f"https://{HOST}"}, {})[0] == 200
 
 

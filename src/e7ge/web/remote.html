@@ -47,6 +47,8 @@
   .run li { overflow-wrap: anywhere; } .run li small { display: block; color: var(--muted); }
   label span { min-width: 0; overflow-wrap: anywhere; }
   label small { white-space: nowrap; }
+  .have { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .have small { display: block; } .have button { width: auto; min-height: 48px; padding: 4px 16px; }
   .muted { color: var(--muted); font-size: 15px; margin: 0; }
   #error { color: var(--bad); margin: 0; }
   /* find a build */
@@ -140,6 +142,8 @@
   </section>
   <section class="tab" id="shopTab" hidden>
   <section class="run" id="run" role="status" hidden><p id="message"></p><p id="counts"></p></section>
+  <div class="have"><span>Your skystones: <b id="have"></b> <small id="haveAt" class="muted"></small></span>
+    <button type="button" id="check">Check now</button></div>
   <form id="form">
     <fieldset id="options" aria-label="Budget and what to buy">
       <label>Skystones to spend <input id="budget" type="number" inputmode="numeric" min="3" step="1" required></label>
@@ -246,12 +250,16 @@ function renderShop() {
   $("start").className = st && st.canResume ? "" : "primary";
   $("resume").hidden = busy || !(st && st.canResume);
   $("stop").hidden = !busy;
+  $("check").hidden = busy || !!(st && st.canResume);
+  const totals = (st && st.totals) || {}, have = running ? st.skystones : totals.have;
+  setText("have", have != null ? num(have) : running ? "reading…" : "not read yet");
+  setText("haveAt", have != null && !running ? new Date(totals.haveAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
   $("run").hidden = !(st && st.state);
   if (!st || !st.state) return;
   const bought = Object.keys(NAMES).filter((k) => (st.bought || {})[k] || (st.want || []).includes(k))
     .map((k) => `${(st.bought || {})[k] || 0} ${NAMES[k]}`).join(", ");
   setText("message", st.error || st.message || "");
-  setText("counts", `Spent ${num(st.spent)} of ${num(st.budget)} skystones and ${num(st.goldSpent)} gold. Bought ${bought}.`);
+  setText("counts", !st.budget ? "" : `Spent ${num(st.spent)} of ${num(st.budget)} skystones and ${num(st.goldSpent)} gold. Bought ${bought}.`);
   $("run").className = `run ${running ? "" : st.state === "finished" ? "ok" : "bad"}`;
 }
 async function refresh(kind = tab) {
@@ -291,6 +299,7 @@ $("form").addEventListener("submit", (e) => {
   localStorage.setItem("shop", JSON.stringify({ budget, want }));
   send("/api/shop/start", { want, budget });
 });
+$("check").addEventListener("click", () => send("/api/shop/start", { check: true }));
 $("resume").addEventListener("click", () => send("/api/shop/resume", {}));
 $("stop").addEventListener("click", () => send("/api/shop/stop", {}));
 

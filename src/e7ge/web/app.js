@@ -526,7 +526,7 @@ function resultBlock(res, hero) {
 // Preparing a run can take seconds; a second press used to start a second run (live, 2026-12-07).
 // While a start is on its way every start button is greyed out (the .starting class survives the
 // page's redraws) and further presses are ignored; the server refuses a second start as well.
-const START_BUTTONS = ["watchStart", "equipLive", "equipGuide", "equipUndo", "equipResume", "fleetStart", "fleetResume", "shopStart", "shopResume"];
+const START_BUTTONS = ["watchStart", "equipLive", "equipGuide", "equipUndo", "equipResume", "fleetStart", "fleetResume", "shopStart", "shopResume", "shopCheck"];
 async function starting(button, fn) {
   if (state.starting) return;
   state.starting = true;
@@ -1068,7 +1068,8 @@ function renderShop() {
   if (!q) pollShop(); // the stopped run and the totals, once
   const num = (v) => (v == null ? "?" : Number(v).toLocaleString("en-US"));
   // One table (Henwei 2026-12-21: minimal): what to buy, what this run bought and spent, and every run added up.
-  const ran = !!(st && st.state), b = (ran && st.bought) || {};
+  const checked = !!(st && st.state && !st.budget); // only read the skystones
+  const ran = !!(st && st.state) && !checked, b = (ran && st.bought) || {};
   const t = st && st.totals && st.totals.runs ? st.totals : null;
   const cells = (now, all, expected = "") => `${ran ? `<td>${now}</td>` : ""}${t ? `<td>${all}</td><td class="muted">${expected}</td>` : ""}`;
   const items = SHOP_ITEMS.map(([key, name, price]) => `<tr><th scope="row"><label title="Buy ${name} whenever a row shows it for exactly ${price}">
@@ -1076,11 +1077,16 @@ function renderShop() {
   const spent = ran || t ? `<tbody class="shop-spent">${[["Refreshes", ran && num(st.refreshes), t && num(t.refreshes)],
     [`${picture("item", "skystone")}Skystones spent`, ran && `${num(st.spent)} of ${num(st.budget)}`, t && num(t.skystones)], [`${picture("item", "gold")}Gold spent`, ran && num(st.goldSpent), t && num(t.gold)]]
     .map(([label, now, all]) => `<tr><th scope="row" colspan="2">${label}</th>${cells(now, all)}</tr>`).join("")}</tbody>` : "";
-  const why = !ran ? "" : st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
+  const left = st && (running ? st.skystones : st.totals && st.totals.have);
+  const have = left == null ? `<span class="muted">${running ? "reading…" : "not read yet"}</span>`
+    : `<b>${num(left)}</b>${running ? "" : ` <span class="muted">${esc(whenText(new Date(st.totals.haveAt) / 1000))}</span>`}`;
+  const why = !(ran || checked) ? "" : st.state === "stopped" ? (st.error || st.message) : running ? st.message : "";
   const can = state.shopWant.size && state.shopBudget >= 3;
   $("detail").innerHTML = `
     ${pageHead("Refresh the Secret Shop", `Works from any screen, even with the game closed. The app refreshes and buys the ticked items until the budget is spent. F12 or moving the mouse stops.`)}
-    <div class="shop"><label class="shop-budget" title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Spend up to
+    <div class="shop"><p class="shop-have">${picture("item", "skystone")}Your skystones: ${have}
+      ${running || (st && st.canResume) ? "" : `<button type="button" id="shopCheck" title="Opens the Secret Shop, starting Epic Seven if it's closed, and reads how many skystones you have. Spends nothing.">Check now</button>`}</p>
+    <label class="shop-budget" title="Skystones to spend on refreshes in this run (3 per refresh). The run also stops when fewer than 3 are left or the gold runs out.">Spend up to
       <input type="number" id="shopBudget" min="3" step="3" value="${esc(state.shopBudget)}" ${running ? "disabled" : ""}> ${picture("item", "skystone")}skystones
       <span class="muted">(${Math.floor(state.shopBudget / 3)} refreshes)</span></label>
     <table class="shop-table"><thead><tr><th scope="col">Buy</th><th scope="col">Price</th>${ran ? `<th scope="col">${running ? "This run" : "Last run"}</th>` : ""}${t ? `<th scope="col">All runs</th><th scope="col" title="What the drop rates would give: about one Covenant per 25 refreshes and one Mystic per 98 (from Asgarrrr's e7-shop-refresher)">Expected</th>` : ""}</tr></thead>
@@ -1094,9 +1100,9 @@ function renderShop() {
       ${running ? "" : mouseToggle()}
     </div></div>`;
 }
-async function startShop() {
+async function startShop(order = { want: [...state.shopWant], budget: Number(state.shopBudget) }) {
   try {
-    const st = await call("/api/shop/start", { want: [...state.shopWant], budget: Number(state.shopBudget) });
+    const st = await call("/api/shop/start", order);
     state.shop = { running: st.running, seq: 0, st };
     hideMessage();
     renderShop();
@@ -2517,6 +2523,7 @@ $("detail").addEventListener("click", (e) => {
       : t.id === "equipResume" ? resumeEquip()
       : t.id === "fleetStart" ? startFleet()
       : t.id === "shopStart" ? startShop()
+      : t.id === "shopCheck" ? startShop({ check: true })
       : t.id === "shopResume" ? resumeShop()
       : resumeFleet());
   }

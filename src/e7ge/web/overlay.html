@@ -29,9 +29,9 @@ async function poll() {
     let st, mode;
     if (shop && shop.running) {
       const b = shop.bought || {};
-      mode = "Shop refresh";
+      mode = shop.budget ? "Shop refresh" : "Skystones";
       st = { ...shop, slots: {}, seq: `shop-${shop.seq}` };
-      document.getElementById("slots").textContent = `${shop.spent}/${shop.budget} skystones · Covenant ${b.covenant || 0} · Mystic ${b.mystic || 0}${(shop.want || []).includes("friendship") ? ` · Friendship ${b.friendship || 0}` : ""}`;
+      document.getElementById("slots").textContent = !shop.budget ? "" : `${shop.spent}/${shop.budget} skystones · Covenant ${b.covenant || 0} · Mystic ${b.mystic || 0}${(shop.want || []).includes("friendship") ? ` · Friendship ${b.friendship || 0}` : ""}`;
     } else if (fleet && fleet.running) {  // several heroes: the current hero's run, or the hero-to-hero steps
       const done = fleet.heroes.filter((h) => h.state === "done").length;
       const cur = fleet.heroes.find((h) => h.key === fleet.current);
@@ -46,7 +46,7 @@ async function poll() {
       seq = st.seq;
       document.getElementById("mode").textContent = mode;
       document.getElementById("msg").textContent = (st.slot && st.running ? st.slot + ": " : "") + (st.message || st.error || st.state || "") + (st.canResume ? " Resume it from the app." : "");
-      if (mode !== "Shop refresh") document.getElementById("slots").innerHTML = SLOTS.map((s) => {
+      if (!(shop && shop.running)) document.getElementById("slots").innerHTML = SLOTS.map((s) => {
         const v = (st.slots || {})[s];
         return v === "done" ? `<span class="ok">${s[0]}✓</span>` : `<span>${s[0]}·</span>`;
       }).join(" ");
