@@ -56,7 +56,7 @@ def test_the_phone_reaches_nothing_else(server, allowed_phone):
         assert ask(base, path, PHONE)[0] == 403, path
     for path in ("/api/plan/import", "/api/gear", "/api/settings", "/api/remote", "/api/startup",
                  "/api/equip/start", "/api/shop/status", "/api/fleet/heroes", "/api/auto/reload",
-                 "/api/optimize/several", "/api/optimize/heroes", "/api/hero-setup", "/api/enhance", "/icons/set/speed.png"):
+                 "/api/optimize/heroes", "/api/enhance", "/icons/set/speed.png"):
         assert ask(base, path, PHONE, {})[0] == 403, path
 
 
@@ -111,11 +111,11 @@ def test_equipping_from_the_phone(server, allowed_phone, monkeypatch):
 def test_finding_a_build_from_the_phone(server, allowed_phone, monkeypatch):
     base, state = server
     hero = {"key": "u:1", "heroId": "a", "unitId": "1", "name": "Aki", "displayName": "Aki #1", "rank": 1, "element": "fire",
-            "iconCode": "c1", "skills": ["s1"], "stats": {"atk": 1}}
-    monkeypatch.setattr(state, "overview", lambda: {"dataDir": "C:\\private", "scan": {"itemCount": 1}, "heroes": [
+            "iconCode": "c1", "skills": ["s1"], "setup": None, "searched": True, "wearing": 1, "removed": False, "stats": {"atk": 1}}
+    monkeypatch.setattr(state, "overview", lambda: {"dataDir": "C:\\private", "scan": {"itemCount": 1}, "undoPlan": "Aki added", "heroes": [
         {**hero, "slots": [{"current": {"ingameId": "7", "name": "x"}}, {"current": None}]}]})
     assert json.loads(ask(base, "/api/optimize/heroes", PHONE)[1]) == {
-        "loaded": True, "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
+        "loaded": True, "undoPlan": "Aki added", "heroes": [{k: v for k, v in hero.items() if k != "stats"} | {"worn": ["7"]}]}
     monkeypatch.setattr(state, "optimize", lambda hero_id, form, search, search_id: {"heroId": hero_id, "form": form})
     assert json.loads(ask(base, "/api/optimize", PHONE, {"heroId": "a", "form": None})[1]) == {"heroId": "a", "form": None}
 
@@ -160,6 +160,35 @@ def test_using_a_build_changes_only_the_plan(server, allowed_phone):
                   {"heroId": hero, "gear": [1]}, {"heroId": hero, "gear": {item.gear: item.ingame_id}, "mods": [1]}):
         assert ask(base, "/api/optimize/use", PHONE, wrong)[0] == 422, wrong
     assert state.plan() is after
+
+
+def test_changing_the_plan_from_the_phone(server, allowed_phone):
+    base, state = server
+
+    def change(**body):
+        status, answer = ask(base, "/api/optimize/plan", PHONE, body)
+        assert status == 200 or json.loads(answer)["error"]
+        assert status == 422 or json.loads(answer) == {}  # not the overview: it holds paths
+        return status
+
+    before, order = appdata.load_settings(), [h.id for h in state.plan().heroes]
+    first, last = order[0], order[-1]
+    assert change(rank={"heroId": last, "rank": 1}, chibi={"on": True}, gameScreen={"width": 1024, "height": 576},
+                  nickname={"unitId": "1", "name": "x"}, link={"heroId": first, "unitId": "1"}) == 200
+    assert [h.id for h in state.plan().heroes] == [last, *order[:-1]]
+    assert appdata.load_settings() == before and "1" not in state.plan().links.values()
+    shown = json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])["undoPlan"]
+    assert change(removeHero={"heroId": first}) == 200 and first not in [h.id for h in state.plan().heroes]
+    assert change(undoPlan=shown) == 422  # the phone was behind: that would bring the hero back instead
+    assert change(undoPlan=json.loads(ask(base, "/api/optimize/heroes", PHONE)[1])["undoPlan"]) == 200
+    assert change(undoPlan=shown) == 200 and [h.id for h in state.plan().heroes] == order
+    now = state.plan()
+    for wrong in ({}, {"chibi": {"on": True}}, {"rank": {"heroId": last}}, {"rank": {"heroId": last, "rank": "1"}}, {"rank": 1},
+                  {"undoPlan": "Something else"}, {"keep": {"heroId": last, "gear": {}}}, {"move": {"fromHeroId": "gone"}}):
+        assert change(**wrong) == 422, wrong
+    assert state.plan() is now
+    assert ask(base, "/api/hero-setup", PHONE, {"heroId": first})[0] == 200
+    assert ask(base, "/api/gamedata/heroes", PHONE)[0] == 200
 
 
 class Tailscale:
