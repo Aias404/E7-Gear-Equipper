@@ -605,6 +605,8 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
 .piece li:has(s) { flex-wrap: wrap; gap: 0 6px; } .piece li s + b { margin-left: auto; }
 .piece li s { color: var(--muted); }
 .piece-foot { color: var(--muted); }
+.piece.none { background: none; border: 1px dashed var(--border); color: var(--muted); }
+.piece.none .icon { opacity: .5; margin: 0; }
 .piece-foot > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .piece-head > span:last-child { flex: none; line-height: 0; }
 .piece :is(.portrait-wrap, .portrait) { width: 34px; height: 34px; }
