@@ -32,6 +32,19 @@ def _fake(monkeypatch, row=ROW, price=("184,000", 0.95), title="Secret Shop", di
     return crop_w
 
 
+def _header(img, coin=852, gem=1037, digits=3, after=None):
+    """The coin, the gem and white digits right of each; `after`: the next icon's left side."""
+    img[11:43, coin:coin + 32] = (30, 150, 230)
+    img[14:46, gem:gem + 20] = (230, 150, 60)
+    for x in [coin + 37 + 12 * i for i in range(10)] + [gem + 30 + 14 * i for i in range(digits)]:
+        img[30:49, x:x + 9] = 240
+    img[8:32, 1144:1168] = (30, 90, 220)  # a notification dot, as orange as the coin
+    img[6:26, 1428:1446] = (230, 150, 60)  # the menu button, as blue as the gem
+    if after:
+        img[20:52, after:after + 34] = 240
+    return img
+
+
 def _shop_image(rows):
     """A 1493 × 840 shop: per row (coin centre y, sold) an orange coin and a green (or grey) button."""
     img = np.full((840, 1493, 3), 20, np.uint8)
@@ -39,7 +52,7 @@ def _shop_image(rows):
         img[cy - 19:cy + 20, shop.COIN_X[0]:shop.COIN_X[1]] = (12, 38, 58) if sold else (35, 116, 181)
         x0, y0, x1, y1 = shop.BUTTON
         img[cy + y0:cy + y1, x0:x1] = (15, 27, 19) if sold else (35, 70, 37)
-    return img
+    return _header(img)
 
 
 def test_rows_prices_and_sold(monkeypatch):
@@ -52,6 +65,36 @@ def test_rows_prices_and_sold(monkeypatch):
     row = r["rows"][1]
     assert row["category"] == "Summon" and row["name"] == "Covenant Bookmarks" and row["price"] == 184000
     assert row["buy"] == [shop.BUY_AT[0], 438 + shop.BUY_AT[1]] and row["wanted"] == "covenant"
+
+
+@pytest.mark.parametrize("coin, gem, digits, after", [
+    (852, 1037, 3, None),
+    (791, 976, 3, 1068),  # one more icon in the header moves both left (live 2026-12-27)
+    (762, 947, 5, 1068),
+])
+def test_gold_and_skystones_are_found_by_their_icons(monkeypatch, coin, gem, digits, after):
+    from e7ge.reader import rec
+    seen = []
+    monkeypatch.setattr(rec, "read_line", lambda crop: (seen.append(crop.shape[1]), ("193", 0.9))[1])
+    img = _header(np.full((840, 1493, 3), 20, np.uint8), coin, gem, digits, after)
+    assert shop.read_header(img, gearlist._Scale(1493, 840)) == (193, 193)
+    text = 14 * (digits - 1) + 9
+    assert seen == [text + 6, gem - 4 - (coin + 34)]  # the whole number, nothing of the next icon
+
+
+def test_header_without_icons_or_with_half_a_number_is_not_read(monkeypatch):
+    from e7ge.reader import rec
+    sc = gearlist._Scale(1493, 840)
+    monkeypatch.setattr(rec, "read_line", lambda crop: ("0,68319", 0.95))  # what the old fixed box read live
+    img = np.full((840, 1493, 3), 20, np.uint8)
+    assert shop.read_header(img, sc) == (None, None)
+    assert shop.read_header(_header(img), sc) == (None, None)
+    assert not shop._whole("0,170,683")  # its start cut off
+    monkeypatch.setattr(rec, "read_line", lambda crop: ("415", 0.95))
+    twice = _header(img.copy())
+    twice[14:46, 940:970] = (30, 150, 230)  # orange art behind the digits: which one is the coin?
+    assert shop.read_header(twice, sc) == (None, 415)
+    assert [t for t in ("193", "20,170,683", "20.170.683", "1193") if not shop._whole(t)] == []
 
 
 def test_not_the_shop(monkeypatch):
@@ -116,8 +159,9 @@ CAPTURES = os.environ.get("E7GE_SHOP_CAPTURES")
 def test_real_captures(monkeypatch, name, rows, dialog):
     import cv2
     img = cv2.imread(str(Path(CAPTURES) / f"{name}.png"))
-    _fake(monkeypatch, row=[], price=("", 0.0))[0] = img.shape[1]
+    _fake(monkeypatch, row=[], price=("184,000", 0.9))[0] = img.shape[1]
     r = shop.read_shop(img)
+    assert (r["skystones"] is None) == (dialog is not None)  # found in the header
     assert [(row["y"], row["sold"]) for row in r["rows"]] == rows
     assert (r["dialog"] or {}).get("kind") == dialog
     assert r["refresh"] == [168, 509]
