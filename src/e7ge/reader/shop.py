@@ -22,8 +22,13 @@ import re
 from e7ge.reader import gearlist, ocr
 
 TITLE = (0, 0, 300, 80)
-GOLD = (886, 21, 1034, 57)
-SKYSTONES = (1067, 21, 1136, 57)
+# Gold and skystones are found by their icons: the header moves left when the game adds an icon there (live
+# 2026-12-27, a clock) and with longer numbers.
+HEADER = (700, 12, 1420, 66)  # up to the blue menu button
+ICON_H = (26, 40)  # the coin and the gem are ~32 px tall, the notification dots ~24
+NUMBER_Y = (21, 57)
+COIN_TO_NUMBER, GEM_TO_NUMBER = 34, 30  # from the icon's left side, past its "+"
+NUMBER_GAP = 14  # a gap this wide ends the number
 REFRESH_AT = (254, 769)
 LIST_TOP = 83  # rows above this lie under the header
 COIN_X = (1251, 1288)
@@ -56,11 +61,47 @@ def _text(img, sc, box) -> list:
     return [line.text.strip() for line in sorted(lines, key=lambda l: l.y) if line.text.strip()]
 
 
-def _number(img, box) -> int | None:
+def _number(img, box, ok=lambda text: True) -> int | None:
     from e7ge.reader import rec
     text, conf = rec.read_line(gearlist._crop(img, box))
     digits = re.sub(r"[^0-9]", "", text or "")
-    return int(digits) if conf >= 0.8 and digits else None
+    return int(digits) if conf >= 0.8 and digits and ok(text) else None
+
+
+def _icons(img, sc, mask) -> list:
+    """(left, right) in capture pixels of the header's blobs in `mask` as tall as the coin or the gem."""
+    import cv2
+    import numpy as np
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return sorted((sc(HEADER[0]) + int(x), sc(HEADER[0]) + int(x + w)) for x, _, w, h, _ in stats[1:]
+                  if sc(ICON_H[0]) <= h <= sc(ICON_H[1]) and sc(14) <= w <= sc(ICON_H[1]))
+
+
+def _whole(text: str) -> bool:
+    """A number read in full: "20,170,683", not "0,68319" (half of one and the start of the next)."""
+    return re.fullmatch(r"\d+|\d{1,3}([.,]\d{3})+", text.replace(" ", "")) is not None
+
+
+def read_header(img, sc) -> tuple:
+    """(gold, skystones) at the top right; None for one that can't be found or read in full."""
+    part = gearlist._crop(img, sc.box(HEADER)).astype(int)
+    b, g, r = part[..., 0], part[..., 1], part[..., 2]
+    gems = _icons(img, sc, (b > 120) & (b - r > 60))
+    if len(gems) != 1:
+        return None, None
+    gem = gems[0]
+    y0, y1 = sc(NUMBER_Y[0]), sc(NUMBER_Y[1])
+    start = end = gem[0] + sc(GEM_TO_NUMBER)
+    white = (img[sc(28):sc(52), start:sc(HEADER[2])].min(axis=2) > 170).any(axis=0)
+    for x, on in enumerate(white, start):
+        if on:
+            end = x + 1
+        elif x - end >= sc(NUMBER_GAP):
+            break
+    skystones = _number(img, (start, y0, end + sc(6), y1), _whole) if end > start else None
+    coins = [c for c in _icons(img, sc, (r > 150) & (r - b > 90)) if c[1] < gem[0]]
+    gold = _number(img, (coins[-1][0] + sc(COIN_TO_NUMBER), y0, gem[0] - sc(4), y1), _whole) if coins else None
+    return gold, skystones
 
 
 def _green(bgr) -> bool:
@@ -163,8 +204,7 @@ def read_shop(img) -> dict:
     out["isShop"] = "secret shop" in out["title"].lower()
     if not out["isShop"]:
         return out
-    out["gold"] = _number(img, sc.box(GOLD))
-    out["skystones"] = _number(img, sc.box(SKYSTONES))
+    out["gold"], out["skystones"] = read_header(img, sc)
     out["rows"] = [row for cy in coin_rows(img, sc) if (row := read_row(img, sc, cy))]
     for row in out["rows"]:
         row["wanted"] = wanted(row)
