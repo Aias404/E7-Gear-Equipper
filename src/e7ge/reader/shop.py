@@ -79,11 +79,12 @@ def _icons(img, sc, mask) -> list:
 
 def _whole(text: str) -> bool:
     """A number read in full: "20,170,683", not "0,68319" (half of one and the start of the next)."""
-    return re.fullmatch(r"\d+|\d{1,3}([.,]\d{3})+", text.replace(" ", "")) is not None
+    return re.fullmatch(r"\d+|[1-9]\d{0,2}([.,]\d{3})+", text.replace(" ", "")) is not None
 
 
 def read_header(img, sc) -> tuple:
-    """(gold, skystones) at the top right; None for one that can't be found or read in full."""
+    """(gold, skystones) at the top right; None for one that can't be found for sure (more than one icon looks
+    like it) or read in full: no number is safer than a wrong one."""
     part = gearlist._crop(img, sc.box(HEADER)).astype(int)
     b, g, r = part[..., 0], part[..., 1], part[..., 2]
     gems = _icons(img, sc, (b > 120) & (b - r > 60))
@@ -100,7 +101,7 @@ def read_header(img, sc) -> tuple:
             break
     skystones = _number(img, (start, y0, end + sc(6), y1), _whole) if end > start else None
     coins = [c for c in _icons(img, sc, (r > 150) & (r - b > 90)) if c[1] < gem[0]]
-    gold = _number(img, (coins[-1][0] + sc(COIN_TO_NUMBER), y0, gem[0] - sc(4), y1), _whole) if coins else None
+    gold = _number(img, (coins[0][0] + sc(COIN_TO_NUMBER), y0, gem[0] - sc(4), y1), _whole) if len(coins) == 1 else None
     return gold, skystones
 
 

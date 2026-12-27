@@ -89,6 +89,11 @@ def test_header_without_icons_or_with_half_a_number_is_not_read(monkeypatch):
     img = np.full((840, 1493, 3), 20, np.uint8)
     assert shop.read_header(img, sc) == (None, None)
     assert shop.read_header(_header(img), sc) == (None, None)
+    assert not shop._whole("0,170,683")  # its start cut off
+    monkeypatch.setattr(rec, "read_line", lambda crop: ("415", 0.95))
+    twice = _header(img.copy())
+    twice[14:46, 940:970] = (30, 150, 230)  # orange art behind the digits: which one is the coin?
+    assert shop.read_header(twice, sc) == (None, 415)
     assert [t for t in ("193", "20,170,683", "20.170.683", "1193") if not shop._whole(t)] == []
 
 
