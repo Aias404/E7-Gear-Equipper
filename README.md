@@ -116,7 +116,7 @@ py -3.15 -m pip install -e ".[dev,scanner,reader,desktop]"
 py -3.15 -m pytest
 ```
 
-Start it with `run.bat`. `CLAUDE.md` explains how the app is built, released and updated.
+Start it with `run.bat`. `CLAUDE.md` and `docs/architecture/` explain how the app is built, released and updated.
 
 ## License
 
