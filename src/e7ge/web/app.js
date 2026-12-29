@@ -814,7 +814,7 @@ function parseRoute() {
 }
 function applyRoute() {
   if (location.hash !== noticeAt) $("notice").hidden = true;
-  if ($("rankList")) state.rankSpot = rankSpot(); // for coming back
+  if ($("rankList")) { state.rankSpot = rankSpot(); $("rankList").remove(); } // for coming back; rebuilt then (Sync only hides it)
   state.route = parseRoute();
   typeBox.hidePopover();
   state.rankDrag = null; // a row that's gone never tells that its drag ended
@@ -1421,24 +1421,16 @@ function renderRanks() {
   renderSetup(hero);
   if (fresh) requestAnimationFrame(backToRankSpot); // later: a new page starts at the top
 }
-// Where you left the list, and whether the picked hero's row was in view there.
+// Where you left the list.
 function rankSpot() {
-  return { list: $("rankList").scrollTop, page: window.scrollY, key: state.selected, seen: rankRowSeen() };
+  return { list: $("rankList").scrollTop, page: window.scrollY };
 }
-function rankRowSeen() {
-  const row = $("rankList").querySelector("tr.on");
-  if (!row) return false;
-  const { top, bottom } = rankView(), box = row.getBoundingClientRect();
-  return box.bottom > top && box.top < bottom;
-}
-// Back to it. The picked row is brought into view only if another hero was picked meanwhile, or the row moved out of sight.
+// Back to exactly there, whatever you did elsewhere. The first time, the picked hero's row is brought into view.
 function backToRankSpot() {
   if (!$("rankList")) return;
-  const was = state.rankSpot, told = !$("notice").hidden; // a message at the top of the page comes first
-  if (was) { $("rankList").scrollTop = was.list; window.scrollTo(0, told ? 0 : was.page); }
-  const row = $("rankList").querySelector("tr.on");
-  if (row && !told && (!was || was.key !== state.selected || was.seen) && !rankRowSeen()) row.scrollIntoView({ block: "center" });
-  else if (row && told && !rankRowSeen()) $("rankList").scrollTop += row.getBoundingClientRect().top - rankView().top; // the list alone
+  const was = state.rankSpot, row = $("rankList").querySelector("tr.on");
+  if (was) { $("rankList").scrollTop = was.list; window.scrollTo(0, was.page); }
+  else if (row) row.scrollIntoView({ block: "nearest" });
 }
 function renderRankColumns() {
   const { by } = state.rankSort, on = state.rankCols;
