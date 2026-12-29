@@ -740,4 +740,6 @@ th.rank-stat .stat-pic { display: block; margin: 0 0 2px auto; }
   .rank-setup { display: table-cell; }
   .tick:has([data-rank-col=setup]) { display: flex; }
   td.rank-setup { max-width: none; width: auto; min-width: 170px; }
+  /* the page itself scrolls here and keeps its place, so a message stays in view */
+  #notice:not([hidden]) { position: fixed; z-index: 4; inset: auto 0 0; margin: 8px; max-height: 50vh; overflow-y: auto; background: var(--panel); }
 }
