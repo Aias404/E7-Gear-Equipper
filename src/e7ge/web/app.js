@@ -68,7 +68,7 @@ const state = {
   reforgeHidden: new Set(stored("reforgeHidden", [])), // heroes left off the list
   reforgeShowHidden: false,
   reforgeLimit: 15, // rows shown; "Show more" adds REFORGE_PAGE
-  modify: null, // the Modify page's list: { key, result, busy, error }
+  modify: null, // the Modify page's list: { key, worn, result, busy, error }
   modifyWorn: stored("modifyWorn", true),
   modifyGain: stored("modifyGain", 8), // the least build score a change must add
   enhance: null, // the Enhance page's list: { key, result, busy, error }
@@ -830,6 +830,7 @@ function applyRoute() {
   if (BUILD_PAGES.includes(state.route.page)) state.opt = null; // search again: the plan or the gear may have changed
   state.setup = state.setupFor = null; // read again
   if (state.route.page === "enhance") state.enhance = null; // same here
+  if (state.route.page === "modify") state.modify = null;
   if (state.route.page === "sync") pollScan();
   if (state.many) { state.many.ctl.abort(); state.many.stale = true; } // same here, and the filters
   if (state.route.page === "shop" && state.shop && !state.shop.running) pollShop(); // the phone may have started a run
@@ -903,7 +904,7 @@ function renderReforge() {
 
 // ---- gear worth a modification gem (optimizer.py: worth_modifying) ----
 async function loadModify(key, body) {
-  const mine = state.modify = { key, busy: true, result: state.modify && state.modify.result };
+  const mine = state.modify = { key, busy: true, worn: body.worn, result: state.modify && state.modify.worn === body.worn ? state.modify.result : null };
   try { mine.result = await call("/api/modify", body); } catch (e) { mine.error = e.message; mine.result = null; }
   mine.busy = false;
   if (state.modify === mine && state.route.page === "modify") render();
@@ -914,7 +915,7 @@ function modifyCell(h, s) {
   const id = item.ingameId || item.id;
   const planned = s.swap && s.item && (s.item.ingameId || s.item.id) === id ? s.swap : null; // chosen with the build: goes before advice
   const swap = planned || (state.modify.result.heroes[h.heroId] || {})[id];
-  if (!swap || (!planned && swap.gain < state.modifyGain)) return "";
+  if (!swap) return "";
   const tip = `${item.set} ${item.gear} · ${item.rank || ""} +${item.enhance} · ${item.main}. Change ${swap.from} into ${swap.to} with a modification gem. `
     + (planned ? "This hero's build counts on it." : `That adds about ${Math.round(swap.gain)} to the build score.`);
   return `<td class="rf-cell" title="${esc(tip)}">${tile(item)}<span class="rf-main rf-swap"><s>${esc(swap.from)}</s><b>${esc(swap.to)}</b>${planned ? "Planned" : `+${Math.round(swap.gain)}`}</span></td>`;
@@ -922,8 +923,8 @@ function modifyCell(h, s) {
 function renderModify() {
   const ov = state.overview, worn = state.modifyWorn;
   const forms = Object.fromEntries(ov.heroes.filter((h) => h.heroId && manyForm(h)).map((h) => [h.heroId, manyForm(h)]));
-  const key = JSON.stringify([worn, forms, ov.heroes.map((h) => h.heroId && [h.heroId, h.searched, h.stats, h.setup, h.slots.map((s) => worn ? s.current : s.item)])]);
-  if (!state.modify || (state.modify.key !== key && !state.modify.busy)) loadModify(key, { worn, forms });
+  const key = JSON.stringify([worn, state.modifyGain, forms, ov.heroes.map((h) => h.heroId && [h.heroId, h.searched, h.stats, h.setup, h.slots.map((s) => [worn ? s.current : s.item, s.swap])])]);
+  if (!state.modify || (state.modify.key !== key && !state.modify.busy)) loadModify(key, { worn, forms, least: state.modifyGain });
   if (!$("modList")) $("detail").innerHTML = `${upgradeTabs("modify")}
     ${pageHead("Gear to modify", `The one substat to change on each piece with a modification gem, by the hero's priorities and limits under <a href="#/ranks">Optimizer</a>, Find a build.`)}
     <div class="page-tools"><span id="modSegs"></span>

@@ -331,10 +331,11 @@ def swapped(item: Item, swap: tuple) -> Item:
     return replace(item, substats=subs)
 
 
-def worth_modifying(unit: "Unit", items: list[Item], req: Request) -> dict:
+def worth_modifying(unit: "Unit", items: list[Item], req: Request, least: float = 0, leave=()) -> dict:
     """The modification that helps a build most, for each of its pieces that has one: item ID -> (one of `swaps`, the
     build score it adds). Crit chance over 100% counts for nothing, and none takes the build (further) outside the
-    limits. The best one is picked first and the others with that one done, so all of them together make sense too."""
+    limits. The best one is picked first and the others with that one done, so all of them together make sense too: that's
+    why ones that add less than `least` are left out here. `leave`: IDs of items not to change."""
     sets = Counter(i.set for i in items)
     factor = np.array(damage_factor(sets))
     total = unit.start + sum(unit.gear(i, req.reforge) for i in items)
@@ -351,11 +352,11 @@ def worth_modifying(unit: "Unit", items: list[Item], req: Request) -> dict:
                 return False
         return True
 
-    left = [(i.id, swap, unit.gear(swapped(i, swap), req.reforge) - unit.gear(i, req.reforge)) for i in items for swap in swaps(i, req)]
+    left = [(i.id, swap, unit.gear(swapped(i, swap), req.reforge) - unit.gear(i, req.reforge)) for i in items if i.id not in leave for swap in swaps(i, req)]
     out = {}
     while True:
         ranked = sorted(((score(total + change) - score(total), item, swap, change) for item, swap, change in left), key=lambda c: -c[0])
-        best = next((c for c in ranked if c[0] > 1e-6 and fits(total + c[3])), None)
+        best = next((c for c in ranked if c[0] > 1e-6 and c[0] >= least and fits(total + c[3])), None)
         if best is None:
             return out
         gain, item, swap, change = best

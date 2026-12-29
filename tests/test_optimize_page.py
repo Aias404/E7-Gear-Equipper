@@ -532,7 +532,7 @@ def test_several_builds_are_used_all_or_none(app):
 
 
 def test_gear_worth_modifying(app):
-    modify = lambda **more: app("/api/modify", {"forms": {}, "worn": False, **more})[1]  # noqa: E731
+    modify = lambda **more: app("/api/modify", {"forms": {}, "worn": False, "least": 0, **more})[1]  # noqa: E731
     got = modify()
     # Kise's search in Fribbels: health counts in full, speed for 2 thirds. Tama and Aki were never searched.
     assert set(got["heroes"]) == {"kise"} and set(got["leftOut"]) == {"tama", "aki"}
@@ -543,12 +543,34 @@ def test_gear_worth_modifying(app):
     assert all(s["from"].startswith("Health") for s in got["heroes"]["kise"].values())  # too slow already: no speed may go
     assert set(got["leftOut"]) == {"aki"}
     assert modify(worn=True)["heroes"] == {}  # nobody wears anything without a gear load
-    assert app("/api/modify", {"forms": None})[0] == 422
+    assert app("/api/modify", {"forms": None, "least": 0})[0] == app("/api/modify", {"forms": {}})[0] == 422
 
 
 def test_gear_worn_in_the_game_worth_modifying(app):
     items = [{**i, "ingameEquippedId": "7" if i["equippedById"] == "aki" else ""} for i in account()["items"]]
     scanner.save_scan({"heroes": [{"unitId": "7", "name": "Kise", "stars": 6}], "items": items}, "scanner")
-    got = app("/api/modify", {"forms": {}, "worn": True})[1]
+    got = app("/api/modify", {"forms": {}, "worn": True, "least": 0})[1]
     assert set(got["heroes"]) == {"kise"} and set(got["heroes"]["kise"]) <= {i["ingameId"] for i in items if i["ingameEquippedId"]}
     assert got["heroes"]["kise"]
+
+
+def test_advice_counts_on_the_planned_modifications(app):
+    speed = hero(app("/api/settings", {})[1], "kise")["stats"]["spd"]
+    form = asdict(opt.Request(priority={"hp": 1}, gem="high", limits={"spd": (speed - 6, None)}))  # two pieces may lose Speed 3
+
+    def losing():
+        got = app("/api/modify", {"forms": {"kise": form}, "worn": False, "least": 0})[1]["heroes"]["kise"]
+        return {i for i, s in got.items() if s["from"] == "Speed 3"}
+    assert len(losing()) == 2
+    gear = {s: str(n) for n, s in enumerate(GEAR_SLOTS, 107)}
+    mods = {g: {"from": "Speed", "to": "Health", "value": 259} for g in ("107", "109")}
+    app("/api/settings", {"keep": {"heroId": "kise", "gear": gear, "mods": mods}})
+    assert not losing()
+
+
+def test_an_odd_search_leaves_out_only_that_hero(app):
+    odd = account()
+    odd["heroes"][1]["optimizationRequest"] = {"inputSetsOne": 5}
+    bring(app, odd)
+    got = app("/api/modify", {"forms": {"aki": asdict(opt.Request(priority={"hp": 1}))}, "worn": False, "least": 0})[1]
+    assert set(got["heroes"]) == {"aki"} and "kise" in got["leftOut"]

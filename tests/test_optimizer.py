@@ -413,3 +413,15 @@ def test_the_modifications_worth_most_for_a_build():
     low = before["eff"]
     kept = opt.worth_modifying(unit, items, replace(req, gem="high", limits={"eff": (low - 10, None)}))  # room for one
     assert sum(n == 1 for (n, *_), _ in kept.values()) == 1
+
+
+def test_a_change_that_needs_a_smaller_one_goes_with_it():
+    items = [Item.from_json(gear(0, "Weapon", subs=[("Speed", 3, 1), ("Attack", 90, 6)])),
+             Item.from_json(gear(1, "Helmet", subs=[("EffectivenessPercent", 8, 1), ("Attack", 90, 6)]))]
+    req = opt.Request(priority={"hp": 1, "spd": .1}, gem="high", mod_to=["Speed", "HealthPercent"], mod_keep=["Attack"])
+    unit = opt.Unit(STATUS, {"stars": 6}, req.priority)
+    req.limits = {"spd": (opt.build_stats(unit, items)["spd"], None)}
+    for least in (0, 1, 5, 8):  # whatever is left out, the rest together stays within the limits
+        found = opt.worth_modifying(unit, items, req, least)
+        after = opt.build_stats(unit, [opt.swapped(i, found[i.id][0]) if i.id in found else i for i in items])
+        assert after["spd"] >= req.limits["spd"][0] and all(gain >= least for _, gain in found.values())
