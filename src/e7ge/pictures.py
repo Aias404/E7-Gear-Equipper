@@ -96,24 +96,27 @@ def _plain(name) -> str:
 
 
 def url_of(kind: str, key: str) -> str | None:
-    """The picture's address: from the fixed list above, or a checked path out of E7 Codex's lists.
-    A few heroes are rigs on top of each other: the rig and skin of "<code>.1" are the first one over the hero's own."""
+    """The picture's address. The rig and skin of "<code>.1" are the first one drawn over the hero's own."""
+    code, _, layer = key.partition(".") if kind in ("rig", "skin") else (key, "", "0")
+    return dict(zip("0123456789", _urls(kind, code))).get(layer or "0")
+
+
+def _urls(kind: str, key: str) -> list[str]:
+    """From the fixed list above, or checked paths out of E7 Codex's lists. More than one: a hero of several rigs
+    on top of each other. All out of one look at the list, which can be busy the next time."""
     if kind in FIXED:
-        return FIXED[kind].get(key)
+        return [FIXED[kind][key]] if key in FIXED[kind] else []
     if kind not in KINDS or not key:
-        return None
-    layer = ""
-    if kind in ("rig", "skin"):
-        key, _, layer = key.partition(".")
+        return []
     if kind in ("artifact", "card"):
         rows, plain = _codex("artifacts"), _plain(key)
         fits = (lambda r: plain and _plain(r.get("name")) == plain,)
     else:
         name = next((n for n, v in gamedata.hero_data().items() if v.get("code") == key), None)
         if name is None or not gamedata._SAFE.match(key):
-            return None
+            return []
         if kind == "banner":
-            return f"{gamedata.RAW_BASE}data/cachedimages/{key}_l.png"
+            return [f"{gamedata.RAW_BASE}data/cachedimages/{key}_l.png"]
         rows = _codex("units")
         fits = (lambda r: r.get("id") == key, lambda r: r.get("id") == f"{key}_1", lambda r: _plain(r.get("name")) == _plain(name))
     for row in (r for fit in fits for r in rows if fit(r)):
@@ -121,14 +124,11 @@ def url_of(kind: str, key: str) -> str | None:
         if kind in ("rig", "skin"):
             path = path[0].get("json") if isinstance(path, list) and path and isinstance(path[0], dict) else None
         if isinstance(path, str) and _PATH.fullmatch(path):
-            if layer:
-                over = row.get("layers")
-                over = dict(zip("123456789", over if isinstance(over, list) else [])).get(layer)
-                path = f"assets/{over}/{over}.json"
-                if over is None or not _PATH.fullmatch(path):
-                    return None
-            return CODEX + (path.removesuffix(".json") + ".png" if kind == "skin" else path)
-    return None
+            paths = [path]
+            if kind in ("rig", "skin") and isinstance(row.get("layers"), list):
+                paths += [f"assets/{over}/{over}.json" for over in row["layers"]]
+            return [CODEX + (p.removesuffix(".json") + ".png" if kind == "skin" else p) for p in paths if _PATH.fullmatch(p)]
+    return []
 
 
 def _numbers(text: str) -> list[int]:
@@ -191,15 +191,13 @@ def _layered(urls: list[str]) -> bytes | None:
 
 def get(kind: str, key: str) -> tuple[bytes, str] | None:
     """The picture (or rig) and its content type, or None when it can't be had."""
-    url = url_of(kind, key)
-    if url is None:
+    urls = _urls(kind, key) if kind == "rig" else [url] if (url := url_of(kind, key)) else []
+    if not urls:
         return None
+    url = urls[0]
     file = f"{kind}-{url.rsplit('/', 1)[1] if kind in FIXED or kind in ('artifact', 'card') else key}"
-    urls = [url]
-    if kind == "rig":
-        while over := url_of(kind, f"{key}.{len(urls)}"):
-            urls.append(over)
-        file += f"-{len(urls)}" * (len(urls) > 1)  # another file than before the app knew layers
+    if len(urls) > 1:
+        file += f"-{len(urls)}"  # another file than before the app knew layers
     path = appdata.data_dir() / "cache" / "icons" / kind / file
     try:
         data = path.read_bytes()

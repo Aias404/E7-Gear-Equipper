@@ -183,7 +183,7 @@ def test_a_rig_is_cut_down_to_what_the_page_plays(site):
     assert pictures.get("rig", "c1155") == (data, kind)  # a broken file is downloaded again
 
 
-def test_a_hero_of_several_layers(site):
+def test_a_hero_of_several_layers(site, monkeypatch):
     units = [{**UNITS[0], "layers": ["c1155_2", "../evil"]}, {**UNITS[0], "id": "npc1", "layers": ["a", "b", "c"]}]
     site.answers[pictures.CODEX + "data/units.json"] = json.dumps(units).encode()
     over = pictures.CODEX + "assets/c1155_2/c1155_2"
@@ -193,7 +193,10 @@ def test_a_hero_of_several_layers(site):
     for url in (pictures.CODEX + "assets/c1155_1/c1155_1", over):
         assert pictures.get("rig", "c1155") is None  # not without all of them
         site.answers |= {url + ".json": json.dumps(rig()).encode(), url + ".atlas": ATLAS}
-    data, kind = pictures.get("rig", "c1155")
+    with monkeypatch.context() as m:  # the list is there once, then busy: never a rig with layers missing
+        lists = iter([units])
+        m.setattr(pictures, "_codex", lambda name: next(lists, []))
+        data, kind = pictures.get("rig", "c1155")
     got = json.loads(data)
     assert kind == "application/json" and [r["size"] for r in (got, *got["layers"])] == [[64, 32]] * 2
     n = len(site.asked)
