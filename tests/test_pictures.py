@@ -183,6 +183,23 @@ def test_a_rig_is_cut_down_to_what_the_page_plays(site):
     assert pictures.get("rig", "c1155") == (data, kind)  # a broken file is downloaded again
 
 
+def test_a_hero_of_several_layers(site):
+    units = [{**UNITS[0], "layers": ["c1155_2", "../evil"]}, {**UNITS[0], "id": "npc1", "layers": ["a", "b", "c"]}]
+    site.answers[pictures.CODEX + "data/units.json"] = json.dumps(units).encode()
+    over = pictures.CODEX + "assets/c1155_2/c1155_2"
+    assert pictures.url_of("rig", "c1155.1") == over + ".json" and pictures.url_of("skin", "c1155.1") == over + ".png"
+    for key in ("c1155.2", "c1155.3", "c1155.x", "c1155.1.1", "c9999.1"):
+        assert pictures.url_of("skin", key) is None
+    for url in (pictures.CODEX + "assets/c1155_1/c1155_1", over):
+        assert pictures.get("rig", "c1155") is None  # not without all of them
+        site.answers |= {url + ".json": json.dumps(rig()).encode(), url + ".atlas": ATLAS}
+    data, kind = pictures.get("rig", "c1155")
+    got = json.loads(data)
+    assert kind == "application/json" and [r["size"] for r in (got, *got["layers"])] == [[64, 32]] * 2
+    n = len(site.asked)
+    assert pictures.get("rig", "c1155") == (data, kind) and len(site.asked) == n
+
+
 def test_an_old_rigs_whole_places_become_changes():
     keys = {"body": [{"time": 0}, {"time": 1, "offset": 2, "vertices": [12, 1]}], "arm": [{"vertices": [3]}]}
     got = json.loads(pictures._rig(json.dumps(rig(ffd={"default": {"s": keys}})).encode(), ATLAS))["idle"]["deform"]["s"]
