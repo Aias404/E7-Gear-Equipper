@@ -52,6 +52,7 @@ const state = {
   setup: null, // the hero setup on the Rank and setup page, and what can be chosen (server.py: hero_setup)
   saving: Promise.resolve(), // the last change made there
   rankSearch: "",
+  rankSpot: null, // how far the Rank and setup list and page were scrolled when you left it
   rankSort: { by: "rank", up: true }, // a stat sorts highest first (up: false) until its column is clicked again
   rankOrder: null, // hero IDs as just ranked, until that is saved: a refresh meanwhile still has the old order
   rankCols: stored("rankCols", ["setup", ...OPT_STATS.map(([k]) => k)]), // the columns shown there
@@ -813,6 +814,7 @@ function parseRoute() {
 }
 function applyRoute() {
   if (location.hash !== noticeAt) $("notice").hidden = true;
+  if ($("rankList")) state.rankSpot = rankSpot(); // for coming back
   state.route = parseRoute();
   typeBox.hidePopover();
   state.rankDrag = null; // a row that's gone never tells that its drag ended
@@ -836,6 +838,7 @@ function applyRoute() {
 }
 const go = (hash) => { if (location.hash !== hash) location.hash = hash; else applyRoute(); };
 window.addEventListener("hashchange", applyRoute);
+history.scrollRestoration = "manual"; // Back would scroll the page before rankSpot has read it
 
 // ---- gear to reforge (overview.py: item "needs", hero "toReforge") ----
 function reforgeCell(item) {
@@ -1386,10 +1389,12 @@ function renderRanks() {
   const all = rankHeroes(), hero = all.find((h) => h.key === state.selected) || all[0], q = state.rankSearch.toLowerCase();
   const outside = outsidePlan(), six = outside.filter((h) => h.wearing === 6 && !h.removed).length;
   if (!all.length) {
+    state.rankSpot = null;
     $("detail").innerHTML = `${optTabs("ranks")}${outside.length ? `<p class="muted">Your plan is empty. Add the heroes you want builds for: each joins with the gear it wears now, and you can rank them afterwards.</p>${rankAdd(outside, six)}` : GET_STARTED}`;
     return;
   }
-  if (!$("rankList")) {
+  const fresh = !$("rankList");
+  if (fresh) {
     $("detail").innerHTML = `${optTabs("ranks")}<div class="ranks"><section><div class="page-tools">
         <input id="rankSearch" type="search" placeholder="Search heroes" aria-label="Search heroes" value="${esc(state.rankSearch)}"><span id="rankAdd"></span>
         <button type="button" id="rankColumns" popovertarget="rankCols" title="Choose which columns the table shows: the setup, stats, and what Find a build works out, like EHP and MaxCrit">Columns</button><div id="rankCols" class="pop" popover></div></div>
@@ -1414,6 +1419,26 @@ function renderRanks() {
     if (now) { now.focus(); if (now.select) now.select(); }
   }
   renderSetup(hero);
+  if (fresh) requestAnimationFrame(backToRankSpot); // later: a new page starts at the top
+}
+// Where you left the list, and whether the picked hero's row was in view there.
+function rankSpot() {
+  return { list: $("rankList").scrollTop, page: window.scrollY, key: state.selected, seen: rankRowSeen() };
+}
+function rankRowSeen() {
+  const row = $("rankList").querySelector("tr.on");
+  if (!row) return false;
+  const { top, bottom } = rankView(), box = row.getBoundingClientRect();
+  return box.bottom > top && box.top < bottom;
+}
+// Back to it. The picked row is brought into view only if another hero was picked meanwhile, or the row moved out of sight.
+function backToRankSpot() {
+  if (!$("rankList")) return;
+  const was = state.rankSpot, told = !$("notice").hidden; // a message at the top of the page comes first
+  if (was) { $("rankList").scrollTop = was.list; window.scrollTo(0, told ? 0 : was.page); }
+  const row = $("rankList").querySelector("tr.on");
+  if (row && !told && (!was || was.key !== state.selected || was.seen) && !rankRowSeen()) row.scrollIntoView({ block: "center" });
+  else if (row && told && !rankRowSeen()) $("rankList").scrollTop += row.getBoundingClientRect().top - rankView().top; // the list alone
 }
 function renderRankColumns() {
   const { by } = state.rankSort, on = state.rankCols;
@@ -1768,9 +1793,9 @@ async function useBuild() {
   try {
     const data = await call("/api/settings", { keep: { heroId: hero.heroId, gear: buildGear(b, r.items), mods: buildMods(b, Object.values(r.items)) } });
     hideMessage();
-    go("#/hero/" + encodeURIComponent(hero.key));
+    go("#/ranks/" + encodeURIComponent(hero.key));
     setOverview(data);
-    showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> to put it on.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}${swapCount(b) ? ` It counts on a modification of ${swapCount(b)} substat${swapCount(b) === 1 ? "" : "s"}, marked <b>Modify</b> below. Do that in game and load your gear again before you equip.` : ""}`);
+    showNotice(`This is ${esc(hero.displayName)}'s build now. Press <b>Equip</b> on <a href="#/hero/${encodeURIComponent(hero.key)}">their page</a> to put it on.${losers.length ? ` It takes gear from ${losers.join(", ")}.` : ""}${swapCount(b) ? ` It counts on a modification of ${swapCount(b)} substat${swapCount(b) === 1 ? "" : "s"}, marked <b>Modify</b> there. Do that in game and load your gear again before you equip.` : ""}`);
   } catch (err) { showMessage(err.message); }
 }
 
