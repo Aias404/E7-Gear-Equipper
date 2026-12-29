@@ -4,9 +4,26 @@
 // shortcut: path constraints (a glow gliding along a curve, 2 of 16 heroes looked at) stay still, add them if missed.
 "use strict";
 
-function playRig(canvas, data, image) {
-  const RAD = Math.PI / 180, gl = canvas.getContext("webgl", { premultipliedAlpha: true, stencil: true, antialias: true });
+// `images`: the texture of the rig and of each of `data.layers`, the rigs some heroes have on top (Psyche's front, sparks).
+function playRig(canvas, data, images) {
+  const gl = canvas.getContext("webgl", { premultipliedAlpha: true, stencil: true, antialias: true });
   if (!gl) throw new Error("no WebGL");
+  const layers = [data, ...(data.layers || [])].map((d, i) => playLayer(gl, d, images[i]));
+  const face = layers.find((l) => l.face)?.face; // in Psyche's it's the front that has it
+  if (!(face?.[1] > 0)) throw new Error("no face");
+
+  // One picture at `t` seconds: the face `head` of the way down, the feet at `feet`, and `middle` of the way across.
+  function draw(t, { head = 0.2, feet = 0.95, middle = 0.5 } = {}) {
+    const W = canvas.width, H = canvas.height, scale = (feet - head) * H / (1.28 * face[1]), ground = -0.28 * face[1]; // the feet, everywhere in the game
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    for (const l of layers) l.draw(t, [face[0] + (0.5 - middle) * W / scale, ground + (feet - 0.5) * H / scale, 2 * scale / W, 2 * scale / H]);
+  }
+  return { draw, length: layers[0].length };
+}
+
+function playLayer(gl, data, image) {
+  const RAD = Math.PI / 180;
 
   // ---- the skeleton ----
   const at = Object.fromEntries(data.bones.map((b, i) => [b.name, i]));
@@ -147,11 +164,10 @@ function playRig(canvas, data, image) {
     [gl.FRAGMENT_SHADER, "precision mediump float; uniform sampler2D t; varying vec2 vu; varying vec4 vc; void main() { gl_FragColor = texture2D(t, vu) * vec4(vc.rgb * vc.a, vc.a); }"]]) {
     const sh = gl.createShader(type); gl.shaderSource(sh, code); gl.compileShader(sh); gl.attachShader(program, sh);
   }
-  gl.linkProgram(program); gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  ["p", "u", "c"].forEach((n, i) => { const l = gl.getAttribLocation(program, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, i < 2 ? 2 : 4, gl.FLOAT, false, 32, i * 8); });
-  const view = gl.getUniformLocation(program, "view");
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.linkProgram(program);
+  const buffer = gl.createBuffer(), texture = gl.createTexture(), view = gl.getUniformLocation(program, "view");
+  const places = ["p", "u", "c"].map((n) => gl.getAttribLocation(program, n));
+  gl.bindTexture(gl.TEXTURE_2D, texture);
   // the textures already hold colors times alpha: sent on as they are
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
   for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
@@ -168,17 +184,14 @@ function playRig(canvas, data, image) {
   }
 
   pose(0);
-  const face = world[at.ui_face], face0 = face ? [face[4], face[5]] : []; // Psyche's rig has none
-  if (!(face0[1] > 0)) throw new Error("no face");
+  const head = world[at.ui_face], face = head && [head[4], head[5]];
 
-  // One picture at `t` seconds: the face `head` of the way down, the feet at `feet`, and `middle` of the way across.
-  function draw(t, { head = 0.2, feet = 0.95, middle = 0.5 } = {}) {
+  function draw(t, seen) {
     t %= length;
-    const W = canvas.width, H = canvas.height, scale = (feet - head) * H / (1.28 * face0[1]), ground = -0.28 * face0[1]; // the feet, everywhere in the game
     pose(t);
-    gl.viewport(0, 0, W, H);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-    gl.uniform4f(view, face0[0] + (0.5 - middle) * W / scale, ground + (feet - 0.5) * H / scale, 2 * scale / W, 2 * scale / H);
+    gl.useProgram(program); gl.bindTexture(gl.TEXTURE_2D, texture); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); // the layers share the canvas
+    places.forEach((l, i) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, i < 2 ? 2 : 4, gl.FLOAT, false, 32, i * 8); });
+    gl.uniform4f(view, ...seen);
     let clipEnd = null;
     for (const slot of slots) {
       let name = slot.attachment, color = slot.color, k;
@@ -204,5 +217,5 @@ function playRig(canvas, data, image) {
     flush();
     gl.disable(gl.STENCIL_TEST);
   }
-  return { draw, length };
+  return { draw, length, face };
 }

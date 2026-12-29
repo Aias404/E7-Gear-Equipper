@@ -740,11 +740,12 @@ async function showFigure(code) {
   await new Promise((done) => setTimeout(done, 150)); // clicking through the list doesn't load everyone
   if (mine !== figures) return;
   try {
-    const skin = new Image();
-    skin.src = `/icons/skin/${code}.png`;
-    const [rig] = await Promise.all([fetch(`/icons/rig/${code}.png`).then((r) => (r.ok ? r.json() : Promise.reject(new Error("no rig")))), skin.decode()]);
+    // ?layers: browsers keep a rig for a week, also one from before the app knew layers
+    const load = async (key) => { const skin = new Image(); skin.src = `/icons/skin/${key}.png`; await skin.decode(); return skin; };
+    const [rig, skin] = await Promise.all([fetch(`/icons/rig/${code}.png?layers`).then((r) => (r.ok ? r.json() : Promise.reject(new Error("no rig")))), load(code)]);
+    const skins = [skin, ...await Promise.all((rig.layers || []).map((_, i) => load(`${code}.${i + 1}`)))];
     if (mine !== figures) return;
-    const canvas = document.createElement("canvas"), play = playRig(canvas, rig, skin);
+    const canvas = document.createElement("canvas"), play = playRig(canvas, rig, skins);
     play.draw(0); // a rig that can't be drawn: the still drawing
     canvas.addEventListener("webglcontextlost", () => { if (canvas.isConnected) onStage = null; }); // the next redraw starts it again
     stage.append(canvas);

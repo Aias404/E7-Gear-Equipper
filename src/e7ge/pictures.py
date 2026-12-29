@@ -96,28 +96,39 @@ def _plain(name) -> str:
 
 
 def url_of(kind: str, key: str) -> str | None:
-    """The picture's address: from the fixed list above, or a checked path out of E7 Codex's lists."""
+    """The picture's address. The rig and skin of "<code>.1" are the first one drawn over the hero's own."""
+    code, _, layer = key.partition(".") if kind in ("rig", "skin") else (key, "", "0")
+    return dict(zip("0123456789", _urls(kind, code))).get(layer or "0")
+
+
+def _urls(kind: str, key: str) -> list[str]:
+    """From the fixed list above, or checked paths out of E7 Codex's lists. More than one: a hero of several rigs
+    on top of each other. All out of one look at the list, which can be busy the next time."""
     if kind in FIXED:
-        return FIXED[kind].get(key)
+        return [FIXED[kind][key]] if key in FIXED[kind] else []
     if kind not in KINDS or not key:
-        return None
+        return []
     if kind in ("artifact", "card"):
         rows, plain = _codex("artifacts"), _plain(key)
         fits = (lambda r: plain and _plain(r.get("name")) == plain,)
     else:
         name = next((n for n, v in gamedata.hero_data().items() if v.get("code") == key), None)
         if name is None or not gamedata._SAFE.match(key):
-            return None
+            return []
         if kind == "banner":
-            return f"{gamedata.RAW_BASE}data/cachedimages/{key}_l.png"
+            return [f"{gamedata.RAW_BASE}data/cachedimages/{key}_l.png"]
         rows = _codex("units")
         fits = (lambda r: r.get("id") == key, lambda r: r.get("id") == f"{key}_1", lambda r: _plain(r.get("name")) == _plain(name))
-    for path in (r.get(_FIELDS[kind]) for fit in fits for r in rows if fit(r)):
+    for row in (r for fit in fits for r in rows if fit(r)):
+        path = row.get(_FIELDS[kind])
         if kind in ("rig", "skin"):
             path = path[0].get("json") if isinstance(path, list) and path and isinstance(path[0], dict) else None
         if isinstance(path, str) and _PATH.fullmatch(path):
-            return CODEX + (path.removesuffix(".json") + ".png" if kind == "skin" else path)
-    return None
+            paths = [path]
+            if kind in ("rig", "skin") and isinstance(row.get("layers"), list):
+                paths += [f"assets/{over}/{over}.json" for over in row["layers"]]
+            return [CODEX + (p.removesuffix(".json") + ".png" if kind == "skin" else p) for p in paths if _PATH.fullmatch(p)]
+    return []
 
 
 def _numbers(text: str) -> list[int]:
@@ -163,12 +174,30 @@ def _rig(data: bytes, atlas: bytes) -> bytes:
         raise ValueError(f"not a rig: {e!r}") from e
 
 
+def _layered(urls: list[str]) -> bytes | None:
+    """The rig at the first address, with the ones to draw over it in "layers". None unless all of them are there."""
+    rigs = []
+    for url in urls:
+        if not (data := _download(url)):
+            return None
+        try:
+            rigs.append(_rig(data, _download(url.removesuffix("json") + "atlas") or b""))
+        except ValueError:
+            return None
+    if len(rigs) == 1:
+        return rigs[0]
+    return rigs[0][:-1] + b',"layers":[' + b",".join(rigs[1:]) + b"]}"
+
+
 def get(kind: str, key: str) -> tuple[bytes, str] | None:
     """The picture (or rig) and its content type, or None when it can't be had."""
-    url = url_of(kind, key)
-    if url is None:
+    urls = _urls(kind, key) if kind == "rig" else [url] if (url := url_of(kind, key)) else []
+    if not urls:
         return None
+    url = urls[0]
     file = f"{kind}-{url.rsplit('/', 1)[1] if kind in FIXED or kind in ('artifact', 'card') else key}"
+    if len(urls) > 1:
+        file += f"-{len(urls)}"  # another file than before the app knew layers
     path = appdata.data_dir() / "cache" / "icons" / kind / file
     try:
         data = path.read_bytes()
@@ -176,12 +205,7 @@ def get(kind: str, key: str) -> tuple[bytes, str] | None:
     except (OSError, EOFError, zlib.error):
         data = b""
     if not _type(data):  # not there yet, or a broken file
-        data = _download(url)
-        if data and kind == "rig":
-            try:
-                data = _rig(data, _download(url.removesuffix("json") + "atlas") or b"")
-            except ValueError:
-                return None
+        data = _layered(urls) if kind == "rig" else _download(url)
         if not data or not _type(data):
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
