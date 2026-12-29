@@ -1388,6 +1388,7 @@ function renderRanks() {
   const all = rankHeroes(), hero = all.find((h) => h.key === state.selected) || all[0], q = state.rankSearch.toLowerCase();
   const outside = outsidePlan(), six = outside.filter((h) => h.wearing === 6 && !h.removed).length;
   if (!all.length) {
+    state.rankSpot = null;
     $("detail").innerHTML = `${optTabs("ranks")}${outside.length ? `<p class="muted">Your plan is empty. Add the heroes you want builds for: each joins with the gear it wears now, and you can rank them afterwards.</p>${rankAdd(outside, six)}` : GET_STARTED}`;
     return;
   }
