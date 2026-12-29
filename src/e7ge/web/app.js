@@ -814,7 +814,7 @@ function parseRoute() {
 }
 function applyRoute() {
   if (location.hash !== noticeAt) $("notice").hidden = true;
-  if ($("rankList")) state.rankSpot = rankSpot(); // for coming back
+  if ($("rankList")) { state.rankSpot = rankSpot(); $("rankList").remove(); } // for coming back; rebuilt then (Sync only hides it)
   state.route = parseRoute();
   typeBox.hidePopover();
   state.rankDrag = null; // a row that's gone never tells that its drag ended
