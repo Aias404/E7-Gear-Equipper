@@ -331,6 +331,39 @@ def swapped(item: Item, swap: tuple) -> Item:
     return replace(item, substats=subs)
 
 
+def worth_modifying(unit: "Unit", items: list[Item], req: Request) -> dict:
+    """The modification that helps a build most, for each of its pieces that has one: item ID -> (one of `swaps`, the
+    build score it adds). Crit chance over 100% counts for nothing, and none takes the build (further) outside the
+    limits. The best one is picked first and the others with that one done, so all of them together make sense too."""
+    sets = Counter(i.set for i in items)
+    factor = np.array(damage_factor(sets))
+    total = unit.start + sum(unit.gear(i, req.reforge) for i in items)
+    total = total + sum(n // pieces(s) * unit.set_bonus(s) for s, n in sets.items() if s)
+    crit = max(unit.weights[CR], 0) * gearscore.WEIGHT["CriticalHitChancePercent"]
+
+    def score(stats):
+        return stats[BS] - crit * max(stats[CR] - 100, 0)
+
+    def fits(then):
+        for name, (low, high) in req.limits.items():
+            now, new = (measure(name, t.__getitem__, factor, unit.skills) for t in (total, then))
+            if low is not None and new < min(low, now) or high is not None and new > max(high, now):
+                return False
+        return True
+
+    left = [(i.id, swap, unit.gear(swapped(i, swap), req.reforge) - unit.gear(i, req.reforge)) for i in items for swap in swaps(i, req)]
+    out = {}
+    while True:
+        ranked = sorted(((score(total + change) - score(total), item, swap, change) for item, swap, change in left), key=lambda c: -c[0])
+        best = next((c for c in ranked if c[0] > 1e-6 and fits(total + c[3])), None)
+        if best is None:
+            return out
+        gain, item, swap, change = best
+        out[item] = swap, gain
+        total = total + change
+        left = [c for c in left if c[0] != item]
+
+
 class Unit:
     """One hero's stats without gear: `status` is the hero's `calculatedStatus` in the hero data with its `skills`
     (gamedata.py), `raw` the hero in the save (its artifact, imprint and other bonuses; artifact and exclusive equipment = "aei").

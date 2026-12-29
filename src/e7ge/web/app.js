@@ -64,17 +64,20 @@ const state = {
   shopWant: new Set(stored("shopWant", ["covenant", "mystic"])), // items ticked on the shop page
   shopBudget: stored("shopBudget", 90), // skystones to spend per run
   reforgeWorn: stored("reforgeWorn", false), // "Gear to reforge" page: gear worn now instead of the planned builds
-  reforgeSort: stored("reforgeSort", "rank"), // "rank" (hero rank) or "most"
-  reforgeHidden: new Set(stored("reforgeHidden", [])), // heroes left off the reforge list
+  reforgeSort: stored("reforgeSort", "rank"), // "rank" (hero rank) or "most"; also on the Modify page, like the next three
+  reforgeHidden: new Set(stored("reforgeHidden", [])), // heroes left off the list
   reforgeShowHidden: false,
   reforgeLimit: 15, // rows shown; "Show more" adds REFORGE_PAGE
+  modify: null, // the Modify page's list: { key, result, busy, error }
+  modifyWorn: stored("modifyWorn", true),
+  modifyGain: stored("modifyGain", 8), // the least build score a change must add
   enhance: null, // the Enhance page's list: { key, result, busy, error }
   enhanceGoal: stored("enhanceGoal", 80), // score a piece should reach at +15
   enhanceRole: stored("enhanceRole", ""), // "" = the kind of hero each piece suits best
   enhanceLimit: 15,
 };
 
-const HERO_PAGES = ["hero", "move"], OPT_PAGES = ["ranks", "optimize", "builds", "optimize-several"], UPGRADE_PAGES = ["reforge", "enhance"];
+const HERO_PAGES = ["hero", "move"], OPT_PAGES = ["ranks", "optimize", "builds", "optimize-several"], UPGRADE_PAGES = ["reforge", "modify", "enhance"];
 const BUILD_PAGES = ["optimize", "builds"]; // Find a build, and the saved ones in the same table
 const KEY_PAGES = [...HERO_PAGES, ...BUILD_PAGES, "ranks"]; // their address holds a hero's key
 const $ = (id) => document.getElementById(id);
@@ -796,6 +799,7 @@ function render() {
   else if (state.route.page === "optimize-several") renderMany();
   else if (state.route.page === "gear") renderGear();
   else if (state.route.page === "reforge") renderReforge();
+  else if (state.route.page === "modify") renderModify();
   else if (state.route.page === "enhance") renderEnhance();
   else if (state.route.page === "shop") renderShop();
   else if (state.route.page === "move") renderMove();
@@ -808,7 +812,7 @@ function render() {
 
 // ---- pages and browser history (URL hash: #/hero/<key>, #/move/<key>, #/ranks/<key>, #/optimize/<key>, #/builds/<key>, #/optimize-several, #/settings/<section>, #/several …) ----
 function parseRoute() {
-  const m = location.hash.match(/^#\/(hero|move|ranks|optimize-several|optimize|builds|settings|several|gear|reforge|enhance|shop|sync)(?:\/(.*))?$/);
+  const m = location.hash.match(/^#\/(hero|move|ranks|optimize-several|optimize|builds|settings|several|gear|reforge|modify|enhance|shop|sync)(?:\/(.*))?$/);
   if (!m) return { page: "hero", key: null };
   return { page: m[1], key: m[2] ? decodeURIComponent(m[2]) : null };
 }
@@ -842,7 +846,7 @@ history.scrollRestoration = "manual"; // Back would scroll the page before rankS
 
 // ---- gear to reforge (overview.py: item "needs", hero "toReforge") ----
 function reforgeCell(item) {
-  if (!canReforge(item)) return `<td></td>`;
+  if (!canReforge(item)) return "";
   const tip = `${item.set} ${item.gear} · ${item.rank || ""} +${item.enhance} · ${item.main}${item.locked ? " · locked" : ""}. `
     + `+15 and level 85: reforge it now. That takes its Equipment Score from ${item.score} to ${item.reforgedScore}.`;
   return `<td class="rf-cell" title="${esc(tip)}">${tile(item)}<span class="rf-main">${esc(item.main)}<b>${scoreText(item)}</b></span></td>`;
@@ -851,46 +855,89 @@ const tabLinks = (name, tabs, page) => `<nav class="hero-tabs opt-tabs" aria-lab
   `<a href="#/${p}${key ? "/" + encodeURIComponent(key) : ""}"${p === page ? ` aria-current="page"` : ""} title="${tip}">${label}</a>`).join("")}</nav>`;
 const upgradeTabs = (page) => tabLinks("Upgrade gear", [
   ["reforge", "Reforge", "Every hero's level 85 gear at +15 that can be reforged now"],
+  ["modify", "Modify", "Which substat to change on each hero's gear with a modification gem"],
   ["enhance", "Enhance", "Which gear below +15 is worth enhancing, and when to stop"]], page);
 const REFORGE_PAGE = 15;
-function renderReforge() {
+// The Reforge and Modify pages: a row per hero with the pieces to do something about.
+function upgradeSegs(wornKey, todo) {
+  const seg = (key, value, label, tip) => `<button type="button" data-rf="${key}" data-value="${value}" class="${state[key] === value ? "on" : ""}" title="${tip}">${label}</button>`;
+  return `<span class="seg">${seg(wornKey, false, "Planned builds", "Gear the planned builds put on each hero")}${seg(wornKey, true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}</span>
+      <span class="seg">${seg("reforgeSort", "rank", "By rank", "Hero rank: rank 1 on top. Heroes without a build go last.")}${seg("reforgeSort", "most", "Most items", `Heroes with the most gear left to ${todo} on top`)}</span>`;
+}
+// `cell(hero, slot)`: the table cell of a piece on the list, "" for one that isn't
+function upgradeList(worn, todo, cell) {
   const ov = state.overview;
-  const worn = state.reforgeWorn;
-  const pick = (s) => worn ? s.current : s.item;
-  const left = (h) => h.slots.filter((s) => canReforge(pick(s)));
-  const all = ov.heroes.map((h) => [h, left(h)]).filter(([, l]) => l.length);
+  const all = ov.heroes.map((h) => [h, h.slots.map((s) => cell(h, s))]).map(([h, cells]) => [h, cells, cells.filter(Boolean).length]).filter(([, , n]) => n);
   const byRank = (a, b) => (a[0].rank ?? Infinity) - (b[0].rank ?? Infinity);
-  all.sort((a, b) => (state.reforgeSort === "rank" ? byRank(a, b) || b[1].length - a[1].length
-    : b[1].length - a[1].length || byRank(a, b)) || a[0].displayName.localeCompare(b[0].displayName));
+  all.sort((a, b) => (state.reforgeSort === "rank" ? byRank(a, b) || b[2] - a[2] : b[2] - a[2] || byRank(a, b)) || a[0].displayName.localeCompare(b[0].displayName));
   const hidden = all.filter(([h]) => state.reforgeHidden.has(h.key));
   const rows = state.reforgeShowHidden ? all : all.filter(([h]) => !state.reforgeHidden.has(h.key));
   const shown = rows.slice(0, state.reforgeLimit);
-  const items = rows.reduce((n, [, l]) => n + l.length, 0);
-  const seg = (key, value, label, tip) => `<button type="button" data-rf="${key}" data-value="${value}" class="${state["reforge" + key] === value ? "on" : ""}" title="${tip}">${label}</button>`;
-  const head = `<tr><th title="Which hero gets gear first: change it under Optimizer">Rank</th><th>Hero</th><th title="Items left to reforge on this hero">Left</th>${["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"].map((g) => `<th>${icon("gear", g.toLowerCase(), g)}${g}</th>`).join("")}<th></th></tr>`;
-  const body = shown.map(([h, l]) => {
+  const items = rows.reduce((sum, [, , n]) => sum + n, 0);
+  const head = `<tr><th title="Which hero gets gear first: change it under Optimizer">Rank</th><th>Hero</th><th title="Items left to ${todo} on this hero">Left</th>${["Weapon", "Helmet", "Armor", "Necklace", "Ring", "Boots"].map((g) => `<th>${icon("gear", g.toLowerCase(), g)}${g}</th>`).join("")}<th></th></tr>`;
+  const body = shown.map(([h, cells, n]) => {
     const off = state.reforgeHidden.has(h.key);
     return `<tr data-hero="${esc(h.key)}" class="${off ? "rf-off" : ""}" title="Open ${esc(h.displayName)}'s page">
       <td class="rf-rank">${h.rank ? "#" + h.rank : "–"}</td>
-      <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<span class="name">${esc(h.displayName)}</span></span></td><td class="rf-count">${l.length}</td>
-      ${h.slots.map((s) => reforgeCell(pick(s))).join("")}
-      <td><button type="button" class="rf-hide" data-rf-hide="${esc(h.key)}" title="${off ? "Put this hero back on the list" : "Leave this hero off the list (for heroes where reforging doesn't matter much). Show hidden brings it back."}">${off ? "Show" : "Hide"}</button></td></tr>`;
+      <td><span class="rf-hero hero-card ${elClass(h)}">${face(h)}<span class="name">${esc(h.displayName)}</span></span></td><td class="rf-count">${n}</td>
+      ${cells.map((c) => c || "<td></td>").join("")}
+      <td><button type="button" class="rf-hide" data-rf-hide="${esc(h.key)}" title="${off ? "Put this hero back on the list" : "Leave this hero off the Reforge and Modify lists (for heroes that don't matter much). Show hidden brings it back."}">${off ? "Show" : "Hide"}</button></td></tr>`;
   }).join("");
   const more = rows.length - shown.length;
   const missing = !worn && !ov.heroes.some((h) => h.heroId) ? "No planned builds yet."
     : worn && !ov.scan ? "No gear load from the game yet, so this is what they wore at your last import in Fribbels." : "";
-  $("detail").innerHTML = `${upgradeTabs("reforge")}
-    ${pageHead("Gear to reforge", `Level 85 gear at +15 that isn't reforged yet. Rank is the order under <a href="#/ranks">Optimizer</a>.`)}
-    <div class="page-tools">
-      <span class="seg">${seg("Worn", false, "Planned builds", "Gear the planned builds put on each hero")}${seg("Worn", true, "Worn now", "Gear each hero wears in game right now, from your latest gear load")}</span>
-      <span class="seg">${seg("Sort", "rank", "By rank", "Hero rank: rank 1 on top. Heroes without a build go last.")}${seg("Sort", "most", "Most items", "Heroes with the most gear left to reforge on top")}</span>
-    </div>
-    <div class="progress">${rows.length ? `<b>${items}</b> item${items === 1 ? "" : "s"} to reforge on <b>${rows.length}</b> hero${rows.length === 1 ? "" : "es"}` : "Nothing left to reforge."}
+  return `<div class="progress">${rows.length ? `<b>${items}</b> item${items === 1 ? "" : "s"} to ${todo} on <b>${rows.length}</b> hero${rows.length === 1 ? "" : "es"}` : `Nothing left to ${todo}.`}
       ${hidden.length ? ` · <button type="button" class="link" id="rfShowHidden" title="${state.reforgeShowHidden ? "Leave hidden heroes out again" : "List the heroes you hid, greyed out"}">${state.reforgeShowHidden ? "Leave out" : "Show"} ${hidden.length} hidden</button>` : ""}</div>
     ${shown.length ? `<div class="table-wrap"><table class="reforge-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>` : ""}
     ${more > 0 ? `<div class="page-tools rf-more"><button type="button" id="rfMore" title="Show the next ${Math.min(more, REFORGE_PAGE)} heroes">Show ${Math.min(more, REFORGE_PAGE)} more</button>
       <button type="button" id="rfAll" title="Show every hero on the list">Show all ${rows.length}</button></div>` : ""}
     ${missing ? `<p class="note">${missing}</p>` : ""}`;
+}
+function renderReforge() {
+  const worn = state.reforgeWorn;
+  $("detail").innerHTML = `${upgradeTabs("reforge")}
+    ${pageHead("Gear to reforge", `Level 85 gear at +15 that isn't reforged yet. Rank is the order under <a href="#/ranks">Optimizer</a>.`)}
+    <div class="page-tools">${upgradeSegs("reforgeWorn", "reforge")}</div>
+    ${upgradeList(worn, "reforge", (h, s) => reforgeCell(worn ? s.current : s.item))}`;
+}
+
+// ---- gear worth a modification gem (optimizer.py: worth_modifying) ----
+async function loadModify(key, body) {
+  const mine = state.modify = { key, busy: true, result: state.modify && state.modify.result };
+  try { mine.result = await call("/api/modify", body); } catch (e) { mine.error = e.message; mine.result = null; }
+  mine.busy = false;
+  if (state.modify === mine && state.route.page === "modify") render();
+}
+function modifyCell(h, s) {
+  const item = state.modifyWorn ? s.current : s.item;
+  if (!item) return "";
+  const id = item.ingameId || item.id;
+  const planned = s.swap && s.item && (s.item.ingameId || s.item.id) === id ? s.swap : null; // chosen with the build: goes before advice
+  const swap = planned || (state.modify.result.heroes[h.heroId] || {})[id];
+  if (!swap || (!planned && swap.gain < state.modifyGain)) return "";
+  const tip = `${item.set} ${item.gear} · ${item.rank || ""} +${item.enhance} · ${item.main}. Change ${swap.from} into ${swap.to} with a modification gem. `
+    + (planned ? "This hero's build counts on it." : `That adds about ${Math.round(swap.gain)} to the build score.`);
+  return `<td class="rf-cell" title="${esc(tip)}">${tile(item)}<span class="rf-main rf-swap"><s>${esc(swap.from)}</s><b>${esc(swap.to)}</b>${planned ? "Planned" : `+${Math.round(swap.gain)}`}</span></td>`;
+}
+function renderModify() {
+  const ov = state.overview, worn = state.modifyWorn;
+  const forms = Object.fromEntries(ov.heroes.filter((h) => h.heroId && manyForm(h)).map((h) => [h.heroId, manyForm(h)]));
+  const key = JSON.stringify([worn, forms, ov.heroes.map((h) => h.heroId && [h.heroId, h.searched, h.stats, h.setup, h.slots.map((s) => worn ? s.current : s.item)])]);
+  if (!state.modify || (state.modify.key !== key && !state.modify.busy)) loadModify(key, { worn, forms });
+  if (!$("modList")) $("detail").innerHTML = `${upgradeTabs("modify")}
+    ${pageHead("Gear to modify", `The one substat to change on each piece with a modification gem, by the hero's priorities and limits under <a href="#/ranks">Optimizer</a>, Find a build.`)}
+    <div class="page-tools"><span id="modSegs"></span>
+      <label title="How much a change must add to the hero's build score (BS): the points of the game's Equipment Score, counting only the stats the hero has a priority for. Higher = only the changes that help most. Changes your builds already count on are always listed.">Adds at least <input type="range" id="modGain" min="1" max="20" value="${esc(state.modifyGain)}"> <output id="modGainOut" for="modGain">${esc(state.modifyGain)}</output></label>
+    </div><div id="modList" aria-live="polite"></div>`;
+  put($("modSegs"), upgradeSegs("modifyWorn", "modify"));
+  const { result, busy, error } = state.modify;
+  if (!result) return put($("modList"), error ? `<p class="message">${esc(error)}</p>` : `<p class="muted">Working out which substats to change…</p>`);
+  const why = {}; // reason -> the heroes left out for it
+  for (const h of ov.heroes) if (result.leftOut[h.heroId]) (why[result.leftOut[h.heroId]] ||= []).push(h);
+  put($("modList"), `${upgradeList(worn, "modify", modifyCell)}
+    ${busy ? `<p class="muted">Working it out again…</p>` : ""}
+    ${Object.entries(why).map(([reason, heroes]) => `<p class="note">Left out: ${esc(reason)} ${heroes.slice(0, 10).map((h) => `<a href="#/optimize/${encodeURIComponent(h.key)}" title="Set ${esc(h.displayName)}'s priorities under Find a build">${esc(h.displayName)}</a>`).join(", ")}${heroes.length > 10 ? ` and ${heroes.length - 10} more` : ""}</p>`).join("")}
+    <p class="muted">The new value is what the gem setting under Find a build → Modify counts on (the average one, unless you changed it); the real one can be lower or higher. Load your gear again after modifying.</p>`);
 }
 
 // ---- gear below +15: what enhancing it can bring (gearscore.py) ----
@@ -2433,6 +2480,7 @@ $("detail").addEventListener("click", (e) => { // kept open through redraws; tog
 $("detail").addEventListener("input", (e) => {
   const key = e.target.dataset && e.target.dataset.chibi;
   if (e.target.id === "enhGoal") $("enhGoalOut").textContent = e.target.value;
+  if (e.target.id === "modGain") $("modGainOut").textContent = e.target.value;
   if (e.target.matches(".opt-slide input")) {
     e.target.nextElementSibling.textContent = e.target.value;
     e.target.classList.toggle("zero", !Number(e.target.value));
@@ -2453,6 +2501,7 @@ $("detail").addEventListener("change", async (e) => {
     if (level) level.value = e.target.value ? level.value || 30 : "";
     return submitSetup(e.target.form);
   }
+  if (e.target.id === "modGain") { store("modifyGain", state.modifyGain = Number(e.target.value)); return render(); }
   if (e.target.id === "enhGoal" || e.target.id === "enhRole") {
     if (e.target.id === "enhGoal") store("enhanceGoal", state.enhanceGoal = Number(e.target.value));
     else store("enhanceRole", state.enhanceRole = e.target.value);
@@ -2561,22 +2610,22 @@ $("detail").addEventListener("click", (e) => {
   if (e.target.id === "equipStop") return stopEquip();
   const rf = e.target.closest("button[data-rf]");
   if (rf) {
-    const key = "reforge" + rf.dataset.rf;
-    state[key] = rf.dataset.rf === "Worn" ? rf.dataset.value === "true" : rf.dataset.value;
+    const key = rf.dataset.rf;
+    state[key] = key === "reforgeSort" ? rf.dataset.value : rf.dataset.value === "true";
     store(key, state[key]);
-    return renderReforge();
+    return render();
   }
   const rfHide = e.target.closest("button[data-rf-hide]");
   if (rfHide) {
     const k = rfHide.dataset.rfHide;
     if (state.reforgeHidden.has(k)) state.reforgeHidden.delete(k); else state.reforgeHidden.add(k);
     store("reforgeHidden", [...state.reforgeHidden]);
-    return renderReforge();
+    return render();
   }
-  if (e.target.id === "rfShowHidden") { state.reforgeShowHidden = !state.reforgeShowHidden; return renderReforge(); }
+  if (e.target.id === "rfShowHidden") { state.reforgeShowHidden = !state.reforgeShowHidden; return render(); }
   if (e.target.id === "enhMore") { state.enhanceLimit += 30; return renderEnhance(); }
-  if (e.target.id === "rfMore") { state.reforgeLimit += REFORGE_PAGE; return renderReforge(); }
-  if (e.target.id === "rfAll") { state.reforgeLimit = Infinity; return renderReforge(); }
+  if (e.target.id === "rfMore") { state.reforgeLimit += REFORGE_PAGE; return render(); }
+  if (e.target.id === "rfAll") { state.reforgeLimit = Infinity; return render(); }
   const rh = e.target.closest("tr[data-hero]");
   if (rh) return go("#/hero/" + encodeURIComponent(rh.dataset.hero));
   if (e.target.id === "manySearch") return searchMany();

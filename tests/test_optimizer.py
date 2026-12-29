@@ -392,3 +392,24 @@ def test_a_search_saved_in_fribbels():
         sets=[["SpeedSet"], ["ImmunitySet", "HealthSet"]], mains={"Boots": ["Speed"]},
         limits={"spd": (250, None), "cr": (None, 105), "ehp": (100000, None), "dmgh": (6000, None)},
         priority={"atk": -1, "spd": 3}, top=35, sort="ehp")
+
+
+def test_the_modifications_worth_most_for_a_build():
+    subs = [("CriticalHitChancePercent", 5, 1), ("EffectivenessPercent", 8, 1)]
+    items = [Item.from_json(gear(n, s, "HealthSet", subs=subs)) for n, s in enumerate(GEAR_SLOTS)]
+    req = opt.Request(priority={"cr": 1, "atk": .1})
+
+    def found(crit, **more):
+        r = replace(req, **more)
+        return opt.worth_modifying(opt.Unit(STATUS, {"stars": 6, "bonusCr": crit}, r.priority), items, r)
+    over = found(200)  # crit chance far over 100% already: more of it is worth nothing
+    assert over and all(k != "CriticalHitChancePercent" for (_, k, _), _ in over.values())
+    assert {n for (n, *_), _ in found(0, gem="high").values()} == {1}  # crit stays, effectiveness goes
+    unit = opt.Unit(STATUS, {"stars": 6}, req.priority)
+    best = opt.worth_modifying(unit, items, replace(req, gem="high"))
+    after = opt.build_stats(unit, [opt.swapped(i, best[i.id][0]) if i.id in best else i for i in items])
+    before = opt.build_stats(unit, items)
+    assert abs(after["bs"] - before["bs"] - sum(gain for _, gain in best.values())) <= 1
+    low = before["eff"]
+    kept = opt.worth_modifying(unit, items, replace(req, gem="high", limits={"eff": (low - 10, None)}))  # room for one
+    assert sum(n == 1 for (n, *_), _ in kept.values()) == 1

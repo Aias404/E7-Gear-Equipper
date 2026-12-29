@@ -529,3 +529,26 @@ def test_several_builds_are_used_all_or_none(app):
     assert app("/api/settings", {"keeps": [good, {"heroId": "aki", "gear": {"Ring": "999999"}}]})[0] == 422
     assert app("/api/settings", {"keeps": [good, {}]})[0] == 422
     assert not plans.can_undo()
+
+
+def test_gear_worth_modifying(app):
+    modify = lambda **more: app("/api/modify", {"forms": {}, "worn": False, **more})[1]  # noqa: E731
+    got = modify()
+    # Kise's search in Fribbels: health counts in full, speed for 2 thirds. Tama and Aki were never searched.
+    assert set(got["heroes"]) == {"kise"} and set(got["leftOut"]) == {"tama", "aki"}
+    form = asdict(opt.Request(priority={"hp": 1}, gem="high"))
+    got = modify(forms={"tama": form, "kise": {**form, "limits": {"spd": [1000, None]}}, "aki": {"odd": 1}})
+    tama = got["heroes"]["tama"]
+    assert set(tama) == {"101", "103", "104", "105", "106"} and tama["101"] == {"from": "Speed 3", "to": "Health 259", "gain": round(259 * .0217, 1)}
+    assert all(s["from"].startswith("Health") for s in got["heroes"]["kise"].values())  # too slow already: no speed may go
+    assert set(got["leftOut"]) == {"aki"}
+    assert modify(worn=True)["heroes"] == {}  # nobody wears anything without a gear load
+    assert app("/api/modify", {"forms": None})[0] == 422
+
+
+def test_gear_worn_in_the_game_worth_modifying(app):
+    items = [{**i, "ingameEquippedId": "7" if i["equippedById"] == "aki" else ""} for i in account()["items"]]
+    scanner.save_scan({"heroes": [{"unitId": "7", "name": "Kise", "stars": 6}], "items": items}, "scanner")
+    got = app("/api/modify", {"forms": {}, "worn": True})[1]
+    assert set(got["heroes"]) == {"kise"} and set(got["heroes"]["kise"]) <= {i["ingameId"] for i in items if i["ingameEquippedId"]}
+    assert got["heroes"]["kise"]

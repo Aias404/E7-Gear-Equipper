@@ -291,6 +291,38 @@ class AppState:
         return {"goal": goal, "worth": gearscore.WORTH, "useful": gearscore.ROLES, "leftOut": len(gear) - len(listed),
                 "items": [{**item_summary(i), "storage": i.storage, "roles": r} for i, r in zip(listed, roles)]}
 
+    def modify(self, forms: dict, worn: bool) -> dict:
+        """Which gear is worth a modification gem, for the Modify page: per hero of the plan, in-game ID (or ID) of a piece
+        -> the best change for the gear the hero wears now (`worn`) or has planned. `forms`: hero ID -> the filters of its
+        last search on the page, for its priorities, limits and gem; the others go by the search brought over from Fribbels."""
+        opt = _optimizer()
+        plan, scan = self.plan(), scanner.load_scan()
+        gear = [Item.from_json(d) for d in scan.get("items") or [] if isinstance(d, dict)] if scan else plan.items
+        fresh = {i.ingame_id: i for i in gear if i.ingame_id}
+        planned = _by_owner(plan.items)
+        units = {h["heroId"]: h["unitId"] for h in self.overview()["heroes"] if h["heroId"]}
+        heroes, left_out = {}, {}
+        for hero in plan.heroes:
+            unit_id = units.get(hero.id)
+            items = ([i for i in gear if unit_id and i.ingame_equipped_id == unit_id] if worn else
+                     [fresh.get(i.ingame_id, i) for i in planned.get(hero.id, [])])
+            if not items:
+                continue
+            try:
+                form = forms.get(hero.id)
+                req = opt.Request.last_in_fribbels(hero.raw) if form is None else opt.Request.from_page(form)
+                if not req or not any(req.priority.values()):
+                    raise ValueError("No priorities set.")
+                found = opt.worth_modifying(opt.Unit(_base_stats(hero), hero.raw, req.priority), items, req)
+            except ValueError as e:
+                left_out[hero.id] = str(e)
+                continue
+            heroes[hero.id] = {
+                i.ingame_id or i.id: {"from": format_stat(i.substats[n]["type"], i.substats[n].get("value")), "to": format_stat(to, value),
+                                      "gain": round(float(gain), 1)}
+                for i in items if i.id in found for (n, to, value), gain in [found[i.id]]}
+        return {"heroes": heroes, "leftOut": left_out}
+
     def gear(self) -> dict:
         """Every piece of the latest gear load, else of the plan, for the Gear page."""
         scan = scanner.load_scan()
@@ -1149,6 +1181,12 @@ def _make_handler(state: AppState):
                         self._error("The goal must be a whole number from 0 to 200.", HTTPStatus.UNPROCESSABLE_ENTITY)
                     else:
                         self._json(state.enhance(goal))
+                elif path == "/api/modify":
+                    body = self._body_json()
+                    if not isinstance(forms := body.get("forms"), dict):
+                        self._error("The search filters didn't arrive whole. Reload the page.", HTTPStatus.UNPROCESSABLE_ENTITY)
+                    else:
+                        self._json(state.modify(forms, bool(body.get("worn"))))
                 elif path == "/api/optimize/use":  # the phone's way to a `keep`: nothing else of the settings
                     body = self._body_json()
                     try:
