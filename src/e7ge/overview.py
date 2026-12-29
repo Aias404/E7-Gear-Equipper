@@ -208,19 +208,21 @@ def _planned_swap(item: Item, swap: dict | None) -> dict | None:
     return {"from": format_stat(old["type"], old.get("value")), "to": to}
 
 
+def as_planned(item: Item, mods: dict) -> Item:
+    """The item once the modification planned for it is done; unchanged when there's none, or its value isn't known."""
+    swap = mods.get(item.ingame_id) or {}
+    n = next((n for n, s in enumerate(item.substats) if s.get("type") == swap.get("from")), None)
+    if n is None or not swap.get("value"):
+        return item
+    from e7ge import optimizer
+    return optimizer.swapped(item, (n, swap["to"], _new_value(item, item.substats[n], swap)))
+
+
 def _mod_gain(hero: Hero, info: dict, items: list[Item], mods: dict) -> dict:
     """What the planned substat modifications still change in the build's stats (hero stat -> difference)."""
-    def done(item):
-        swap = mods.get(item.ingame_id) or {}
-        n = next((n for n, s in enumerate(item.substats) if s.get("type") == swap.get("from")), None)
-        if n is None or not swap.get("value"):
-            return item
-        from e7ge import optimizer
-        return optimizer.swapped(item, (n, swap["to"], _new_value(item, item.substats[n], swap)))
-
     if not (now := _stats(hero, info, items)):
         return {}
-    then = _stats(hero, info, [done(i) for i in items])
+    then = _stats(hero, info, [as_planned(i, mods) for i in items])
     return {k: then[k] - v for k, v in now.items() if then[k] != v}
 
 

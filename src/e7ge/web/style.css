@@ -440,8 +440,11 @@ body:not(.with-figure) #stage::after { background: rgb(12 15 26 / .84); }
 .tag.enh-try { background: rgba(224,178,79,.16); color: var(--warn); }
 .tag.enh-stop { color: var(--muted); }
 .enh-table .rf-cell { min-width: 210px; }
-#enhGoal { vertical-align: middle; width: 200px; }
-#enhGoalOut { display: inline-block; min-width: 28px; font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
+.rf-cell:has(.rf-swap) { white-space: nowrap; }
+.rf-cell .rf-swap { max-width: 92px; white-space: normal; }
+.rf-swap b { color: var(--mod); }
+:is(#enhGoal, #modGain) { vertical-align: middle; width: 200px; }
+:is(#enhGoalOut, #modGainOut) { display: inline-block; min-width: 28px; font: 500 16px var(--narrow); font-feature-settings: "tnum"; }
 
 /* ---- Optimizer: rank and setup, one hero, several heroes ---- */
 .opt-tabs { margin: -12px 0 18px; border-bottom: 1px solid var(--border); }
